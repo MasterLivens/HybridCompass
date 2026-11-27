@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "LowPriceCompass_Lib")(type "KiCad")(uri "${KIPRJMOD}/LowPriceCompass_Lib.kicad_sym")(options "")(descr "Custom symbols for LowPriceCompass"))
+)

@@ -1,0 +1,45 @@
+# ==============================================================================
+# LowPriceCompass - Multi-Discipline Hardware / Mechanical / Firmware .gitignore
+# ==============================================================================
+
+# --- KiCad 8/9/10 Temporary & Local State Files ---
+*.kicad_prl
+fp-info-cache
+sym-lib-table.lck
+fp-lib-table.lck
+*.lck
+*~
+_autosave-*
+*-backups/
+hardware/*-backups/
+
+# --- FreeCAD Temporary & Auto-Backup Files ---
+*.FCBak
+*.fcbak
+
+# --- Local Redundant ZIP Bundles & Pre-Git Manual Backups ---
+# (Kept on local disk for convenient vendor upload; excluded from Git history)
+/hardware.zip
+/mechanical/*.zip
+/mechanical/backup_v2_solid/
+/run-dsh.ps1
+/task-001.txt
+!hardware/fab/LowPriceCompass_Gerbers_JLCPCB.zip
+
+# --- ESP32-S3 Firmware (ESP-IDF / PlatformIO) ---
+firmware/build/
+firmware/.pio/
+firmware/managed_components/
+firmware/sdkconfig.old
+*.bin
+*.elf
+*.map
+
+# --- Python / Tooling / OS ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+Desktop.ini
