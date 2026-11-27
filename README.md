@@ -1,4 +1,4 @@
-# LowPriceCompass
+# HybridCompass
 
 低成本船用高精度**双天线 L1+L5 载波相位卫星罗经 + 九轴倾角补偿磁罗经**混合航向系统（目标单板 BOM < ¥200），配套全无磁多档基线旋转分度对标测试夹具。
 
@@ -7,7 +7,7 @@
 ## 目录结构
 
 ```text
-LowPriceCompass/
+HybridCompass/
 ├── hardware/                     # KiCad 10.0 硬件工程 (ERC=0, DRC=0)
 │   ├── LowPriceCompass.kicad_sch # 原理图源文件
 │   ├── LowPriceCompass.kicad_pcb # 双层 100×86mm PCB 源文件
