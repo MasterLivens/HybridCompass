@@ -59,6 +59,9 @@ python host_test/serial_cmd.py COM6 "IP" "WIFI MODE=STA" "SET TXP=60" "IP"
 | 1PPS | ⏸ 未接线 | `PPS: a1 free edges=0`（PCBA 才有） |
 | VIN 遥测 | ⏸ 禁用 | 硬件勘误：原理图把 `VIN_ADC` 接 `GPIO38`，S3 上不是 ADC 脚；`CONFIG_HC_ENABLE_VIN_ADC=n` |
 | NMEA2000 / NMEA0183 | ✅ 代码 | `N2K tx=1`；输出受安全门控制，无合法源时 `[OUTPUT SUPPRESSED]` |
+| **位置（经纬度）** | ✅ **上机实测** | `STAT pos a1: 22.7096201N 114.3891640E ell 130.5 m MSL 131.7 m +-3.8/2.8 m 217 ms ago`；来自二进制 `01/02` POSLLH，不靠 NMEA |
+| 0183 口当命令口 | ✅ **上机实测** | `COM5` 发 `STAT` → 同一个口回 10 行；`STAT bus … 0183 rx=6 cmd=1`；同时 `$GNGGA` 每秒一句 |
+| Web 页面 | ✅ **上机实测** | `Cache-Control: no-store`、位置行、空表时给原因行、取数失败计数（浏览器缓存问过一轮） |
 | 命令/遥测层（传输无关） | ✅ 代码 + 主机测试 | `hc_cmd`（语法/夹取/REINIT 语义）、`hc_tlm`（`$HCLP1/PI/LS/XB`）各有独立测试 |
 | Wi-Fi STA | ✅ **上机实测通过** | 关联 `LivensOffice2` → `192.168.6.164`（DHCP）、RSSI ≈ −70 dBm；首次关联 reason 201 后 15 s 退避重试成功；`net_check.py` 全项 PASS（命令服务、SET/GET、遥测 121 句全过 XOR+布局、卫星分组重组、`/status.json` 与 UDP 航向一致） |
 | Wi-Fi 软 AP（热点） | 🟡 代码完成、AP 已 up，**待笔记本连入验证** | `soft-AP up: ssid 'HCbench' ch 6, WPA2`、`NET: role=AP running=AP ip=192.168.4.1 ch=6`；但 `TXP=60/84` 会在射频启动后 ~1 ms brown-out 复位，`TXP=40`（10 dBm）才稳定；笔记本 `netsh` 扫描里还看不到该 SSID |
@@ -121,26 +124,45 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
     而固件不轮询 stdin 时，Windows 的 `WriteFile` 会直接超时（设备不收 OUT 端点）——这就是“没有 REPL
     时这个口只能读不能写”。另：一个 COM 口同时只能一个进程占用；JTAG 与串口功能共享控制器，实际互斥。
 23. **`WIFI RECONNECT` 会在已经连上时把链路掉掉**（reason 8 = leave）：连好了就别发它，只用于卡死时。
+24. **不要指望接收机发 NMEA**：这台 HD8040D（fw `3.1509.dcaae6`）对**所有** class `0x0E` 的 `CFG-MSG`
+    一律 ACK-NAK，`01/07`（NAV-PVT）也被 NAK。但它默认就按 1 Hz 发 `01/02`（POSLLH）——
+    经纬度从那里拿（u-blox V3 布局，用真实字节反推并写成回归测试）。先探再写：
+    `STAT msg a1` 列实际在发的 class/id，日志把每种的前 3 条 payload 倒成 hex。
+25. **GGA 不能按 HDT 速率复读**：navout 是 10 Hz，而 `hc_nmea0183_tick()` 里无条件 `nmea_emit(s_gga)`
+    会把同一个坐标每秒呰 10 遍，把航向句淹没（实测：`COM5` 上同一句连打 4–5 次）。
+    ⇒ `s_gga_new` 脏标：定位刷新时只发一次。
+26. **4800 bit/s 会饱和**（不是抱怨，是算术）：≈480 B/s，HDT/HDM/ROT@10 Hz + GGA@1 Hz 已经接近上限，
+    700 B 的 `STAT` 回复要 1.5–2 s 才排完。⇒ `SET BAUD0183=38400` + `REBOOT`（UART 已初始化，改不了）。
+27. **esptool 的 Python loader API 在 v6.1 自带的版本里变了**：`ESPLoader.detect_chip` 没了，于是
+    `board_monitor.py COM6 25 reset` 静默降级成“不复位、只抓半段日志”，看起来像日志丢线。
+    ⇒ 硬复位走 CLI（`python -m esptool --chip esp32s3 -p COMx --after hard-reset read_mac`）；
+    `board_monitor.py` 与 `serial_cmd.py --reset` 都已改。
+28. **经过 shell heredoc 写文件会把转义折叠**：`'\0'` / `'\r\n'` 到编译器眼里成了真 NUL / 真 CR 字节
+    （`error: null character(s) preserved in literal`）。⇒ 要么用文件写入工具（不过 shell），要么用
+    `bytes([92, 48])` 这种不写反斜杠的写法；`host_test/src_hygiene.py` 就是拿来看这个的。
+29. **带可选 key 的命令解析器很容易把 NULL 递进去**：`HDSEND CLS=06 ID=01 PAY=012101`（没写 `ANT=`）
+    在旧写法下把 `NULL` 送进 `kv()` → `LoadProhibited`（核 0）。⇒ 改成按空格分词、key 任意顺序、
+    未知 key 直接报错；`hc_cmd_test.c` 专门盖“缺可选 key / 换顺序 / 乱 key”三种。
 
 ## 3. 代码地图
 
 | 文件 | 责任 |
 |---|---|
-| `main/hd_proto.c/.h` | `F1 D9` 帧、Fletcher-8、rawx 布局拟合（`hd_rawx_fit`）、`0x01 0x30` 解析 |
-| `main/gnss_rx.c/.h` | 双 UART 接收、开流、历元配对、通道/几何快照、诊断（`ch funnel`、`sky table`） |
+| `main/hd_proto.c/.h` | `F1 D9` 帧、Fletcher-8、rawx 布局拟合（`hd_rawx_fit`）、`0x01 0x30` 解析、**`hd_parse_posllh()`位**置解码、**`hd_build_gga()`** 由位置造 GGA（两者都是纯函数，主机测试用真实字节） |
+| `main/gnss_rx.c/.h` | 双 UART 接收、开流（含 `01/02` POSLLH 使能帧）、历元配对、通道/几何快照、诊断（`ch funnel`、`sky table`）；**消息可观测性**：`STAT msg a1` 列实际在发的 class/id + 长度，日志倒出每种前 3 条 payload；**`hc_gnss_send_raw()`/`hc_gnss_wait_ack()`**（给 `HDSEND`）、**`hc_gnss_position()`/`hc_gnss_gga()`** |
 | `main/solver.c/.h` | EKF(航向,陀螺零偏)、mod-1 基线搜索（`search_best`）、残差剔星、AR 确认门、安全发布 `nav_publish()` |
 | `main/imu_mag.c/.h` | LSM6DS3TR-C/ISM330DHCX + MMC5983MA 驱动、I2C 扫描/恢复/重探 |
 | `main/hc_cfg.c/.h` | NVS 参数：`bl hofs myaw mroff mpoff dec mogx.. mscx.. magcal` |
 | `main/hc_bsp.c/.h` | 引脚审计、LED、BOOT 键、VIN ADC（含勘误处理） |
 | `main/hc_pps.c/.h` | 1PPS：MCPWM 捕获（首选）/ GPIO ISR + esp_timer（备用） |
-| `main/nav_out.c/.h` | NMEA2000(TWAI) + NMEA0183；真航向安全门 |
-| `main/app_main.c` | 任务拓扑、状态日志（`PPS/TRACK/SOLVE/NAV/MAGHDG/ALIGN/SENS/NET/BUSY`）、传感器健康自动重配、任务栈高水位 |
-| `main/hc_cmd.c/.h` | **传输无关的命令解释器**（`HELP ID STAT CFG GET SET SV IMU SENS NET CAL REINIT TLM WIFI LOG SAVE FACTORYRESET REBOOT`）；UDP / Web / GNSS-UART 旁路共用同一个 `hc_cmd_exec()` |
+| `main/nav_out.c/.h` | NMEA2000(TWAI) + NMEA0183；真航向安全门；**`hc_nmea0183_poll()`** 排空 0183 RX 并把命令送进同一个解释器（`CONFIG_HC_CMD_ENABLE_0183`）；GGA 只在刷新时发一次 |
+| `main/app_main.c` | 任务拓扑、状态日志（`PPS/TRACK/SOLVE/NAV/MAGHDG/ALIGN/SENS/NET/BUSY/POS`）、**0183 口 GGA 供号（接收机自己的 NMEA → 没有就用 POSLLH 现搭）**、传感器健康自动重配、任务栈高水位 |
+| `main/hc_cmd.c/.h` | **传输无关的命令解释器**（`HELP ID STAT CFG GET SET SV IMU SENS NET CAL REINIT TLM WIFI HDSEND LOG SAVE FACTORYRESET REBOOT`）；UDP / Web / USB 控台 / GNSS-UART 旁路 / NMEA0183 共用同一个 `hc_cmd_exec()` |
 | `main/hc_tlm.c/.h` | 纯报文构造：`$HCLP1` 导航+解算 / `$HCLPI` 姿态 / `$HCLS` 卫星窗口 / `$HCLXB` 计数+RF+资源 |
 | `main/hc_wifi.c/.h` | STA：事件组 + `esp_timer` 退避重连 + 运行时改凭据；`CONFIG_HC_ENABLE_WIFI=n` 时降级为 no-op（`NET` 命令会明说本构建没有无线电） |
 | `main/hc_udp.c/.h` | 推送任务（用 `hc_wifi_connected()` 门禁，不刷 EHOSTUNREACH 日志）+ 命令服务器（回复回发送方源端口） |
-| `main/hc_web.c/.h` | `esp_http_server`：`/`（单页：航向、解算质量、姿态、卫星表、命令框）、`/status.json`、`/cmd?c=` |
-| `host_test/` | `hd_proto_test.c`、`solver_test.c`、`hc_tlm_test.c`、`hc_cmd_test.c`+`cmd_stubs.c`、`run_host_tests.sh`、`esp_stub/`（最小 IDF 桩）、`board_monitor.py`、`udp_tool.py`、`idf.ps1` |
+| `main/hc_web.c/.h` | `esp_http_server`：`/`（单页：航向、**位置行**、解算质量、姿态、卫星表、命令框）、`/status.json`、`/cmd?c=`；`/` 与 JSON 都带 `Cache-Control: no-store`；空表/取数失败都有原因行 |
+| `host_test/` | `hd_proto_test.c`、`solver_test.c`、`hc_tlm_test.c`、`hc_cmd_test.c`+`cmd_stubs.c`、`run_host_tests.sh`、`esp_stub/`（最小 IDF 桩）、`board_monitor.py`、`udp_tool.py`、`serial_cmd.py`、`0183_listen.py`、`net_check.py`、`idf.ps1` |
 
 主机测试覆盖：协议帧/checksum/rawx 布局拟合（含非 SPEC 的 2034 B 帧）、求解器（含 AR 确认门 `gate:`、
 周跳剔星 `outlier:`、EKF 40 历元收敛、失效静音）、报文（XOR 校验、字段序、被抑制航向必须是 `nan`、
@@ -168,7 +190,6 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 | `HC_CMD_ENABLE_UART` | n | 在 GNSS1/2 的 RX 线上发 `$STAT\r` 即可用；只吃以 `$` 开头且动词已知的行，不会误触接收机配置 |
 
 ## 5. 待办（按优先级）
-
 1. **热点（软 AP）连入验证**（用户侧：笔记本接网线 + 同时连设备热点）。
    设备侧已确认：`soft-AP up: ssid 'HCbench' ch 6, WPA2` + `NET: role=AP running=AP ip=192.168.4.1 ch=6 ap_cli=0`，
    `TXP=40`（10 dBm）下不 brown-out。未确认：笔记本 `netsh wlan show networks` 里看不到该 SSID。
@@ -183,6 +204,13 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 4. **算法调优（用户要求：先把机械固定好再动）**：当前阳台两块独立钟的 `DD sigma ≈ 0.21 cyc` 不代表 PCBA
    性能，不要在台架上死调 AR 参数；先解决 `myaw`（`ALIGN` 行给值）与 `|B|=163 µT` 的干扰。
 5. **PCBA 之后**：共钟前端下 `DD noise < 0.02 cyc` 验收、1PPS `skew` 验收、转台 15° 对标 UM982。
+6. **位置链上还剩的硬骨头**（都不是拦路石，但对外得说清）：
+   * `HDOP` 在 GGA 里是**空的**：`01/21` 按 1 Hz 在发但解不出 u-blox DOP 结构（两次采样逐字相同）。
+     要填它只两条路：真去逆解 `01/21`，或者用自己拿高度角/方位角算 GDOP（卫星表已有这些数据）。
+   * 跳秒是常量 `HD_GPS_LEAP_MS=18000`：`NAV-UTC`（`01/09`）被 NAK，读不到真值。将来多一秒就得改这一行。
+   * 速度/航迹（`$GPVTG`）没做：`01/22` 看着像速度（静止时 int32 字段在 ±0.3 m/s 飘）但未确认布局。
+   * 姿态基线的艏向（两天线 POSLLH 差）**不能**当航向用：1.7 m 的量级差异 ≫ 730 mm 基线，这就是载波相位
+     存在的理由；不要把 POSLLH 差往 `hdg_true` 里接。
 
 ## 6. 联网配置 / 调试层（已实现，接口规范见 `PROTOCOL.md`）
 
@@ -210,6 +238,24 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
   软 AP 在 `TXP=40`（10 dBm）下稳定 up，`TXP=60/84` 会 brown-out 复位（见坑 18）。
 - **剩余未实现**：`logstore` 分区上的日志索引、BNO085 的 SH-2 驱动、Web 上的磁校准交互（目前只能
   长按 BOOT 或 `CAL START/STOP`）、NMEA2000 的 PG 接收侧（目前只发）。
+
+### 6.1 0183 命令口 + 位置输出（2026-12-04 实测）
+
+- **`CONFIG_HC_CMD_ENABLE_0183=y`**（台架 overlay 开，出厂默认关）：`hc_nmea0183_poll()` 排空 0183 RX，
+  动词开头的行走 `hc_cmd_exec()`，回复从同一个口回。实测：`COM5` 发 `STAT` → 10 行回复；
+  `STAT bus … 0183 tx=80 rx=16 cmd=2`（`cmd` 与导航输出分开数）。
+- **位置从二进制拿**（用户明确要求，而且实测只有这条路）：`01/02` POSLLH → `hd_parse_posllh()` →
+  `STAT pos a1|a2` / `POS:` 日志行 / Web 位置行 / 0183 `$GNGGA`。
+  两副天线各自独立报定位（实测 `22.70962N 114.38916E`，`hAcc` 3.8–6.4 m，龄期 <300 ms）。
+- **`HDSEND`**（`HDSEND ANT=1 CLS=06 ID=01 PAY=0E0001` / `HDSEND LIST`）：直发原始帧并读 ACK-OK/NAK，
+  用于探接收机支持哪些消息；配套的是消息直方图（`STAT msg a1`）与每种前 3 条 payload 的 hex 日志。
+  本轮就是靠它确定：NMEA 开不了（`0E xx` 全 NAK），但 POSLLH 本来就在发。
+- **Web 页面**：`/` 加 `Cache-Control: no-store`（不重刷页面看不到新字段，实测坑过）、位置行、
+  卫星表空时给原因行、轮询失败计数 + 提示查链路（现在 RSSI −74…−80 dBm，会随机失败）。
+  验证方法（不需要浏览器）：把页面的 JS 用 node 跑真实 `status.json`，六个面板都必须非空。
+- **新参数**：`SET BAUD0183=`（NVS `nmbd`，1200–115200，REBOOT 后生效）；4800 下这个句集已经接近饱和。
+- 工具：`host_test/0183_listen.py [--baud=NN] COM5 <秒> ["命令"…]`；`board_monitor.py`/`serial_cmd.py`
+  的硬复位改走 esptool CLI（见坑 27）。
 
 ## 7. 硬件/文档勘误（对外要一致）
 

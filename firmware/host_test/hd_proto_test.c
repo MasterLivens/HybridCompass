@@ -142,5 +142,48 @@ int main(void)
     hd_msg_t m4 = { .cls = HD_CLS_RXM, .id = HD_ID_RXM_RAWX, .len = sizeof zp, .pay = zp };
     CHECK(!hd_rawx_fit(&m4, &lay) || lay.good == 0);
 
+    /* ---------- position: real NAV-POSLLH bytes off the bench wire ----------
+     * ANT0, 28 B, captured from the shipped HD8040D firmware. Decoding these to the
+     * bench's neighbourhood (lat 22.71, lon 114.39, about 130 m above sea level) is what
+     * established that the message uses the u-blox V3 layout - the protocol itself
+     * is undocumented, and the module refuses to switch NMEA output on, so this is
+     * the only way the compass can report latitude and longitude at all. */
+    static const uint8_t posllh[] = {
+        0xF8, 0xA1, 0xEE, 0x17, 0x08, 0x68, 0x2E, 0x44, 0x22, 0x36, 0x89, 0x0D,
+        0xC9, 0x03, 0x02, 0x00, 0x7D, 0x08, 0x02, 0x00, 0xBD, 0x19, 0x00, 0x00,
+        0x36, 0x13, 0x00, 0x00,
+    };
+    hd_pos_t pos;
+    CHECK(hd_parse_posllh(posllh, sizeof posllh, &pos));
+    CHECK(fabs(pos.lon_deg - 114.3891976) < 1e-6);
+    CHECK(fabs(pos.lat_deg - 22.7096098) < 1e-6);
+    CHECK(fabs(pos.alt_m - 132.041f) < 0.01f);
+    CHECK(fabs(pos.hmsl_m - 133.245f) < 0.01f);
+    CHECK(fabs(pos.hacc_m - 6.589f) < 0.01f);
+    CHECK(pos.itow_ms == 401515000u);
+
+    static uint8_t zero[28];
+    memset(zero, 0, sizeof zero);
+    CHECK(!hd_parse_posllh(zero, sizeof zero, &pos));    /* no fix, not (0,0) */
+
+    uint8_t flipped[28];
+    memcpy(flipped, posllh, sizeof flipped);
+    flipped[11] = 0x7F;                                  /* latitude -> 210 deg */
+    CHECK(!hd_parse_posllh(flipped, sizeof flipped, &pos));
+    CHECK(!hd_parse_posllh(posllh, 20, &pos));           /* truncated */
+
+    /* The GGA sentence the 0183 port ships. Time is GPS-18 s (leap seconds since
+     * 2017): this receiver's own time messages are not enabled, so the offset is a
+     * constant - see HD_GPS_LEAP_MS. HDOP is left empty rather than invented. */
+    char gga[128];
+    const size_t glen = hd_build_gga(&pos, 13, -1.0f, gga, sizeof gga);
+    CHECK(glen > 0);
+    CHECK(strstr(gga, "GNGGA,153137.000,") != NULL);
+    CHECK(strstr(gga, "2242.5765880,N,") != NULL);
+    CHECK(strstr(gga, "11423.3518560,E,") != NULL);
+    CHECK(strstr(gga, "1,13,,") != NULL);                /* SPS fix, 13 SVs, no HDOP */
+    CHECK(strstr(gga, "M,-1.20,M,,") != NULL);              /* geoid offset from hEll-hMSL */
+    CHECK(hd_build_gga(NULL, 13, -1.0f, gga, sizeof gga) == 0);
+
     printf("\n%d failure(s)\n", fails);    return fails ? 1 : 0;
 }

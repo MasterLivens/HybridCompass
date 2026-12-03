@@ -44,11 +44,17 @@ bool      hc_nmea0183_enabled(void);
 uint32_t  hc_nmea0183_tx_lines(void);
 uint32_t  hc_nmea0183_rx_bytes(void);
 
+/** Command lines answered on this port (same grammar as UDP/Web/USB). */
+uint32_t  hc_nmea0183_cmd_count(void);
+
 /** Emit the legal subset of sentences for the current solution. */
 void hc_nmea0183_tick(const hc_nav_t *nav);
 
 /** Echo the GNSS1 GGA sentence (pass-through) — pass NULL to skip. */
 void hc_nmea0183_set_gga(const char *gga_line_or_null);
+
+/** Drain (and optionally interpret) the 0183 UART's RX ring. Call periodically. */
+void hc_nmea0183_poll(void);
 
 #ifdef __cplusplus
 }

@@ -62,6 +62,7 @@ static const char PAGE[] =
     "input{width:72%;padding:.3em}</style></head><body>"
     "<h1>HybridCompass <span class=dim id=id></span></h1>"
     "<div id=hdg style='font-size:1.7em'></div><div class=dim id=why>connecting...</div>"
+    "<div id=pos class=dim></div>"
     "<h2>Solution quality</h2><table id=sol></table>"
     "<h2>Attitude and sensors</h2><table id=att></table>"
     "<h2>Satellites - elevation / azimuth in the antenna body frame</h2><table id=sv></table>"
@@ -73,14 +74,17 @@ static const char PAGE[] =
     "function row(a){var s='<tr>',i;for(i=0;i<a.length;i++){s+=(i%2?'<td>':'<td class=l>')+a[i]+'</td>'}return s+'</tr>'}"
     "function head(a){var s='<tr>',i;for(i=0;i<a.length;i++){s+=(i%2?'<th>':'<th class=l>')+a[i]+'</th>'}return s+'</tr>'}"
     "async function go(){var q=await fetch('/cmd?c='+encodeURIComponent(document.getElementById('c').value));document.getElementById('o').textContent=await q.text();return false}"
-    "async function tick(){var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){document.getElementById('why').innerHTML='<span class=bad>no data from the device</span>';return}"
+    "var nbad=0;"
+    "async function tick(){var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){nbad++;document.getElementById('why').innerHTML='<span class=bad>no data from the device</span> ('+nbad+' fetch failed - check the radio link: NET)';return}nbad=0;"
     "document.getElementById('id').textContent=d.id+' at '+d.ip+', up '+d.up+'s';"
     "document.getElementById('hdg').innerHTML='HDG '+f(d.hdg_true,2)+'&#176; true <span class=dim>/</span> '+f(d.hdg_mag,2)+'&#176; mag';"
     "document.getElementById('why').innerHTML=(d.valid?'<span class=ok>heading published</span>':'<span class=bad>OUTPUT SUPPRESSED</span>')+' &nbsp; src='+d.src+' &nbsp; rms='+f(d.rms,4)+' cyc';"
+    "document.getElementById('pos').innerHTML=(d.lat===null||d.lat===undefined)?'<span class=bad>no position fix</span> from the aft antenna (the 0183 port stays silent)':'position '+Number(d.lat).toFixed(6)+', '+Number(d.lon).toFixed(6)+' &#177; '+f(d.acc,1)+' m, alt '+f(d.alt,1)+' m MSL, '+d.posage+' ms old';"
     "document.getElementById('sol').innerHTML=row(['fix',yn(d.fix),'published',yn(d.valid),'nsat/ndd',d.nsat+'/'+d.ndd])+row(['rms [cyc]',f(d.rms,4),'dd sigma [cyc]',f(d.dds,4),'worst resid [cyc]',f(d.worst,4)])+row(['channel funnel',d.funnel.join(' > '),'inliers',d.nin,'rejected',d.nout]);"
     "document.getElementById('att').innerHTML=row(['roll',f(d.roll,2),'pitch',f(d.pitch,2),'yaw rate',f(d.rot,3),'compass heading',f(d.maghdg,2)])+row(['|B| [uT]',f(d.B,1),'mag temp [C]',f(d.magT,1),'mag cal',d.magcal,'imu/mag errors',d.imuerr+'/'+d.magerr])+row(['PPS ant1',d.pps1,'PPS ant2',d.pps2,'skew [ns]',d.skew,'wifi',d.wifi+' '+d.rssi+' dBm','udp',d.udp]);"
     "var t=head(['SV','El','Az','C/N0','SNR','lock','signal','carr frac']),i;"
-    "for(i=0;i<d.svs.length;i++){var v=d.svs[i];t+=row([v[0],v[1],v[2],v[3],v[4],v[5],v[6],f(v[7],4)])}"
+    "if(!d.svs||!d.svs.length){t+=row(['no rows: the receiver sent no look angles','-','check STAT: raw=/geo=',d.nchan||0,'-','-','-','-'])}"
+    "else{for(i=0;i<d.svs.length;i++){var v=d.svs[i];t+=row([v[0],v[1],v[2],v[3],v[4],v[5],v[6],f(v[7],4)])}}"
     "document.getElementById('sv').innerHTML=t}"
     "setInterval(tick,1000);tick()"
     "</script></body></html>";
@@ -159,6 +163,22 @@ static esp_err_t handler_status_json(httpd_req_t *req)
     jb(&b, ",\"funnel\":[%d,%d,%d,%d,%d]",
        d.n_chan_in, d.n_snr_ok, d.n_pair_ok, d.n_geo_ok, d.n_elev_ok);
     jb_num(&b, "maghdg", d.mag_heading_raw_deg, 2);
+    {
+        /* Position of the aft antenna, from the receiver's own fix (NAV-POSLLH).
+         * Published even when the heading itself is suppressed: coordinates are not
+         * a heading, and the safety policy is about heading. */
+        hd_pos_t p;
+        int age = 0;
+        if (hc_gnss_position(0, &p, 0, &age)) {
+            jb_num(&b, "lat", (float)p.lat_deg, 7);
+            jb_num(&b, "lon", (float)p.lon_deg, 7);
+            jb_num(&b, "alt", p.hmsl_m, 1);
+            jb_num(&b, "acc", p.hacc_m, 1);
+            jb(&b, ",\"posage\":%d", age);
+        } else {
+            jb(&b, ",\"lat\":null,\"posage\":-1");
+        }
+    }
     jb_num(&b, "B", sqrtf(s->mag_last[0] * s->mag_last[0] +
                           s->mag_last[1] * s->mag_last[1] +
                           s->mag_last[2] * s->mag_last[2]), 1);
@@ -278,6 +298,11 @@ static esp_err_t handler_cmd(httpd_req_t *req)
 static esp_err_t handler_page(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
+    /* No validators and no expiry means the browser caches this heuristically, so after
+     * a firmware update the page in front of the user is the OLD one (tables missing,
+     * fields renamed) and nothing in the log hints at it. Seen on the bench: the
+     * satellite table was live on the device but invisible in the browser. */
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }

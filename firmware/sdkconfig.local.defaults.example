@@ -34,6 +34,13 @@ CONFIG_HC_AP_SSID="HCbench"
 CONFIG_HC_AP_PASSPHRASE="bench1234"      # "" = open network (bench only)
 CONFIG_HC_AP_CHANNEL=6
 
+# ---- bench command paths ------------------------------------------------
+# Type HC commands on the console (log port) - works with no network at all:
+#   CONFIG_HC_CMD_ENABLE_CONSOLE=y            (default)
+# And on the NMEA0183 line (GPIO40 TX / GPIO39 RX): replies are plain text, not NMEA,
+# so this is a bring-up aid only - never on a boat.
+CONFIG_HC_CMD_ENABLE_0183=y
+
 # ---- bench geometry ---------------------------------------------------------
 # Measured antenna spacing on the bench jig, in millimetres.
 CONFIG_HC_BASELINE_MM=730

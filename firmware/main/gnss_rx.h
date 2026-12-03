@@ -55,7 +55,9 @@ typedef struct {
     uint16_t ngeo;
     hc_chan_obs_t chan[HC_MAX_CHAN];
     hc_geo_t      geo[HC_MAX_SV];
-    /* NMEA-derived status (GGA/RMC) */
+    /* Position/fix status taken from NMEA, if the receiver ever speaks it. This
+     * module does not (NMEA output cannot be enabled), so the position comes from
+     * NAV-POSLLH instead - see hc_gnss_t.pos. */
     uint8_t  fix_quality;   /* 0 none, 1 SPS, 2 DGPS, 4 RTK, 5 float RTK */
     uint8_t  n_sats_nmea;
     uint8_t  nmea_valid;    /* at least one good sentence seen            */
@@ -97,6 +99,18 @@ typedef struct {
     /* last good GGA sentence body (pass-through for NMEA0183) */
     char     gga[HC_MAX_SENT_LEN];
     bool     gga_valid;
+    /* Acknowledgement of the last config frame, read by the 'HDSEND' probe: the
+     * module answers ACK-OK / ACK-NAK asynchronously on the same wire. */
+    volatile uint32_t n_ack_ok, n_ack_nak;
+    volatile uint8_t  ack_cls, ack_id, ack_nak;
+    /* The receiver's own position fix (NAV-POSLLH, 0x01 0x02), decoded by
+     * hd_parse_posllh(). Trusted only while hc_gnss_position() says it is fresh:
+     * an antenna that stopped answering must not keep reporting yesterday's
+     * coordinates. This is also what drives the GGA sentence on the 0183 port -
+     * the module refuses to speak NMEA (class 0x0E is NAKed) but does stream its
+     * solution in binary, and binary is the more consistent source anyway. */
+    hd_pos_t pos;
+    int64_t  pos_last_us;
 } hc_gnss_t;
 
 extern hc_gnss_t g_gnss[2];
@@ -125,6 +139,34 @@ bool hc_gnss_last_gga(int ant, char *out, size_t outcap);
 
 /** Ask for the module firmware version (MON-VER); reply is logged by the task. */
 esp_err_t hc_gnss_query_version(int ant);
+
+/**
+ * Send one arbitrary protocol frame to a receiver (bench probe of the module's
+ * configuration surface: which messages can be switched on, e.g. a position/velocity
+ * solution or NMEA GGA). The answer is an asynchronous ACK-OK / ACK-NAK; read it with
+ * hc_gnss_wait_ack(), passing the counters sampled just before sending.
+ */
+esp_err_t hc_gnss_send_raw(int ant, uint8_t cls, uint8_t id,
+                           const uint8_t *pay, size_t pay_len);
+
+/** Counters of pending-free ACK state, for hc_gnss_send_raw()/wait_ack pairs. */
+void hc_gnss_ack_counters(int ant, uint32_t *ok, uint32_t *nak);
+
+/** true = an acknowledgement arrived; *nak reports which one. false = timeout. */
+bool hc_gnss_wait_ack(int ant, uint32_t ok_before, uint32_t nak_before,
+                      int timeout_ms, bool *nak, uint8_t *cls, uint8_t *id);
+
+/** One line listing the class/ids the receiver has sent, with counts, e.g.
+ *  "02/57 x120(2308B) 01/30 x120(584B)". */
+int hc_gnss_seen_ids(int ant, char *out, size_t cap);
+
+/** The receiver's own position. false = never received, older than max_age_ms
+ *  (0 = any age), or it failed a range check. */
+bool hc_gnss_position(int ant, hd_pos_t *out, int max_age_ms, int *age_ms);
+
+/** 'GNGGA,...' sentence body built from that position plus the satellites this
+ *  receiver is tracking. false = no fresh position. */
+bool hc_gnss_gga(int ant, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

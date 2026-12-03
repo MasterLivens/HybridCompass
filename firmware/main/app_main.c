@@ -170,6 +170,10 @@ static void task_navout(void *arg)
 
         const hc_nav_t nav = hc_solver_nav();
 
+        /* Keep the 0183 RX ring drained (and answer bench commands on it) even when
+         * the transmitter has nothing legal to say. */
+        hc_nmea0183_poll();
+
         hc_nmea0183_tick(&nav);
         hc_n2k_tick(&nav, (tick % CONFIG_HC_HDT_RATE_HZ) == 0);
 
@@ -181,11 +185,19 @@ static void task_navout(void *arg)
         }
         hc_bsp_led_hdg(nav.valid);
 
-        /* 1 Hz: pass the aft antenna's GGA straight through to the RS-422 port */
+        /* 1 Hz: latitude/longitude for the RS-422 port, from the aft antenna.
+         * Its own NMEA sentence is passed straight through if it ever produces one;
+         * this receiver firmware does not (it NAKs enabling NMEA output), so the
+         * sentence is built here from the binary NAV-POSLLH fix. No fix, no
+         * position sentence - a stale coordinate is worse than none. */
         if ((tick % CONFIG_HC_HDT_RATE_HZ) == 0) {
             char gga[HC_MAX_SENT_LEN];
             if (hc_gnss_last_gga(0, gga, sizeof gga)) {
                 hc_nmea0183_set_gga(gga);
+            } else if (hc_gnss_gga(0, gga, sizeof gga)) {
+                hc_nmea0183_set_gga(gga);
+            } else {
+                hc_nmea0183_set_gga(NULL);
             }
         }
     }
@@ -312,6 +324,28 @@ static void print_status(void)
         }
         ESP_LOGI(TAG, "TRACK: a1 %d raw-ch / %d sv | a2 %d raw-ch / %d sv | best C/N0 %u / %u dB-Hz",
                  ch[0], sv[0], ch[1], sv[1], snr[0], snr[1]);
+
+        /* Where the boat is, from each receiver's own fix. Reported apart from the
+         * heading: a position does not depend on the heading chain being legal, and
+         * an antenna that stopped answering shows up here as a missing fix. */
+        {
+            hd_pos_t p0, p1;
+            int age0 = 0, age1 = 0;
+            const bool h0 = hc_gnss_position(0, &p0, 0, &age0);
+            const bool h1 = hc_gnss_position(1, &p1, 0, &age1);
+            if (h0 || h1) {
+                ESP_LOGI(TAG, "POS: a1 %.6f%c %.6f%c MSL %.1f m (+-%.1f m, %d ms) |"
+                              " a2 %.6f%c %.6f%c MSL %.1f m (+-%.1f m, %d ms)",
+                         h0 ? fabs(p0.lat_deg) : 0.0, (h0 && p0.lat_deg < 0.0) ? 'S' : 'N',
+                         h0 ? fabs(p0.lon_deg) : 0.0, (h0 && p0.lon_deg < 0.0) ? 'W' : 'E',
+                         h0 ? (double)p0.hmsl_m : 0.0, h0 ? (double)p0.hacc_m : 0.0, age0,
+                         h1 ? fabs(p1.lat_deg) : 0.0, (h1 && p1.lat_deg < 0.0) ? 'S' : 'N',
+                         h1 ? fabs(p1.lon_deg) : 0.0, (h1 && p1.lon_deg < 0.0) ? 'W' : 'E',
+                         h1 ? (double)p1.hmsl_m : 0.0, h1 ? (double)p1.hacc_m : 0.0, age1);
+            } else {
+                ESP_LOGW(TAG, "POS: no position fix from either receiver yet");
+            }
+        }
     }
     ESP_LOGI(TAG, "SOLVE: nsat=%d ndd=%d rms=%.4f cyc (2nd %.4f @ %.0f deg) -> %s | "
                   "baseline search: hdg=%.2f pitch=%.2f (%d evals) | "

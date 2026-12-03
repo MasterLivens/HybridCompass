@@ -23,6 +23,7 @@
 
 #include "hc_board.h"
 #include "hc_cfg.h"
+#include "hc_cmd.h"
 #include "nav_out.h"
 
 static const char *TAG = "navout";
@@ -188,8 +189,10 @@ void hc_n2k_tick(const hc_nav_t *nav, bool send_attitude)
 /* ------------------------------------------------------------ NMEA0183 */
 static bool     s_nmea_ok;
 static uint32_t s_nmea_tx, s_nmea_rx;
+static uint32_t s_nmea_cmd;      /* command lines answered on this port */
 static uart_port_t s_nmea_port = HC_NMEA0183_UART;
 static char     s_gga[120];
+static bool     s_gga_new;      /* emit each fix once, not at the HDT rate */
 
 esp_err_t hc_nmea0183_init(uint32_t baud)
 {
@@ -221,19 +224,55 @@ esp_err_t hc_nmea0183_init(uint32_t baud)
 bool hc_nmea0183_enabled(void) { return s_nmea_ok; }
 uint32_t hc_nmea0183_tx_lines(void) { return s_nmea_tx; }
 
-uint32_t hc_nmea0183_rx_bytes(void)
+uint32_t hc_nmea0183_rx_bytes(void) { return s_nmea_rx; }
+uint32_t hc_nmea0183_cmd_count(void) { return s_nmea_cmd; }
+
+/* Drain the RX ring of the 0183 UART. Nobody else ever reads this port, so without
+ * this the ring just fills up and the '0183 rx=' counter saturates at the buffer
+ * size - which hides whether the wire is actually carrying anything. Called from the
+ * navout task (a few tens of Hz), which is frequent enough for typed text.
+ *
+ * With CONFIG_HC_CMD_ENABLE_0183 the bytes are also assembled into command lines:
+ * type 'STAT' + CR on GPIO39, read the answer on GPIO40. Only lines that start with a
+ * known verb are consumed, so a real NMEA source on the bus is left alone. */
+void hc_nmea0183_poll(void)
 {
     if (!s_nmea_ok) {
-        return 0;
+        return;
     }
-#if (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0))
-    size_t n = 0;
-#else
-    int n = 0;
-#endif
-    uart_get_buffered_data_len(s_nmea_port, &n);
+
+    uint8_t b[64];
+    const int n = uart_read_bytes(s_nmea_port, b, sizeof b, 0);
+    if (n <= 0) {
+        return;
+    }
     s_nmea_rx += (uint32_t)n;
-    return (uint32_t)n;
+
+#if CONFIG_HC_CMD_ENABLE_0183
+    static char line[128];
+    static char rep[HC_CMD_REPLY_MAX];
+    static size_t ln;
+
+    for (int i = 0; i < n; i++) {
+        const char c = (char)b[i];
+        if (c == '\r' || c == '\n') {
+            line[ln] = '\0';
+            if (ln > 0 && hc_cmd_looks_like_command(line)) {
+                const int w = hc_cmd_exec(line, rep, sizeof rep);
+                uart_write_bytes(s_nmea_port, rep, (size_t)w);
+                uart_wait_tx_done(s_nmea_port, pdMS_TO_TICKS(100));
+                s_nmea_cmd++;        /* not navigation output: counted apart */
+            }
+            ln = 0;
+            continue;
+        }
+        if (c >= 0x20 && c < 0x7f && ln + 1u < sizeof line) {
+            line[ln++] = c;
+        } else if (ln + 1u >= sizeof line) {
+            ln = 0;                       /* over-long line: drop it */
+        }
+    }
+#endif
 }
 
 void hc_nmea0183_set_gga(const char *gga)
@@ -252,6 +291,7 @@ void hc_nmea0183_set_gga(const char *gga)
     }
     memcpy(s_gga, body, n);
     s_gga[n] = 0;
+    s_gga_new = true;
 }
 
 /** body excludes '$'; appends the checksum and CRLF. */
@@ -300,7 +340,11 @@ void hc_nmea0183_tick(const hc_nav_t *nav)
         nmea_emit(body);
     }
 
-    if (s_gga[0]) {
-        nmea_emit(s_gga);      /* already checksummed: strip and re-compute */
+    if (s_gga[0] && s_gga_new) {
+        /* The receiver's position arrives at 1 Hz while this task runs at the HDT
+         * rate: emitting on every tick would put the same fix on the wire ten
+         * times a second and bury the heading sentences. */
+        nmea_emit(s_gga);
+        s_gga_new = false;
     }
 }

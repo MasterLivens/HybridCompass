@@ -142,6 +142,7 @@ uint32_t hc_n2k_tx_frames(void) { return 1000; }
 uint32_t hc_n2k_tx_errors(void) { return 0; }
 uint32_t hc_nmea0183_tx_lines(void) { return 500; }
 uint32_t hc_nmea0183_rx_bytes(void) { return 0; }
+uint32_t hc_nmea0183_cmd_count(void) { return 7; }
 
 bool hc_gnss_snapshot(int ant, hc_epoch_t *out)
 {
@@ -176,6 +177,63 @@ esp_err_t hc_gnss_enable_stream(int ant, bool on)
     t_gnss_rearm++;
     t_gnss_ant = ant;
     return ESP_OK;
+}
+
+/* HDSEND: remember the frame so the test can check the byte-level result, and
+ * answer like the module does - CFG frames ACK-OK, unknown class NAKs. */
+int      t_hdsend_n;                 /* how many frames were sent */
+int      t_hdsend_cls, t_hdsend_id;  /* last frame */
+int      t_hdsend_paylen;
+uint8_t  t_hdsend_pay[24];
+esp_err_t hc_gnss_send_raw(int ant, uint8_t cls, uint8_t id, const uint8_t *pay, size_t pay_len)
+{
+    if (ant < 0 || ant > 1 || pay_len > sizeof t_hdsend_pay) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    t_hdsend_n++;
+    t_hdsend_cls = cls;
+    t_hdsend_id = id;
+    t_hdsend_paylen = (int)pay_len;
+    memcpy(t_hdsend_pay, pay, pay_len);
+    return ESP_OK;
+}
+bool hc_gnss_position(int ant, hd_pos_t *out, int max_age_ms, int *age_ms)
+{
+    (void)ant; (void)max_age_ms;
+    if (age_ms) {
+        *age_ms = -1;
+    }
+    if (out) {
+        memset(out, 0, sizeof *out);
+    }
+    return false;      /* no receiver on the host */
+}
+
+int hc_gnss_seen_ids(int ant, char *out, size_t cap)
+{
+    (void)ant;
+    if (!out || !cap) {
+        return 0;
+    }
+    snprintf(out, cap, "02 57 x100, 01 30 x100");
+    return (int)strlen(out);
+}
+
+void hc_gnss_ack_counters(int ant, uint32_t *ok, uint32_t *nak)
+{
+    (void)ant;
+    if (ok) *ok = 0;
+    if (nak) *nak = 0;
+}
+bool hc_gnss_wait_ack(int ant, uint32_t ok_before, uint32_t nak_before,
+                      int timeout_ms, bool *nak, uint8_t *cls, uint8_t *id)
+{
+    (void)ok_before; (void)nak_before; (void)timeout_ms;
+    if (ant < 0 || ant > 1) return false;
+    if (nak) *nak = (t_hdsend_cls != 0x06);      /* only CFG is a known config class */
+    if (cls) *cls = (uint8_t)t_hdsend_cls;
+    if (id)  *id  = (uint8_t)t_hdsend_id;
+    return true;
 }
 
 uint32_t hc_udp_tx_packets(void) { return 42; }

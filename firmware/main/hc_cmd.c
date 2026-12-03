@@ -247,9 +247,27 @@ static void cmd_stat(out_t *o)
         p1->locked ? "LOCK" : "free", (unsigned)p1->n_edges, (long)p1->jitter_ns,
         p2->locked ? "LOCK" : "free", (unsigned)p2->n_edges, (long)p2->jitter_ns,
         (long)p1->skew_ns);
-    app(o, "STAT bus N2K tx=%lu err=%lu | 0183 tx=%lu rx=%lu\r\n",
+    for (int a = 0; a < 2; a++) {
+        hd_pos_t p;
+        int age = 0;
+        if (hc_gnss_position(a, &p, 0, &age)) {
+            app(o, "STAT pos a%d: %.7f%c %.7f%c  ell %.1f m  MSL %.1f m  +-%.1f/%.1f m  %d ms ago\r\n",
+                a + 1, fabs(p.lat_deg), (p.lat_deg < 0.0) ? 'S' : 'N',
+                fabs(p.lon_deg), (p.lon_deg < 0.0) ? 'W' : 'E',
+                (double)p.alt_m, (double)p.hmsl_m, (double)p.hacc_m, (double)p.vacc_m, age);
+        } else {
+            app(o, "STAT pos a%d: no fix\r\n", a + 1);
+        }
+    }
+    app(o, "STAT bus N2K tx=%lu err=%lu | 0183 tx=%lu rx=%lu cmd=%lu\r\n",
         (unsigned long)hc_n2k_tx_frames(), (unsigned long)hc_n2k_tx_errors(),
-        (unsigned long)hc_nmea0183_tx_lines(), (unsigned long)hc_nmea0183_rx_bytes());
+        (unsigned long)hc_nmea0183_tx_lines(), (unsigned long)hc_nmea0183_rx_bytes(),
+        (unsigned long)hc_nmea0183_cmd_count());
+    {
+        char seen[240];
+        hc_gnss_seen_ids(0, seen, sizeof seen);
+        app(o, "STAT msg a1: %s\r\n", seen[0] ? seen : "(nothing yet)");
+    }
     {
         hc_wifi_stat_t w;
         hc_wifi_status(&w);
@@ -644,7 +662,8 @@ static void cmd_help(out_t *o)
 {
     app(o, "HC command protocol v1 (see firmware/PROTOCOL.md)\r\n"
            "  HELP ID STAT CFG SV [ant] IMU SENS NET\r\n"
-           "  SET <K>=<V>   K: L(mm) HOF MYAW MRR MRP DEC (deg) UDPH UDPP UDPR WEBP\r\n"
+           "  SET <K>=<V>   K: L(mm) HOF MYAW MRR MRP DEC (deg) UDPH UDPP UDPR WEBP CMDP\r\n"
+           "               TXP SSID SIP APSSID APCH BAUD0183 (see GET for the full list)\r\n"
            "               CMDP TXP SSID SIP WPASS APSSID APCH APPASS\r\n"
            "  GET <K> (same keys, secrets read back as set) | SAVE | FACTORYRESET\r\n"
            "  REBOOT\r\n"
@@ -654,7 +673,126 @@ static void cmd_help(out_t *o)
            "  WIFI [MODE=STA|AP|OFF SSID=x PASS=y SIP=ip APSSID=x APPASS=y APCH=n TXP=n]\r\n"
            "       [ON OFF RECONNECT STATUS]   AP role = the device makes its own net\r\n"
            "  IP                               (address / mask / gw / MAC / RSSI)\r\n"
+           "  HDSEND [ANT=1|2|ALL] CLS=hh ID=hh [PAY=hexhex]   raw protocol frame + ACK\r\n"
+           "  HDSEND LIST                      (known class/id and what to try)\r\n"
            "  LOG LEVEL=<none|error|warn|info|debug|verbose>\r\n");
+}
+
+/* ------------------------------------------------------------------ HDSEND */
+/* The module's configuration surface is undocumented and firmware-specific: whether a
+ * position/velocity solution, NMEA GGA, or another message can be switched on at all is
+ * only knowable by asking and reading ACK-OK / ACK-NAK. Rather than recompile per
+ * attempt, expose the raw frame: HDSEND CLS=06 ID=01 PAY=0E0001 */
+static int hexbytes(const char *s, uint8_t *out, int cap)
+{
+    int n = 0;
+    while (s && *s) {
+        int v = 0;
+        for (int i = 0; i < 2; i++) {
+            const char c = *s++;
+            if (c >= '0' && c <= '9') {
+                v = v * 16 + (c - '0');
+            } else if (c >= 'a' && c <= 'f') {
+                v = v * 16 + (c - 'a' + 10);
+            } else if (c >= 'A' && c <= 'F') {
+                v = v * 16 + (c - 'A' + 10);
+            } else {
+                return -1;                  /* odd length or non-hex */
+            }
+        }
+        if (n >= cap) {
+            return -1;
+        }
+        out[n++] = (uint8_t)v;
+    }
+    return n;
+}
+
+static void cmd_hdsend(out_t *o, const char *p)
+{
+    /* A probe command gets typed by hand under pressure, so its keys may come in any
+     * order (unlike TLM/WIFI, whose grammar is positional and documented). */
+    char sb[128];
+    snprintf(sb, sizeof sb, "%s", p ? p : "");
+
+    bool want_list = false;
+    int want = -1;                       /* -1 = both antennas */
+    int cls = -1, id = -1, npay = 0;
+    uint8_t pay[24];
+
+    for (char *tk = strtok(sb, " \t"); tk; tk = strtok(NULL, " \t")) {
+        char *eq = strchr(tk, '=');
+        if (!eq) {
+            if (strcasecmp(tk, "LIST") == 0) {
+                want_list = true;
+            }
+            continue;
+        }
+        *eq = '\0';
+        const char *val = eq + 1;
+        if (strcasecmp(tk, "ANT") == 0) {
+            want = (strcasecmp(val, "ALL") == 0) ? -1 : ((atoi(val) == 2) ? 1 : 0);
+        } else if (strcasecmp(tk, "CLS") == 0) {
+            cls = (int)strtol(val, NULL, 16);
+        } else if (strcasecmp(tk, "ID") == 0) {
+            id = (int)strtol(val, NULL, 16);
+        } else if (strcasecmp(tk, "PAY") == 0) {
+            npay = hexbytes(val, pay, (int)sizeof pay);
+            if (npay < 0) {
+                err(o, "HDSEND PAY must be an even number of hex digits");
+                return;
+            }
+        } else {
+            char m[64];
+            snprintf(m, sizeof m, "HDSEND: unknown key '%.16s'", tk);
+            err(o, m);
+            return;
+        }
+    }
+
+    if (want_list) {
+        app(o, "HDSEND class/id as documented for this protocol (SPEC \u00a73.2):\r\n");
+        app(o, "  %02X %02X  NAV-SVINFO   pseudorange + look angles\r\n", HD_CLS_NAV, HD_ID_NAV_SVINFO);
+        app(o, "  %02X %02X  RXM-RAWX     raw carrier phase\r\n", HD_CLS_RXM, HD_ID_RXM_RAWX);
+        app(o, "  %02X %02X  CFG-MSG      PAY=<msgClass><msgId><on>  enables a message\r\n", HD_CLS_CFG, HD_ID_CFG_MSG);
+        app(o, "  %02X %02X  MON-VER      firmware version\r\n", HD_CLS_MON, HD_ID_MON_VER);
+        app(o, "HDSEND measured on this bench (HD8040D, fw 3.1509.dcaae6):\r\n");
+        app(o, "  it streams 01/01, 01/02 (POSLLH = its own lat/lon), 01/11, 01/12, 01/21,\r\n");
+        app(o, "  01/22, 01/30 (SVINFO), 01/31, 02/57 (RAWX) and 0A/04 without being asked.\r\n");
+        app(o, "  class-02 config frames are answered with ACK-OK; most class-06 (u-blox style)\r\n");
+        app(o, "  enables are NAKed, every attempt to switch NMEA output on (0E xx) included.\r\n");
+        app(o, "  That is why the 0183 port's latitude/longitude is built from binary POSLLH.\r\n");
+        app(o, "HDSEND then watch 'STAT msg a1:' - it lists every class/id the module\r\n");
+        app(o, "  actually sends, and the log dumps the payload of each new one in hex.\r\n");
+        return;
+    }
+
+    if (cls < 0 || id < 0 || cls > 0xFF || id > 0xFF) {
+        err(o, "HDSEND needs CLS=hh ID=hh [PAY=hexhex] [ANT=1|2|ALL]");
+        return;
+    }
+
+    for (int a = 0; a < 2; a++) {
+        if (want >= 0 && want != a) {
+            continue;
+        }
+        uint32_t ok0 = 0, nak0 = 0;
+        hc_gnss_ack_counters(a, &ok0, &nak0);
+        const esp_err_t e = hc_gnss_send_raw(a, (uint8_t)cls, (uint8_t)id, pay, (size_t)npay);
+        if (e != ESP_OK) {
+            app(o, "HDSEND ANT%d: send failed (%s)\r\n", a + 1, esp_err_to_name(e));
+            continue;
+        }
+        bool nak = false;
+        uint8_t acls = 0, aid = 0;
+        if (hc_gnss_wait_ack(a, ok0, nak0, 800, &nak, &acls, &aid)) {
+            app(o, "HDSEND ANT%d -> %s for %02X %02X\r\n", a + 1,
+                nak ? "ACK-NAK (module rejected it)" : "ACK-OK (accepted)", acls, aid);
+        } else {
+            app(o, "HDSEND ANT%d -> no ACK in 800 ms (not a config frame, or silent)\r\n", a + 1);
+        }
+    }
+    app(o, "HDSEND watch 'STAT msg a1:' and the log's 'msg NN NN len=' dumps\r\n");
 }
 
 /* ------------------------------------------------------------------ dispatch */
@@ -726,6 +864,8 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
     } else if ((rest = word(s, "IP"))) {
         (void)rest;
         cmd_ip(&o);
+    } else if ((rest = word(s, "HDSEND"))) {
+        cmd_hdsend(&o, rest);
     } else if ((rest = word(s, "NET"))) {
         (void)rest;
         wifi_report(&o, "NET");
@@ -877,6 +1017,7 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
         else if (strcasecmp(key, "WEBP") == 0) { nk = 2; }
         else if (strcasecmp(key, "CMDP") == 0) { nk = 3; }
         else if (strcasecmp(key, "TXP")  == 0) { nk = 4; }
+        else if (strcasecmp(key, "BAUD0183") == 0) { nk = 5; }
         if (nk >= 0) {
             float v = 0.0f;
             if (!parse_num(vbuf, &v)) {
@@ -892,6 +1033,11 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
             case 2: what = "web port";                           break;
             case 3: what = "command port";                       break;
             case 4: what = "max TX power";   lo = 0; hi = 84;     live = true; break;
+            /* The 0183 line rate is worth a key: 4800 baud carries about 480 B/s and
+             * the sentence set (HDT/HDM/ROT at the HDT rate plus GGA) is already
+             * close to that, so a STAT reply queues for seconds. Plotsters and a
+             * comfortable bench normally run 38400. */
+            case 5: what = "0183 baud";      lo = 1200; hi = 115200;          break;
             }
             if (v < lo || v > hi) {
                 char m[64];
@@ -906,6 +1052,7 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
             case 2: g_cfg.web_port     = (uint16_t)v; break;
             case 3: g_cfg.cmd_port     = (uint16_t)v; break;
             case 4: g_cfg.max_tx_power = (uint8_t)v;  break;
+            case 5: g_cfg.nmea0183_baud = (uint16_t)v; break;
             }
             hc_cfg_sanitize();
             hc_cfg_save();
@@ -915,7 +1062,8 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
                 hc_udp_notify_config_changed();
             }
             app(&o, "OK %s = %s (%s)\r\n%s\r\n", key, vbuf, what,
-                live ? "" : "   stored - takes effect after REBOOT, the socket is already bound");
+                live ? "" : (nk == 5 ? "   stored - takes effect after REBOOT, the UART is already initialised"
+                                    : "   stored - takes effect after REBOOT, the socket is already bound"));
             return (int)o.n;
         }
 
@@ -963,6 +1111,7 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
         else if (strcasecmp(k, "WEBP")   == 0) { app(&o, "WEBP=%u\r\n", (unsigned)g_cfg.web_port); }
         else if (strcasecmp(k, "CMDP")   == 0) { app(&o, "CMDP=%u\r\n", (unsigned)g_cfg.cmd_port); }
         else if (strcasecmp(k, "TXP")    == 0) { app(&o, "TXP=%u\r\n", (unsigned)g_cfg.max_tx_power); }
+        else if (strcasecmp(k, "BAUD0183") == 0) { app(&o, "BAUD0183=%u\r\n", (unsigned)g_cfg.nmea0183_baud); }
         else if (strcasecmp(k, "APCH")   == 0) { app(&o, "APCH=%u\r\n", (unsigned)g_cfg.ap_channel); }
         else if (strcasecmp(k, "SSID")   == 0) { app(&o, "SSID=%s\r\n", g_cfg.wifi_ssid); }
         else if (strcasecmp(k, "APSSID") == 0) { app(&o, "APSSID=%s\r\n", g_cfg.ap_ssid); }
@@ -1034,8 +1183,8 @@ bool hc_cmd_looks_like_command(const char *line)
 {
     static const char *verbs[] = {
         "HELP", "ID", "STAT", "STATUS", "CFG", "GETCFG", "SET", "GET", "SV", "SAT",
-        "IMU", "SENS", "NET", "CAL", "REINIT", "TLM", "TELEM", "WIFI", "LAN",
-        "SAVE", "LOG",
+        "IMU", "SENS", "NET", "CAL", "REINIT", "TLM", "TELEM", "WIFI", "LAN", "IP",
+        "HDSEND", "SAVE", "LOG",
         "REBOOT", "FACTORYRESET", "RESET",
     };
     if (!line) {

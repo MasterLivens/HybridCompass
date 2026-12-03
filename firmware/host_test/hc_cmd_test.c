@@ -18,6 +18,8 @@
 extern int t_nvs_commit, t_udp_notify, t_gnss_rearm, t_gnss_ant;
 extern int t_wifi_start, t_wifi_creds, t_wifi_apply, t_wifi_mode, t_wifi_mode_last;
 extern int t_restart, t_sensors_init;
+extern int t_hdsend_n, t_hdsend_cls, t_hdsend_id, t_hdsend_paylen;
+extern uint8_t t_hdsend_pay[24];
 extern char t_last_ssid[64];
 
 static int fails = 0;
@@ -293,6 +295,17 @@ int main(void)
     CHECK(has("range"));
     run("SET UDPR=0");
     CHECK(has("range"));
+    /* The 0183 line rate is a key too: at 4800 baud the sentence set and a STAT
+     * reply queue for seconds, so retuning it without a rebuild matters. */
+    run("SET BAUD0183=38400");
+    CHECK(has("OK BAUD0183 = 38400"));
+    CHECK(has("REBOOT"));
+    run("GET BAUD0183");
+    CHECK(has("BAUD0183=38400"));
+    run("SET BAUD0183=600");
+    CHECK(has("range"));
+    run("SET BAUD0183=abc");
+    CHECK(has("number"));
     run("SET UDPH=192.168.6.139");
     CHECK(has("OK UDPH"));
     run("GET UDPH");
@@ -315,6 +328,45 @@ int main(void)
     CHECK(hasnt("apsecret") && has("set"));
     run("GET SSID");
     CHECK(has("SSID="));
+
+    /* HDSEND: the raw-frame probe. The grammar is the only thing standing between a
+     * typed line and a byte sequence going into the GNSS receiver, so check the byte
+     * level (hex pairing, ANT selection) and both ACK branches. */
+    run("HDSEND CLS=06 ID=01 PAY=0E0001 ANT=1");
+    CHECK(t_hdsend_n == 1);
+    CHECK(t_hdsend_cls == 0x06 && t_hdsend_id == 0x01);
+    CHECK(t_hdsend_paylen == 3);
+    CHECK(t_hdsend_pay[0] == 0x0E && t_hdsend_pay[1] == 0x00 && t_hdsend_pay[2] == 0x01);
+    CHECK(has("ACK-OK"));
+    run("HDSEND CLS=99 ID=01 ANT=2");
+    CHECK(has("ACK-NAK"));
+    run("HDSEND CLS=06 ID=01 ANT=1");
+    CHECK(t_hdsend_paylen == 0);
+    const int sent_before = t_hdsend_n;
+    run("HDSEND CLS=06 ID=01 PAY=0E0");           /* odd number of hex digits */
+    CHECK(out[0] == 'E');
+    CHECK(t_hdsend_n == sent_before);             /* a rejected line sends nothing */
+    run("HDSEND");
+    CHECK(has("CLS=hh"));
+    run("HDSEND LIST");
+    CHECK(has("CFG-MSG") && has("NAV-SVINFO"));
+    /* Regression: an optional key that is absent must not advance the scanner. On the
+     * device, 'HDSEND CLS=06 ID=01 PAY=012101' (no ANT=) fed NULL to kv() and panicked
+     * core 0 - the host tests missed it because every case spelled ANT=. */
+    run("HDSEND CLS=06 ID=01 PAY=012101");
+    CHECK(has("ACK-"));
+    run("HDSEND CLS=06 ID=01");
+    CHECK(has("ACK-"));
+    run("HDSEND ANT=2 CLS=06 ID=01 PAY=012101");
+    CHECK(t_hdsend_cls == 0x06 && t_hdsend_id == 0x01);
+    /* keys in any order (it is a typed probe command): */
+    run("HDSEND PAY=012101 ANT=1 CLS=06 ID=01");
+    CHECK(t_hdsend_paylen == 3 && t_hdsend_pay[1] == 0x21);
+    run("HDSEND CLS=06 ID=01 BOGUS=1");
+    CHECK(has("unknown key"));
+    /* the UART taps decide whether to consume a line with this predicate */
+    CHECK(hc_cmd_looks_like_command("HDSEND CLS=06 ID=01"));
+    CHECK(!hc_cmd_looks_like_command("$GPGGA,123519,4807.038,N"));
 
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;

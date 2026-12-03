@@ -17,20 +17,30 @@ import re
 import sys
 import time
 
+import subprocess
+import sys
+import time
+
 import serial
-import esptool
 
 
 def hard_reset(port):
-    """Force the target into download mode and back, so the whole boot log is seen."""
+    """Force the target into download mode and back, so the whole boot log is seen.
+
+    The CLI is used on purpose: esptool's Python loader API changed shape across
+    versions (ESPLoader.detect_chip is gone in the v6.1 bundle), and a silent
+    ImportError here used to make 'reset' a no-op that quietly showed a half log.
+    """
     for _ in range(4):
-        try:
-            dev = esptool.ESPLoader.detect_chip(port, connect_mode="default", try_detect=True)
-            dev.hard_reset()
-            dev._port.close()
-            return
-        except Exception:
-            time.sleep(0.4)
+        r = subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32s3",
+                            "-p", port, "--before", "default-reset",
+                            "--after", "hard-reset", "read_mac"],
+                           capture_output=True, text=True, timeout=40)
+        if r.returncode == 0:
+            return True
+        time.sleep(0.5)
+    print("hard_reset failed - showing the log without a reset")
+    return False
 
 
 def main():

@@ -101,7 +101,9 @@ idf.py -p COM6 flash
 ```bash
 host_test/run_host_tests.sh          # 需要任意 gcc / clang（无需 ESP-IDF）
 #   1) hd_proto_test   hd_selftest = 0，SPEC §3.2 五条 HEX 指令逐字节比对 OK，SVINFO/rawx 往返 OK，
-#                      故意破坏校验位 -> n_ckerr=1 且能重同步；rawx 自动拟合表头长度
+#                      故意破坏校验位 -> n_ckerr=1 且能重同步；rawx 自动拟合表头长度；
+#                      NAV-POSLLH 用**台上采集的真实字节**验经纬度/高程/精度，全零与翻位必须拒收，
+#                      然合由它造的 GGA 文本字段逐个对（时间、ddmm.mmmm、半球、MSL/大地水准面差）
 #   2) solver_test     4 个真值航向 + 跨 0° + 3 星拒绝 + AR 确认门 + 离群剔除 + EKF + 失效静音
 #   3) hc_tlm_test     $HC... 报文：XOR 校验、字段序、被抑制航向必须是 nan、整句丢弃不截断
 #   4) hc_cmd_test     命令语法、参数夹取、REINIT 语义（不重启就能重配传感器流）、
@@ -188,9 +190,9 @@ datasheet 中控制寄存器名为 “Internal control 0/1/2/3”，**地址依�
   后果：场强合理性保护（`0.25×…3×` nominal）会把磁链判无效，硬铁误差也变大。
   做法：把模块拿离开发板/钢面 ≥10–20 cm，目标 |B| 落到 45–60 µT，再做 BOOT 长持标定
   （标定同时会把 nominal 场强写入 NVS，保护阈值随即可用）。
-### 5.3 另外两项尚未实现（不影响 M1–M4）
+### 5.3 另外几项尚未实现（不影响 M1–M4）
 - `BNO085` 只做了地址探测 + `GPIO15` 复位脚配置，SH-2/SHTP 四元数驱动属 M4 备选路径。
-- NMEA0183 的 RX（GPIO39）已装好驱动并计数，风速/计程仪转发与 Wi-Fi Web 配网页属 M5。
+- NMEA0183 的 RX（`GPIO39`）已接命令解释器（§6.7）；风速/计程仪转发属 M5。
 
 ---
 
@@ -408,6 +410,7 @@ python host_test/udp_tool.py listen            # 收遥测（校 XOR）
 python host_test/udp_tool.py cmd  <ip> STAT    # 发一条命令
 python host_test/udp_tool.py sky  <ip>         # 只看卫星几何 + 导航行
 python host_test/serial_cmd.py COM6 "IP" "NET"  # 不插网线也能配网络（控台 REPL）
+python host_test/0183_listen.py --baud=38400 COM5 9 "STAT"  # 听 0183 口（含 GGA）并在那个口上发命令
 ./host_test/build/cmd_eval "WIFI MODE=AP ON"   # 不接设备也能试命令文法（run_host_tests.sh 会造）
 ```
 
@@ -428,6 +431,64 @@ AP（热点）模式在 `TXP=40`（10 dBm）下稳定；`TXP=60`（15 dBm）与 
   不会覆盖已有项；不删就会拿到上一次的角色/功率/分区设置（实测被坑过一次）。
 - **`WIFI MODE=` 比句尾 `ON` 优先**：`ON` 曾经把角色打回上一个角色还回答 `OK`。
 - **`hc_cmd.c` 里不能用 C 注释举例子**：写 `/* SET L=730 */` 会提前终止（`*/`）。
+
+## 6.7 NMEA0183（RS-422）口：命令入口 + 经纬度输出（实测）
+
+接线（开发板阶段，裸 TTL）：`GPIO40`(TX) → 适配器 `RXD`，`GPIO39`(RX) ← 适配器 `TXD`，共地。
+PCBA 上这两个脚已经接 `SP490EEN`，**不要**把 TTL 直接接 A/B 差分端子。
+
+```bash
+python host_test/0183_listen.py COM5 9 "STAT"            # 4800（默认）
+python host_test/0183_listen.py --baud=38400 COM5 9 "STAT"
+```
+
+两件事在这个口上已经实测通：
+
+1. **命令（双向）**：`CONFIG_HC_CMD_ENABLE_0183=y`（台架 overlay 默认开，出厂默认关）后，
+   凡是 `hc_cmd_looks_like_command()` 认得的动词开头的行，都送同一个 `hc_cmd_exec()`，
+   回复从同一个口发回。`COM5` 发 `STAT` → 收到 10 行 `STAT ...`，`STAT bus` 里 `rx=6 cmd=1`。
+   正常的 NMEA 输入（`$GNGGA,...`）不会被误当命令，别人的 0183 数据流不会意外改配置。
+   `cmd` 与导航输出 `tx` 分开计数（命令回复不是航行数据）。
+2. **经纬度**：`$GNGGA` 每秒一句，坐标来自接收机自己的二进制定位（下面）。位置不受航向安全门
+   约束（经纬度不是航向），但“无定位就不发 GGA”仍成立——陈旧坐标比缺失更坏。
+
+### 6.7.1 为什么经纬度从二进制拿，而不是让接收机发 NMEA
+
+用户要求：“能从二进制拿就从二进制拿”，而实测结果也只允许这条路：
+
+- 这台 HD8040D（固件 `3.1509.dcaae6`，由 `MON-VER` 读到）**对所有 `CFG-MSG` class `0x0E`（NMEA）
+  一律 ACK-NAK**；`01/07`（NAV-PVT）也被 NAK。所以“把接收机 NMEA 透传出去”这个方案在这批固件上不存在。
+- 但它本来就按 1 Hz 输出自己的定位：`01/01`（POSECEF）、`01/02`（**POSLLH**，28 B）、`01/11`、`01/12`、
+  `01/21`、`01/22`、`01/30`（SVINFO）、`01/31`、`02/57`（RAWX）、`0A/04`（MON-VER）。
+  这个表在设备上用 `STAT msg a1` 看，`HDSEND LIST` 会把结论列出来。
+- `01/02` 的字段是 u-blox V3 布局（`iTOW`、`lon`/`lat` 1e-7°、`height`/`hMSL` mm、`hAcc`/`vAcc` mm）。
+  **怎么确定是对的**：两副天线解出来都是 `22.70961°N 114.38917°E`、椭球高 130 m、`hAcc` 4–7 m，
+  与阳台位置一致；`01/01` 的 ECEF 三轴也自洽。接收机的这套配置只存在 RAM，所以开机时会重发使能帧。
+- 解码在 `hd_parse_posllh()`（纯函数，用真实字节做回归测试）：全零（无定位）和越界
+  （单 bit 翻转能把纬度推到 210°）一律拒收。
+- 出口：日志 `POS: a1 … | a2 …`（含龄期 ms）、`STAT pos a1|a2`、Web 位置行与 `status.json` 的
+  `lat/lon/alt/acc/posage`、以及 0183 的 `$GNGGA`。
+
+### 6.7.2 GGA 里什么写、什么故意留空
+
+实测长这样（2026-12-04，阳台）：
+
+```text
+$GNGGA,160215.000,2242.5771760,N,11423.3497560,E,1,25,,131.46,M,-1.20,M,,*79
+```
+
+- `quality=1`（单点）：这套消息里没有任何字段能证明它是差分或 RTK，所以不敢报 4/5。
+- **`HDOP` 留空**：`01/21` 也在 1 Hz 输出，但字节解不出 u-blox DOP 结构（两次采样完全相同）；
+  没有可验证的值就不填一个看起来合理的，接收机自己的 `hAcc` 改在 `STAT pos`/Web 里报。
+- 时间字段 = `iTOW − 18 s`（2017-01-01 起的 GPS−UTC 跳秒）。这台接收机的 `NAV-UTC`（`01/09`）被 NAK，
+  读不到真跳秒，所以它是常量 `HD_GPS_LEAP_MS`；将来多一秒就改这一行（差 1 s 在海上就是几十米）。
+- GGA **只在定位刷新时发一次**（1 Hz），不按 HDT 的 10 Hz 复读：同一个坐标每秒贴 10 遍会把航向句
+  淹没（实测踩过，`s_gga_new` 就是为此存在）。
+- **4800 会饱和**（算术，不是抱怨）：4800 bit/s ≈ 480 B/s，HDT/HDM/ROT@10 Hz + GGA 已经接近上限，
+  一条 700 B 的 `STAT` 回复要 1.5–2 s 才排完。台架上 `SET BAUD0183=38400` + `REBOOT`（UART 已初始化，
+  所以必须重启）后瞬间完成；出厂默认仍用 4800（海事标准）。
+
+---
 
 ## 7. M2/M3 现场流程速查
 

@@ -31,7 +31,9 @@ static struct {
     uint16_t max_len;
 } s_hist[2][HD_HIST_N];
 
-static void hist_add(int ant, const hd_msg_t *m)
+/* returns the histogram slot, so the caller can dump the first payloads of a
+ * class/id it has never seen before (see gnss_handle_msg) */
+static int hist_add(int ant, const hd_msg_t *m)
 {
     const uint32_t ci = ((uint32_t)m->cls << 8) | m->id;
     for (int i = 0; i < HD_HIST_N; i++) {
@@ -40,15 +42,16 @@ static void hist_add(int ant, const hd_msg_t *m)
             if (m->len > s_hist[ant][i].max_len) {
                 s_hist[ant][i].max_len = m->len;
             }
-            return;
+            return i;
         }
         if (s_hist[ant][i].ci == 0) {
             s_hist[ant][i].ci = ci;
             s_hist[ant][i].n = 1;
             s_hist[ant][i].max_len = m->len;
-            return;
+            return i;
         }
     }
+    return -1;
 }
 
 static void hist_report(int ant, char *out, size_t cap)
@@ -260,7 +263,23 @@ static void gnss_dump_rawx(hc_gnss_t *g, const hd_msg_t *m)
 
 static void gnss_handle_msg(hc_gnss_t *g, const hd_msg_t *m)
 {
-    hist_add(g->ant, m);
+    /* Which messages does this firmware actually stream? The ids only look like
+     * u-blox's and the set varies per firmware build, so any new message is parsed
+     * starting from these hex samples: the first three payloads of each class/id are
+     * logged (three, because static and moving fields must be told apart without a
+     * second receiver). Longer payloads are truncated. */
+    const int hi = hist_add(g->ant, m);
+    if (hi >= 0 && s_hist[g->ant][hi].n <= 3) {
+        char hex[3 * 64 + 4];
+        int w = 0;
+        const int show = ((int)m->len < 64) ? (int)m->len : 64;
+        for (int i = 0; i < show && w + 4 < (int)sizeof hex; i++) {
+            w += snprintf(hex + w, sizeof hex - w, "%02X ", m->pay[i]);
+        }
+        hex[w] = '\0';
+        ESP_LOGI(TAG, "ANT%d msg %02X %02X len=%u bytes: %s",
+                 g->ant, m->cls, m->id, (unsigned)m->len, hex);
+    }
 
     if (m->cls == HD_CLS_RXM && m->id == HD_ID_RXM_RAWX) {
         hd_rawx_rec_t recs[HC_MAX_CHAN];
@@ -337,6 +356,17 @@ static void gnss_handle_msg(hc_gnss_t *g, const hd_msg_t *m)
         return;
     }
 
+    if (m->cls == HD_CLS_NAV && m->id == HD_ID_NAV_POSLLH) {
+        /* The receiver's own position fix. Latitude and longitude come from here,
+         * not from NMEA: this receiver firmware NAKs enabling NMEA output, while
+         * it does stream its solution in binary - and the binary sentence does not
+         * have to be re-parsed as text on the way in. */
+        if (hd_parse_posllh(m->pay, m->len, &g->pos)) {
+            g->pos_last_us = esp_timer_get_time();
+        }
+        return;
+    }
+
     if (m->cls == HD_CLS_NAV && m->id == HD_ID_NAV_SVINFO) {
         hd_svinfo_rec_t recs[HC_MAX_SV];
         int n = 0;
@@ -382,10 +412,16 @@ static void gnss_handle_msg(hc_gnss_t *g, const hd_msg_t *m)
     }
 
     if (m->cls == 0x05) {                       /* ACK / NAK */
+        g->ack_cls = m->len ? m->pay[0] : 0;
+        g->ack_id  = m->len ? m->pay[1] : 0;
         if (m->id == 0x00) {
+            g->ack_nak = 1;
+            g->n_ack_nak++;
             ESP_LOGE(TAG, "ANT%d ACK-NAK for cls=%02X id=%02X (module rejected command)",
-                     g->ant, m->len ? m->pay[0] : 0, m->len ? m->pay[1] : 0);
+                     g->ant, g->ack_cls, g->ack_id);
         } else {
+            g->ack_nak = 0;
+            g->n_ack_ok++;
             ESP_LOGD(TAG, "ANT%d ACK-OK", g->ant);
         }
         return;
@@ -573,9 +609,17 @@ esp_err_t hc_gnss_enable_stream(int ant, bool enable)
     if (n) {
         uart_write_bytes(g->port, (const char *)frame, n);
     }
-    /* 2) NAV-SVINFO @1 Hz: payload = msgClass 0x01, msgId 0x30, on/off */
+    /* 2) NAV-SVINFO and NAV-POSLLH @1 Hz: payload = msgClass, msgId, on/off.
+     *    POSLLH is the receiver's own position fix: latitude/longitude for the
+     *    0183 port and the web page come from it, because this receiver firmware
+     *    NAKs every attempt to switch NMEA output on (class 0x0E). */
     const uint8_t svpay[3] = { HD_CLS_NAV, HD_ID_NAV_SVINFO, enable ? 1 : 0 };
     n = hd_build(frame, sizeof frame, HD_CLS_CFG, HD_ID_CFG_MSG, svpay, 3);
+    if (n) {
+        uart_write_bytes(g->port, (const char *)frame, n);
+    }
+    const uint8_t pospay[3] = { HD_CLS_NAV, HD_ID_NAV_POSLLH, enable ? 1 : 0 };
+    n = hd_build(frame, sizeof frame, HD_CLS_CFG, HD_ID_CFG_MSG, pospay, 3);
     if (n) {
         uart_write_bytes(g->port, (const char *)frame, n);
     }
@@ -596,6 +640,76 @@ esp_err_t hc_gnss_query_version(int ant)
     return ESP_OK;
 }
 
+/* Bench probe of the module's configuration surface. Which messages a given HD8040D
+ * firmware will switch on (a position/velocity solution, NMEA GGA, ...) is not in any
+ * document we have, and the answer is per-firmware - so send a frame and read the
+ * ACK-OK / ACK-NAK. 'HDSEND' in hc_cmd is the human-facing side of this. */
+esp_err_t hc_gnss_send_raw(int ant, uint8_t cls, uint8_t id,
+                           const uint8_t *pay, size_t pay_len)
+{
+    if (ant < 0 || ant > 1 || pay_len > 24) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    hc_gnss_t *g = &g_gnss[ant];
+    uint8_t frame[40];
+    const size_t n = hd_build(frame, sizeof frame, cls, id, pay, pay_len);
+    if (!n) {
+        return ESP_FAIL;
+    }
+    if ((size_t)uart_write_bytes(g->port, (const char *)frame, n) != n) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+void hc_gnss_ack_counters(int ant, uint32_t *ok, uint32_t *nak)
+{
+    if (ant < 0 || ant > 1) {
+        return;
+    }
+    if (ok) {
+        *ok = g_gnss[ant].n_ack_ok;
+    }
+    if (nak) {
+        *nak = g_gnss[ant].n_ack_nak;
+    }
+}
+
+bool hc_gnss_wait_ack(int ant, uint32_t ok_before, uint32_t nak_before,
+                      int timeout_ms, bool *nak, uint8_t *cls, uint8_t *id)
+{
+    if (ant < 0 || ant > 1) {
+        return false;
+    }
+    hc_gnss_t *g = &g_gnss[ant];
+    const int64_t t0 = esp_timer_get_time();
+    while ((int64_t)(esp_timer_get_time() - t0) < (int64_t)timeout_ms * 1000) {
+        if (g->n_ack_ok != ok_before || g->n_ack_nak != nak_before) {
+            if (nak) {
+                *nak = (g->ack_nak != 0);
+            }
+            if (cls) {
+                *cls = g->ack_cls;
+            }
+            if (id) {
+                *id = g->ack_id;
+            }
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return false;
+}
+
+int hc_gnss_seen_ids(int ant, char *out, size_t cap)
+{
+    if (ant < 0 || ant > 1 || !out || cap == 0) {
+        return 0;
+    }
+    hist_report(ant, out, cap);       /* "01/30 x22(584B) 02/57 x22(2308B) ..." */
+    return (int)strlen(out);
+}
+
 bool hc_gnss_snapshot(int ant, hc_epoch_t *out)
 {
     hc_gnss_t *g = &g_gnss[ant];
@@ -610,6 +724,44 @@ bool hc_gnss_snapshot(int ant, hc_epoch_t *out)
     }
     xSemaphoreGive(g->lock);
     return ok;
+}
+
+bool hc_gnss_position(int ant, hd_pos_t *out, int max_age_ms, int *age_ms)
+{
+    if (ant < 0 || ant > 1 || !out) {
+        return false;
+    }
+    hc_gnss_t *g = &g_gnss[ant];
+    const int64_t age = g->pos_last_us ? (esp_timer_get_time() - g->pos_last_us) : -1;
+    if (age < 0 || (max_age_ms > 0 && age > (int64_t)max_age_ms * 1000)) {
+        return false;
+    }
+    if (age_ms) {
+        *age_ms = (int)(age / 1000);
+    }
+    *out = g->pos;
+    return true;
+}
+
+bool hc_gnss_gga(int ant, char *out, size_t cap)
+{
+    hd_pos_t p;
+    if (!hc_gnss_position(ant, &p, 2000, NULL)) {
+        return false;
+    }
+    /* Satellites in the fix: the pseudorange table of the last epoch, not the raw
+     * channel count. */
+    int nsv = 0;
+    hc_gnss_t *g = &g_gnss[ant];
+    if (g->lock) {
+        xSemaphoreTake(g->lock, portMAX_DELAY);
+        nsv = (int)g->ep.ngeo;
+        xSemaphoreGive(g->lock);
+    }
+    /* HDOP is left empty rather than invented: 0x01 0x21 streams, but its payload
+     * does not decode as u-blox DOP, so there is nothing verified to put there.
+     * The module's own hAcc/vAcc are shown on the web page instead. */
+    return hd_build_gga(&p, nsv, -1.0f, out, cap) > 0;
 }
 
 bool hc_gnss_last_gga(int ant, char *out, size_t outcap)

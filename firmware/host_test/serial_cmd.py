@@ -90,7 +90,7 @@ def main():
     for cmd in cmds:
         s.write((cmd.strip() + "\r").encode())
         s.flush()
-        tail = drain(s, 1.5 if not raw else 0.8, not raw, transcript)
+        tail = drain(s, 3.5 if not raw else 0.8, not raw, transcript)
         if not tail.strip():
             print(f"--- {cmd}\n    (no reply: old firmware without the console REPL? "
                   f"CONFIG_HC_CMD_ENABLE_CONSOLE=y, or another program owns the port)")

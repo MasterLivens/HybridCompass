@@ -18,6 +18,7 @@
 | UDP 命令服务 | PC → 设备 | `udp/CONFIG_HC_UDP_CMD_PORT`（默认 `18101`） | 端口 ≠ 0（`0` = 关闭） |
 | Web UI | 浏览器 → 设备 | `http://<设备IP>:CONFIG_HC_WEB_PORT/`（默认 `80`） | `CONFIG_HC_ENABLE_WIFI=y` 且已配 SSID |
 | GNSS UART 旁路 | 串口 → 设备 | 在 GNSS1/GNSS2 的 RX 线上发 `$<命令>` + CR | `CONFIG_HC_CMD_ENABLE_UART=y`（默认 n） |
+| **NMEA0183（RS-422）口** | 双向 | `GPIO40` TX / `GPIO39` RX，默认 `4800 8N1`（`SET BAUD0183=`）；台架上就是那个 USB↔TTL 适配器（`COM5`） | 输出侧由 `CONFIG_HC_ENABLE_NMEA0183` 决定；命令侧 `CONFIG_HC_CMD_ENABLE_0183=y`（台架 overlay 打开，出厂默认 n） |
 
 - **控制台是唯一不依赖网络的通道**，也就是“设备走投无路时的把手”：软 AP 角色下设备不在办公网里，
   udp/18101 不可达，这时只有 USB 可谈。`WIFI MODE=STA|AP|OFF`、`SET TXP=`、`TLM HOST=` 全部能在
@@ -52,6 +53,26 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 - 一条 UDP 数据报最多 `HC_TLM_DATAGRAM_MAX = 1200` 字节；装不下时整句**整句丢弃**，
   不会截断成半个字段（`hc_tlm_test.c` 有断言）。
 - 数值精度固定：角度 2 位小数、角度速率 3 位、cycle 4 位、距离 1 位小数。
+
+### 1.2 NMEA0183（RS-422）口：既是输出，也是命令通道
+
+这个口平时是**导航输出**（`$HEHDT` / `$HEHDM` / `$HEROT` / `$GNGGA`），但台架上它可以同时当命令行用：
+`CONFIG_HC_CMD_ENABLE_0183=y` 时，固件持续排空该口的 RX 环形缓冲，凡是**以已知动词开头**的行都送进
+同一个 `hc_cmd_exec()`，回复直接从同一个口的 TX 发回。判据用 `hc_cmd_looks_like_command()`，所以
+正常的 NMEA 输入（`$GNGGA,...`）不会被误当命令，别人的 0183 数据流不会意外改配置。
+
+- 接线（台架，裸 TTL）：板 `GPIO40`(TX) → 适配器 `RXD`，板 `GPIO39`(RX) ← 适配器 `TXD`，共地。
+  **PCBA 上这两个脚已经接到 `SP490EEN` RS-422 收发器**，别把 TTL 直接怼到 A/B 端子上。
+- 为什么需要它：这是除 USB 之外唯一不依赖 Wi-Fi 的双向通道，同时顺手验证 0183 收发两个方向都通。
+- 观测计数器：`STAT bus ... | 0183 tx=<导航句> rx=<收到字节> cmd=<已执行命令行>`。
+  `cmd` 与 `tx` 分开计数，命令回复不算导航输出。
+- 脚本化用法：`python host_test/0183_listen.py COM5 9 "STAT"`（先听几句，再发命令，把收到的每一行打出来）。
+- 实测（`COM5` ↔ `GPIO39/40`）：`COM5` 发 `STAT` → 同一口返回 10 行 `STAT ...`（`rx=6 cmd=1`），
+  同时 `tx` 计数每秒增加约 21（10 Hz HDT/HDM/ROT + 1 Hz GGA）。
+- **4800 会饱和，这不是估计而是算术**：4800 bit/s ≈ 480 B/s，而 HDT/HDM/ROT@10 Hz + GGA@1 Hz
+  已经接近上限，一条 700 B 的 `STAT` 回复要 1.5–2 s 才排完（实测行间隔 0.3 s）。
+  台架上 `SET BAUD0183=38400` + `REBOOT` 后同一批报文瞬间完成（`0183_listen.py --baud=38400`）。
+  出厂默认仍用 4800（海事标准），不要拿 38400 当默认去写用户手册。
 
 ---
 
@@ -111,6 +132,7 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 | `UDPP` / `WEBP` / `CMDP` | 端口 | 推送端口 / Web 端口 / 命令端口 | `udpp`/`webp`/`cmdp` | 1–65535；`WEBP==CMDP` 会被挪开 |
 | `UDPR` | Hz | 推送速率 | `udpr` | 1–20（立即生效） |
 | `TXP` | 0.25 dBm 档 | 射频最大发射功率（0=驱动默认） | `wtxp` | 8–84（立即生效） |
+| `BAUD0183` | bit/s | NMEA0183（RS-422）口波特率 | `nmbd` | 1200–115200；**REBOOT 后生效**（UART 已初始化） |
 
 端口类参数改动会写 NVS，但要 **`REBOOT`** 才生效（socket 已经绑定）；速率与发射功率是立即生效。
 `GET` 不会把密码吐出来：`GET WPASS` / `GET APPASS` 只回 `set (not echoed)`。
@@ -230,6 +252,16 @@ stack_free_words, wifi_rssi, web_clients, n_chan[2], best_cno[2], best_snr[2]`
 页面每 1 s 轮询 `status.json`；无 WebSocket、无服务端推送，RAM 代价可忽略。
 打开页面**不能**让设备发布它本来会抑制的航向（见 §2.1 第 1 条）。
 
+- `GET /` 与 `GET /status.json` 都带 `Cache-Control: no-store`。**这条不是装饰**：固件刷完之后，
+  浏览器如果拿的还是旧页面，新字段（卫星表、位置行）永远不会出现，实测浪费过一轮排查。
+- 位置行（`#pos`）来自接收机自己的定位（§七）：`position 22.709614, 114.389175 ± 5.4 m, alt 132.1 m MSL, 516 ms old`；
+  没有定位时明确写 `no position fix from the aft antenna (the 0183 port stays silent)`。
+- 卫星表为空时不是留白，而是给出原因行：`no rows: the receiver sent no look angles` + 当时的 `raw=/geo=` 计数。
+- 取数失败时页顶显示失败次数和检查方向：`no data from the device (N fetch failed - check the radio link: NET)`
+  （台架 Wi-Fi 只有 −76 dBm 左右，轮询会随机失败，所以这一行必须自己说清楚）。
+- `status.json` 里与位置相关的字段：`lat`、`lon`、`alt`(MSL)、`acc`(水平)、`posage`(ms，`-1`=无)。
+  注意卫星表里的方位角是**天线体系（body frame）**的，不是真北方位角。
+
 ---
 
 ## 五、初始化 / 重新初始化语义
@@ -291,7 +323,43 @@ IP                                              # 角色 + 实际在跑的角色
 
 ---
 
-## 七、参数持久化对照（NVS）
+## 七、接收机位置：从二进制 NAV-POSLLH 拿，不靠 NMEA
+
+HD8040D（实测固件 `3.1509.dcaae6`）**不接受**打开 NMEA 输出：所有 `CFG-MSG`（class `0x0E`）都是 ACK-NAK。
+但它本来就按 1 Hz 输出自己的定位，所以经纬度走二进制：
+
+| class/id | 长度 | 内容（实测） |
+|---|---|---|
+| `01/02` | 28 B | **NAV-POSLLH**：`iTOW(u32 ms)`、`lon(i32,1e-7°)`、`lat(i32,1e-7°)`、`height(i32,mm)`、`hMSL(i32,mm)`、`hAcc(u32,mm)`、`vAcc(u32,mm)` |
+| `01/01` | 20 B | NAV-POSECEF（ECEF，mm） |
+| `01/30` | ~600 B | NAV-SVINFO（伪距 + 高度角/方位角，卫星表就是它） |
+| `02/57` | ~2300 B | RXM-RAWX（载波相位原始观测量） |
+| `0A/04` | 32 B | MON-VER（版本串，`CFG-VER` 的回复） |
+
+- 解码在 `hd_parse_posllh()`（纯函数，主机测试用真实字节）。
+  **为什么知道布局是对的**：这两副天线的字节解出来是 `22.70961°N 114.38917°E`、椭球高 130 m、
+  `hAcc` 6 m，与阳台位置和已知大致坐标一致；`01/01` 的 ECEF 也自洽。
+- 范围检查不是装饰：全零（无定位）和越界（单 bit 翻转能把纬度推到 210°）一律拒绝，
+  主机测试里有这两种断言。
+- 使能帧在 `hc_gnss_enable_stream()` 里（`0x01 0x02` @1 Hz）与 RAWX/SVINFO 一起发。
+  接收机的默认消息集里本来就有它，但这套配置只存在接收机 RAM 里，掉电会丢，所以每次开机都发。
+- 出口：
+  * 日志 `POS: a1 ... | a2 ...`（每 10 s，两边各自的新鲜度 `ms`）；
+  * 命令 `STAT pos a1|a2`（椭球高 / MSL / `hAcc`/`vAcc` / 龄期）；
+  * Web 位置行 + `status.json` 字段；
+  * **0183 口的 `$GNGGA`**：由 `hd_build_gga()` 现搭（见下）。
+- `GGA` 字段是诚实的：`quality=1`（单点定位——这套消息里没有任何字段能证明它是差分或 RTK，
+  所以不敢报 4/5）；**`HDOP` 留空**（`01/21` 虽然按 1 Hz 在发，但字节解不出 u-blox DOP 结构，
+  没有可验证的值就不填一个看起来合理的），设备自己的 `hAcc` 改在 Web/命令里报；
+  时间字段用 `iTOW − 18 s`（2017-01-01 起的 GPS−UTC 跳秒；这台接收机的 `NAV-UTC`（`01/09`）被 NAK，
+  读不到真跳秒，所以它是常量，写在 `HD_GPS_LEAP_MS`，将来多一秒就改这一行）。
+- GGA 只在**定位刷新时发一次**（1 Hz），不按 HDT 的 10 Hz 复读：同一个坐标每秒贴 10 遍会把航向句淹没
+  （实测踩过，`s_gga_new` 就是为此存在）。
+- 位置**不受航向安全门约束**：经纬度不是航向。但“没有定位就没有 GGA”仍然成立——陈旧坐标比缺失更坏。
+
+---
+
+## 八、参数持久化对照（NVS）
 
 | NVS 键 | 内容 | 谁写 |
 |---|---|---|

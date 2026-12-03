@@ -24,5 +24,6 @@ esp_err_t uart_driver_install(uart_port_t uart_num, int rx_buffer_size, int tx_b
                               int queue_size, void *uart_isr_handle, int flags);
 int uart_read_bytes(uart_port_t uart_num, void *buf, uint32_t length, uint32_t ticks_to_wait);
 int uart_write_bytes(uart_port_t uart_num, const void *src, size_t size);
+esp_err_t uart_wait_tx_done(uart_port_t uart_num, uint32_t ticks_to_wait);
 esp_err_t uart_get_buffered_data_len(uart_port_t uart_num, int *size);
 esp_err_t uart_set_mode(uart_port_t uart_num, uart_mode_t mode);

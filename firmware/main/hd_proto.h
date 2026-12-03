@@ -28,6 +28,7 @@
 /* Message ids actually used by the firmware */
 #define HD_CLS_NAV          0x01
 #define HD_ID_NAV_SVINFO    0x30    /* pseudorange + elevation/azimuth          */
+#define HD_ID_NAV_POSLLH    0x02    /* receiver position, u-blox V3 layout      */
 #define HD_CLS_RXM          0x02
 #define HD_ID_RXM_RAWX      0x57    /* dual-fractional carrier phase block      */
 #define HD_CLS_CFG          0x06
@@ -160,6 +161,27 @@ const char *hd_sig_name(uint16_t sig);
  * Re-verify the five hex frames documented in SPEC §3.2 against hd_build().
  * Returns the number of mismatches (0 == protocol port is trustworthy).
  */
+/* Receiver position, from NAV-POSLLH (0x01 0x02). */
+typedef struct {
+    double   lat_deg, lon_deg;
+    float    alt_m;        /* height above the WGS84 ellipsoid, m  */
+    float    hmsl_m;       /* height above mean sea level, m       */
+    float    hacc_m, vacc_m;
+    uint32_t itow_ms;      /* GPS time of week, ms (NOT UTC)       */
+} hd_pos_t;
+
+/** Decode NAV-POSLLH. false = too short, or the values are not a position
+ *  (the module keeps sending the message with zeros while it has no fix).
+ *  Layout is u-blox V3, confirmed on the bench against known coordinates:
+ *  iTOW(u32) lon(i32,1e-7deg) lat(i32,1e-7deg) height(i32,mm) hMSL(i32,mm)
+ *  hAcc(u32,mm) vAcc(u32,mm). */
+bool hd_parse_posllh(const uint8_t *pay, size_t len, hd_pos_t *out);
+
+/** Build a 'GNGGA,...' sentence body (no '$', no checksum - nav_out adds them)
+ *  from a decoded position. hdop is passed in, <0 leaves the field empty.
+ *  Returns the number of characters written, 0 if the position is unusable. */
+size_t hd_build_gga(const hd_pos_t *pos, int nsv, float hdop, char *out, size_t cap);
+
 int hd_selftest(void);
 
 #ifdef __cplusplus

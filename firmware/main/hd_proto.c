@@ -2,6 +2,7 @@
  * hd_proto.c — TAU1201 / HD8040D binary protocol codec.
  * See hd_proto.h and FIRMWARE_SPEC.md §3 before changing anything here.
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "hd_proto.h"
@@ -376,6 +377,100 @@ const char *hd_sig_name(uint16_t sig)
 }
 
 /* ---------------------------------------------------------------- self test */
+/* ------------------------------------------------------- receiver position */
+static uint32_t hd_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+bool hd_parse_posllh(const uint8_t *pay, size_t len, hd_pos_t *out)
+{
+    if (!pay || !out || len < 28) {
+        return false;
+    }
+    hd_pos_t p;
+    p.itow_ms = hd_le32(pay);
+    p.lon_deg = (double)(int32_t)hd_le32(pay + 4) * 1e-7;
+    p.lat_deg = (double)(int32_t)hd_le32(pay + 8) * 1e-7;
+    p.alt_m   = (float)(int32_t)hd_le32(pay + 12) * 1e-3f;
+    p.hmsl_m  = (float)(int32_t)hd_le32(pay + 16) * 1e-3f;
+    p.hacc_m  = (float)hd_le32(pay + 20) * 1e-3f;
+    p.vacc_m  = (float)hd_le32(pay + 24) * 1e-3f;
+
+    /* No fix: the module emits zeros (and sometimes garbage in the accuracy
+     * fields). Anything outside the plausible box is refused too - a flipped
+     * bit must not put the boat in the Pacific. */
+    if (p.lat_deg == 0.0 || p.lon_deg == 0.0) {
+        return false;
+    }
+    if (!(p.lat_deg >= -90.0 && p.lat_deg <= 90.0) ||
+        !(p.lon_deg >= -180.0 && p.lon_deg <= 180.0)) {
+        return false;
+    }
+    if (!(p.alt_m > -1000.0f && p.alt_m < 20000.0f)) {
+        return false;
+    }
+    *out = p;
+    return true;
+}
+
+/* GPS-UTC leap seconds, valid since 2017-01-01. The module's time messages are
+ * not in the shipped message set (class 0x01 id 0x09 is NAKed), so the offset
+ * cannot be read: it is carried as a constant and called out here. A future
+ * leap second changes this one line, and a GGA time that is a few seconds off
+ * shifts a fix by tens of metres at sea - hence the comment, not silence. */
+#define HD_GPS_LEAP_MS 18000u
+
+size_t hd_build_gga(const hd_pos_t *pos, int nsv, float hdop, char *out, size_t cap)
+{
+    if (!pos || !out || cap < 40) {
+        return 0;
+    }
+    if (!(pos->lat_deg >= -90.0 && pos->lat_deg <= 90.0) ||
+        !(pos->lon_deg >= -180.0 && pos->lon_deg <= 180.0)) {
+        return 0;
+    }
+
+    /* UTC time of day from GPS time of week (field 1). */
+    const uint32_t tod = (pos->itow_ms + 86400000u - HD_GPS_LEAP_MS) % 86400000u;
+    const uint32_t hh = tod / 3600000u;
+    const uint32_t mm = (tod / 60000u) % 60u;
+    const double   ss = (double)(tod % 60000u) / 1000.0;
+
+    /* ddmm.mmmm / dddmm.mmmm with the hemisphere in the next field. */
+    const double lat = (pos->lat_deg < 0.0) ? -pos->lat_deg : pos->lat_deg;
+    const double lon = (pos->lon_deg < 0.0) ? -pos->lon_deg : pos->lon_deg;
+    const int lat_d = (int)lat, lon_d = (int)lon;
+    const double lat_m = (lat - (double)lat_d) * 60.0;
+    const double lon_m = (lon - (double)lon_d) * 60.0;
+
+    /* Field 6 is the fix quality. 1 = single (SPS): this is the module's own
+     * point solution, and nothing in the shipped message set tells us whether
+     * it is augmented or RTK-fixed, so we do not claim more than that. The
+     * compass's own carrier-phase status is reported separately in HDT/ROT. */
+    const char hpat = (pos->lat_deg < 0.0) ? 'S' : 'N';
+    const char hlon = (pos->lon_deg < 0.0) ? 'W' : 'E';
+    char hdop_s[8];
+    if (hdop >= 0.0f) {
+        snprintf(hdop_s, sizeof hdop_s, "%.2f", (double)hdop);
+    } else {
+        hdop_s[0] = 0;                      /* empty field, not a made-up value */
+    }
+
+    const int n = snprintf(out, cap,
+                           "GNGGA,%02u%02u%06.3f,%02d%010.7f,%c,%03d%010.7f,%c,1,%02d,%s,%.2f,M,%.2f,M,,",
+                           (unsigned)hh, (unsigned)mm, ss,
+                           lat_d, lat_m, hpat, lon_d, lon_m, hlon,
+                           (nsv < 0) ? 0 : ((nsv > 99) ? 99 : nsv),
+                           hdop_s, (double)pos->hmsl_m,
+                           (double)(pos->alt_m - pos->hmsl_m));
+    if (n <= 0 || (size_t)n >= cap) {
+        return 0;
+    }
+    return (size_t)n;
+}
+
 int hd_selftest(void)
 {
     struct { const char *name; uint8_t cls, id; const uint8_t *pay; uint8_t paylen;

@@ -329,6 +329,18 @@ menu "HybridCompass application"
             wire left, and reflashing to change a role would also mean trusting NVS
             vs defaults precedence (NVS wins).
 
+    config HC_CMD_ENABLE_0183
+        bool "Accept command lines on the NMEA0183 line (GPIO40/39) as well"
+        default n
+        help
+            Bench aid: type HC commands into the RS-422 port's RX pin (GPIO39) and get
+            the answer on its TX pin (GPIO40) - which also proves that wire works in both
+            directions, since the device otherwise stays silent there until a legal
+            heading source exists. Only lines starting with a known verb are consumed, so
+            real NMEA traffic on the bus is not eaten. Replies are plain text, not NMEA,
+            so a marine receiver on that bus would show garbage: leave this off on the
+            PCBA and only turn it on for bring-up.
+
     config HC_CMD_ENABLE_UART
         bool "Accept command lines on the GNSS UART lines as well"
         default n

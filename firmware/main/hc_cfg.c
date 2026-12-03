@@ -306,6 +306,11 @@ bool hc_magcal_finish(void)
  * 'SET L=730000' would otherwise hand a 730 km baseline to the mod-1 search. */
 void hc_cfg_sanitize(void)
 {
+    /* A corrupt NVS byte here would take the RS-422 port out of step with
+     * whatever plotter is on the other end, so it gets a legal default. */
+    if (g_cfg.nmea0183_baud < 1200u) {          /* uint16_t, so the top end is bounded by the type */
+        g_cfg.nmea0183_baud = CONFIG_HC_NMEA0183_BAUD;
+    }
     if (!isfinite(g_cfg.baseline_m) || g_cfg.baseline_m < 0.02f || g_cfg.baseline_m > 2.0f) {
         g_cfg.baseline_m = (float)CONFIG_HC_BASELINE_MM / 1000.0f;
     }
