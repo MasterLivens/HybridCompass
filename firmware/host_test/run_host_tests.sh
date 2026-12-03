@@ -36,6 +36,19 @@ echo
       "$main/hc_cmd.c" "$main/hc_cfg.c"
 "$here/build/hc_cmd_test" 2>/dev/null | grep -v '^I (\|^W (\|^E (' || true
 
+# ---- 5. PC-side receiver must agree with the firmware's builder -------------
+# main/hc_tlm.c (C, on the device) and udp_tool.py (the operator's console) are
+# written independently; this feeds the exact bytes the C builder emitted through
+# the Python splitter/checksum/renderer, so a column added on one side fails
+# here rather than as garbled output on the bench. Skipped without python.
+if command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
+    py=python
+    command -v python >/dev/null 2>&1 || py=python3
+    "$here/build/hc_tlm_test" > "$here/build/tlm_dump.txt" 2>/dev/null
+    "$py" "$here/tlm_roundtrip_test.py" "$here/build/tlm_dump.txt" || exit 1
+    echo
+fi
+
 # --- type sweep over every firmware translation unit -------------------------
 # Catches API/typo breakage without a full ESP-IDF install. The stubs are
 # minimal, so this checks declarations/signatures, not behaviour.

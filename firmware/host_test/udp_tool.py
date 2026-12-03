@@ -75,9 +75,11 @@ def render(line: str) -> str:
                 % (f(roll), f(pitch), f(g0), f(g1), f(g2), f(a0), f(a1), f(a2),
                    f(m0), f(m1), f(m2)))
     if sid == "$HCLS":
-        seq, group, n = fld[1:4]
+        # "$HCLS,seq,group,nsv,<9 cols>;<9 cols>..." - the row split must happen
+        # before the column split, so use maxsplit and keep the tail intact.
+        seq, group, n, tail = body.split(",", 4)[1:5]
         rows = []
-        for r in ";".join(fld[4:]).split(";"):
+        for r in tail.split(";"):
             c = r.split(",")
             if len(c) < 9:
                 continue

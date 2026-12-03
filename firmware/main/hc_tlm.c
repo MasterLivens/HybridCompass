@@ -196,8 +196,10 @@ int hc_tlm_build_svs(const hc_tlm_sv_t *sv, int n, int per_sentence, uint32_t se
                 r->sv, r->elev, r->azim, r->cno, r->snr, r->lock, r->sig);
             put_f(&b, r->carr_frac, 5);
             put(&b, ",%.1f", (double)r->pseudrange_m_km);
-            if (idx < n && k + 1 < per_sentence) {
-                put(&b, ";");           /* SV rows inside one sentence */
+            if (idx + 1 < n && k + 1 < per_sentence) {
+                put(&b, ";");          /* SV rows share one sentence; never a
+                                        * trailing ';' - that would read as an
+                                        * empty row on the PC side */
             }
         }
         if (!finish(&b, s)) {

@@ -183,6 +183,14 @@ int main(void)
     CHECK(strstr(buf, ";") != NULL);            /* rows share one sentence */
     CHECK(strstr(buf, "nan") == NULL);          /* nothing here is undefined */
     printf("satellite sentences: %d sentences, %d bytes\n", nsent, sl);
+    /* Dump the bytes verbatim: tlm_roundtrip_test.py feeds them to udp_tool.py,
+     * the receiver the operator actually uses. Keep one sentence per line. */
+    for (int i = 0, start = 0; i < sl; i++) {
+        if (buf[i] == '\r' && i + 1 < sl && buf[i + 1] == '\n') {
+            printf("%.*s\n", i - start, buf + start);
+            start = i + 2;
+        }
+    }
 
     /* A tiny buffer must not produce a half-written row: either one complete
      * sentence or nothing at all. */
