@@ -20,11 +20,11 @@ firmware/
 ├── partitions.csv              16MB 分区（factory 2MB + logstore 4MB）
 ├── platformio.ini              可选 PlatformIO 入口（首推 idf.py）
 ├── PROTOCOL.md                 UDP/Web/串口命令语法 + $HC... 报文字段表（改协议必读）
-├── sdkconfig.wifi.defaults     联网调试用的追加式配置（不影响默认关 Wi-Fi 构建）
+├── sdkconfig.local.defaults    台架覆盖（不入库：现场 Wi-Fi 凭据/热点参数）；用 -Overlay local
 └── main/
     ├── hc_board.h              全部 GPIO 分配 + 编译期 PSRAM 引脚保护 + 双核任务编号
     ├── hc_types.h              归一化角度工具 (wrap360/wrap180/wrap_half) + hc_nav_t
-    ├── hc_cfg.[ch]             NVS 参数（基线、安装零偏、磁偏角、磁铁校准、SA 地址）
+    ├── hc_cfg.[ch]             NVS 参数（基线、安装零偏、磁偏角、磁铁校准、SA 地址、Wi-Fi 角色/凭据/网络端口）
     ├── hc_bsp.[ch]             LED / BOOT 键 / 船电 ADC / 引脚表运行时自检 / 复位原因
     ├── hc_pps.[ch]             双 1PPS 捕获：MCPWM capture (80 MHz/12.5 ns) 或 GPIO ISR 退路
     ├── hd_proto.[ch]           HD8040D/TAU1201 F1D9 帧 + Fletcher-8 + 0x02 0x57 / 0x01 0x30 解码
@@ -34,7 +34,7 @@ firmware/
     ├── nav_out.[ch]            NMEA2000 (TWAI, PGN 127250/127257/127251 + 地址声明) 与 NMEA0183 (HDT/HDM/ROT)
     ├── hc_cmd.[ch]             与传输无关的命令解释器（UDP / Web / GNSS UART 旁路共用）
     ├── hc_tlm.[ch]             $HCLP1 / $HCLPI / $HCLS / $HCLXB 报文构造（纯函数，可上位机测）
-    ├── hc_wifi.[ch]            Wi-Fi STA：事件组 + 定时器退避重连 + 运行时改凭据（默认编译剔除）
+    ├── hc_wifi.[ch]            Wi-Fi 角色运行时切换：STA / 软 AP / 关；事件组 + 定时器退避重连 + AP 站点列表
     ├── hc_udp.[ch]             UDP 遥测推送 + UDP 命令服务器（只做载体，语法在 hc_cmd）
     ├── hc_web.[ch]             Web UI：/ /status.json /cmd?c=（同一个解释器，不能绕过安全门）
     └── app_main.c              启动自检 + 任务拓扑 + 状态打印 + 任务栈高水位
@@ -105,9 +105,23 @@ host_test/run_host_tests.sh          # 需要任意 gcc / clang（无需 ESP-IDF
 #   2) solver_test     4 个真值航向 + 跨 0° + 3 星拒绝 + AR 确认门 + 离群剔除 + EKF + 失效静音
 #   3) hc_tlm_test     $HC... 报文：XOR 校验、字段序、被抑制航向必须是 nan、整句丢弃不截断
 #   4) hc_cmd_test     命令语法、参数夹取、REINIT 语义（不重启就能重配传感器流）、
-#                      回复不越缓冲区、REBOOT 先回 OK 再重启
-#   最后自动对全部 14 个固件 .c 做 gcc -fsyntax-only 类型扇扫（SKIP_SYNTAX=1 可跳过）
+#                      Wi-Fi 角色切换（包括句尾 ON 不得覆盖 MODE=）、网络参数 SET/GET、
+#                      秘密不回显、回复不越缓冲区、REBOOT 先回 OK 再重启
+#      + cmd_eval      同一个解释器的 PC REPL：./host_test/build/cmd_eval "WIFI MODE=AP ON"
+#   5) tlm_roundtrip_test.py  hc_tlm.c 吐出的字节喂给 udp_tool.py 的分包/校验/渲染 -> 两边必须一致
+#   0) src_hygiene.py  字节级健庆检查：NUL、字符串里的真 CR/LF、未闭合的 /*、注释里套 /*
+#   最后自动对全部 14 个固件 .c 做 gcc -fsyntax-only 类型扇扫，再把网络相关 5 个源文件
+#   在 CONFIG_HC_ENABLE_WIFI=n 下再扫-pas（#else 分支自己也会带 bug）（SKIP_SYNTAX=1 可跳过）
 #   （host_test/esp_stub/ 是极简桩头，不参与固件构建）
+```
+
+上板后的网络自检（不靠人工看日志）：
+
+```bash
+python host_test/net_check.py <设备IP> 8
+#   命令服务（ID/IP/非法命令/非法键）、SET/GET 往返与越界拒绍、
+#   遥测：每句 XOR + 字段布局、四种报文齐全、卫星分组能重组回完整星空、序号递增，
+#   Web：/、/status.json（键齐全、IP 自一致、与 UDP 航向一致、漏斗数组）、/cmd?c=、404
 ```
 
 实测结果（0 failure）：
@@ -122,7 +136,10 @@ host_test/run_host_tests.sh          # 需要任意 gcc / clang（无需 ESP-IDF
 
 - 40 历元后 EKF 航向误差 0.084°；双差相位噪声 σ = 0.0041 cycle（与注入的 0.005 cycle/接收机一致）。
 - 注入 `NaN` 加速度后 `valid` 立即翻假（失效静音验证）。
-- 另外：全部 10 个 `.c` 已用同一套桩头通过 `gcc -Wall -Wextra -fsyntax-only` 类型检查；所用 ESP-IDF API 签名（I2C master / UART / TWAI / MCPWM capture / ADC oneshot / NVS）逐一对照官方头文件核实过，并且已经用 **ESP-IDF v6.1 真机 `idf.py build` + 烧录**通过（v6 的 TWAI/MCPWM 少量签名差异已做兼容处理）。
+- 另外：全部 14 个 `.c` 已用同一套桩头通过 `gcc -Wall -Wextra -fsyntax-only` 类型检查（网络文件另加一
+  遍 `CONFIG_HC_ENABLE_WIFI=n`）；所用 ESP-IDF API 签名（I2C master / UART / TWAI / MCPWM capture /
+  ADC oneshot / NVS / Wi-Fi / http_server）逐一对照官方头文件核实过，并且已经用 **ESP-IDF v6.1 真机
+  `idf.py build` + 烧录**通过（v6 的 TWAI/MCPWM/Wi-Fi 少量签名差异已做兼容处理）。
 
 ---
 
@@ -358,33 +375,54 @@ W solver: board/baseline misalignment: phase pitch +1.3 deg vs IMU board pitch +
 - **开机没找到**：传感器任务每 5 s 自动重新探测，模块后上电/重新插好会自动上线
   （日志 `9-axis chain came up on a later probe (...) - magnetic fallback enabled`）。
 
-## 6.6 联网配置 / 调试通道（Web UI + UDP，默认编译剔除）
+## 6.6 联网配置 / 调试通道（Web UI + UDP；角色不用重编译）
 
-完整语法与报文字段表在 **[PROTOCOL.md](PROTOCOL.md)**；这里只记开发板上的用法与陷阱。
+完整语法与报文字段表在 **[PROTOCOL.md](PROTOCOL.md)** §二/§三/§六；这里只记开发板上跑通的用法与陷阱。
+
+编译期只需要把射频驱动编进来（`CONFIG_HC_ENABLE_WIFI=y`，当前默认构建已经编入），
+**角色默认 OFF**；角色、SSID、AP 名/密码/信道、最大发射功率都是运行时参数，改完存 NVS：
+
+```text
+WIFI MODE=STA SSID=LivensOffice2 PASS=xxxx            # 加入路由器（DHCP），日志里会打 IP
+WIFI MODE=AP  APSSID=HCbench APPASS=bench1234 APCH=6   # 设备自建网络，固定 192.168.4.1
+WIFI MODE=OFF                                          # 关射频（RF 干净测量 / 功耗红线）
+IP                                                     # 角色、实际在跑的角色、IP/掩码/网关/MAC/信道/RSSI/AP 站点
+```
 
 | 位置 | 默认 | 说明 |
 |---|---|---|
-| `CONFIG_HC_ENABLE_WIFI` | **n** | 发射突发 480–560 mA（SPEC §2.3 功耗红线），发布版不开 |
-| UDP 遥测推送 | 端口 `18100`，5 Hz | 需 `TLM ON` + 目标 IP + Wi-Fi 已连；链路不通时自动暂停不刷日志 |
-| UDP 命令服务 | 端口 `18101` | 回复回发送方源端口；`SET/GET/CAL/SV/IMU/SENS/NET/REINIT/TLM/WIFI` 全不用重烧 |
+| `CONFIG_HC_ENABLE_WIFI` | **y**（角色仍为 OFF） | 发射突发 480–560 mA（SPEC §2.3 功耗红线），所以默认不武装 |
+| UDP 遥测推送 | 端口 `18100`，5 Hz | `TLM ON` + 目标；AP 角色不设目标时自动推给第一个连入的站点 |
+| UDP 命令服务 | 端口 `18101` | 回复回发送方源端口；`SET/GET/CAL/SV/IMU/SENS/NET/IP/REINIT/TLM/WIFI` 全不用重烧 |
 | Web UI | 端口 `80` | `/` 单页（航向、解算质量、姿态、卫星表、命令框），`/status.json`，`/cmd?c=` |
 | GNSS UART 命令旁路 | 默认 n | 在 GNSS1/2 的 RX 线上发 `$STAT\r` 即可（先要求首字符 `$`，故不会误触接收机配置） |
 
 ```bash
-# 编译/烧录联网版（独立的 sdkconfig.wifi + build_wifi/，不会污染默认构建）
-powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6 -Overlay wifi
+# 台架覆盖文件：模板入库，真文件不入库（里面有现场 Wi-Fi 密码）
+cp sdkconfig.local.defaults.example sdkconfig.local.defaults   # 然后填 SSID/密码
+powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6 -Overlay local
 # PC 端
-python host_test/udp_tool.py listen                 # 收遥测（校 XOR）
-python host_test/udp_tool.py cmd  <ip> STAT          # 发一条命令
-python host_test/udp_tool.py sky  <ip>               # 只看卫星几何 + 导航行
-python host_test/udp_tool.py mon  <ip>               # 边收边发
+python host_test/net_check.py <设备IP> 8      # 一次自检：命令服务/遥测/卫星分组/Web/JSON 一致性
+python host_test/udp_tool.py listen            # 收遥测（校 XOR）
+python host_test/udp_tool.py cmd  <ip> STAT    # 发一条命令
+python host_test/udp_tool.py sky  <ip>         # 只看卫星几何 + 导航行
+./host_test/build/cmd_eval "WIFI MODE=AP ON"   # 不接设备也能试命令文法（run_host_tests.sh 会造）
 ```
 
-两个踩过的坑（已修，改动时不要退回去）：
+实测（2026-12-03，双 USB 供电）：STA 模式下 `net_check.py` 全项通过（命令服务、
+SET/GET 往返、121 句遥测校和+布局全对、卫星分组重组 78 行、`/status.json` 与 UDP 航向一致）。
+AP（热点）模式在 `TXP=40`（10 dBm）下稳定；`TXP=60`（15 dBm）与 `84`（21 dBm）会在射频启动后
+~1 ms 内 brown-out 复位——连续 beacon 比突发式 STA 更吃电流，所以软 AP 默认只给 10 dBm。
+连续 3 次“射频武装却因 brown-out 复位”会自动不武装射频并存成 OFF，启动日志会写明原因与恢复方法。
 
-- **覆盖配置必须追加**：只传 `-D SDKCONFIG_DEFAULTS=sdkconfig.wifi.defaults` 会丢掉
-  16 MB flash 与分区表（造出 2 MB 镜像）；而 PowerShell 传 `"a;b"` 会被剔成语法错误。
-  现方案：`idf.ps1` 把 `sdkconfig.defaults;sdkconfig.wifi.defaults` 作为**单个** cmake 参数传入。
+四个踩过的坑（已修，改动时不要退回去）：
+
+- **覆盖配置必须追加**：只传 `-D SDKCONFIG_DEFAULTS=sdkconfig.local.defaults` 会丢掉 16 MB flash
+  与分区表（造出 2 MB 镜像）；PowerShell 传 `"a;b"` 还会被剔成语法错误。现方案：`idf.ps1` 把
+  `sdkconfig.defaults;sdkconfig.local.defaults` 作为**单个** cmake 参数传入。
+- **改了 defaults 文件必须删掉生成的 `sdkconfig.<overlay>`**：`SDKCONFIG_DEFAULTS` 只填充缺失项，
+  不会覆盖已有项；不删就会拿到上一次的角色/功率/分区设置（实测被坑过一次）。
+- **`WIFI MODE=` 比句尾 `ON` 优先**：`ON` 曾经把角色打回上一个角色还回答 `OK`。
 - **`hc_cmd.c` 里不能用 C 注释举例子**：写 `/* SET L=730 */` 会提前终止（`*/`）。
 
 ## 7. M2/M3 现场流程速查

@@ -7,6 +7,7 @@
 typedef void esp_netif_t;
 
 typedef struct { uint32_t addr; } esp_ip4_addr_t;
+typedef struct { uint8_t mac[6]; esp_ip4_addr_t ip; } esp_netif_pair_mac_ip_t;
 typedef struct {
     esp_ip4_addr_t ip, gw, netmask;
 } esp_netif_ip_info_t;
@@ -20,6 +21,8 @@ typedef struct {
 
 esp_err_t esp_netif_init(void);
 esp_netif_t *esp_netif_create_default_wifi_sta(void);
+esp_netif_t *esp_netif_create_default_wifi_ap(void);
+esp_err_t esp_netif_get_ip_info(esp_netif_t *n, esp_netif_ip_info_t *i);
 esp_err_t esp_netif_dhcpc_stop(esp_netif_t *n);
 esp_err_t esp_netif_set_ip_info(esp_netif_t *n, const esp_netif_ip_info_t *i);
 esp_err_t esp_netif_str_to_ip4(const char *src, esp_ip4_addr_t *dst);
@@ -28,4 +31,11 @@ char *esp_ip4addr_ntoa(const esp_ip4_addr_t *addr, char *buf, int buflen);
 /* IP events */
 ESP_EVENT_DECLARE_BASE(IP_EVENT);
 #define IP_EVENT_STA_GOT_IP 0
+#define IP_EVENT_ASSIGNED_IP_TO_CLIENT 3
 typedef struct { esp_netif_ip_info_t ip_info; } ip_event_got_ip_t;
+typedef struct {
+    esp_netif_t *esp_netif;
+    esp_ip4_addr_t ip;
+    uint8_t mac[6];
+    char hostname[1];
+} ip_event_assigned_ip_to_client_t;

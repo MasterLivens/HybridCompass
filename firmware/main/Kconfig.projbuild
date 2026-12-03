@@ -200,67 +200,122 @@ menu "HybridCompass application"
             Wuhan is about -3.0 deg -> -30; check the current IGRF value for the site.
 
     config HC_ENABLE_WIFI
-        bool "Start Wi-Fi STA (Web UI, UDP telemetry, command server)"
-        default n
+        bool "Compile in Wi-Fi (the role is chosen at runtime: WIFI MODE=STA|AP|OFF)"
+        default y
         help
-            Keep OFF on bench power: TX bursts reach 480-560 mA and can brown-out
-            the dev-board LDO (SPEC §2.3). Everything that talks to the network
-            (Web UI, UDP telemetry push, UDP command server) depends on this.
+            Compiling the radio in means 'WIFI MODE=...' and the credentials can be
+            changed over PROTOCOL.md without ever reflashing. The radio itself is
+            still off unless the boot mode or a command asks for it.
+
+            Power and RF caveats (SPEC 2.3): TX bursts reach 480-560 mA and can
+            brown out a dev-board LDO, and a 2.4 GHz beacon 30 cm from the GNSS LNA
+            is a variable you do not want during RTK bring-up. For a power-limited
+            or RF-clean run set the boot mode below to OFF, or send 'WIFI OFF'
+            followed by 'SAVE'. Setting this to n saves ~560 kB of flash and leaves
+            the command/telemetry grammar intact (it just reports that this build
+            has no radio).
+
+    choice HC_WIFI_BOOT_MODE
+        prompt "Wi-Fi role at power-on (until changed by 'WIFI MODE=', which persists)"
+        default HC_WIFI_BOOT_MODE_AP
+        help
+            What the device does with the radio when NVS holds no preference.
+
+        config HC_WIFI_BOOT_MODE_AP
+            bool "soft-AP (bench: Web UI on http://192.168.4.1/ with no router)"
+
+        config HC_WIFI_BOOT_MODE_STA
+            bool "station (join CONFIG_HC_WIFI_SSID)"
+
+        config HC_WIFI_BOOT_MODE_OFF
+            bool "radio off (power-limited / RF-clean runs)"
+    endchoice
+
+    config HC_AP_SSID
+        string "Soft-AP SSID"
+        default "HybridCompass"
+        help
+            The network the device creates in AP role. NVS key 'apssid'
+            ('WIFI APSSID=...').
+
+    config HC_AP_PASSPHRASE
+        string "Soft-AP WPA2 passphrase (empty = open AP, bench only)"
+        default "bringup123"
+        help
+            WPA2 needs at least 8 characters. An open AP puts an unauthenticated
+            command interface on the air - only acceptable on a bench.
+
+    config HC_AP_CHANNEL
+        int "Soft-AP channel (1-13)"
+        default 6
+        range 1 13
+
+    config HC_WIFI_MAX_TX_POWER
+        int "Max Wi-Fi TX power, 0.25 dBm steps (0 = driver default)"
+        default 60
+        range 0 84
+        help
+            8..84 means 2..21 dBm; 60 means 15 dBm. Two reasons to lower it: this
+            dev board brown-outs when the radio comes up from a USB supply (TX
+            current is the part we can trade away), and a 2.4 GHz PA a few
+            centimetres from the GNSS LNA is not a neighbour you want at full
+            power. Raise it if the link is marginal - a weak link costs more TX,
+            not less. Also settable at runtime: 'WIFI TXP=60' (NVS 'wtxp').
 
     # These options always exist (hc_cfg.c reads them unconditionally),
     # even when the radio is compiled out - only the radio is optional.
 
-        config HC_WIFI_SSID
-            string "Wi-Fi SSID"
-            default ""
-            help
-                Empty SSID = Wi-Fi starts but never connects (useful to test the
-                build without an access point). Can also be set with the command
-                'SET SSID=...' (NVS 'ssid').
+    config HC_WIFI_SSID
+        string "Station SSID (empty = STA mode has nothing to join)"
+        default ""
+        help
+            'WIFI MODE=STA SSID=... PASS=...' sets this at runtime (NVS 'ssid').
 
-        config HC_WIFI_PASSPHRASE
-            string "Wi-Fi passphrase"
-            default ""
+    config HC_WIFI_PASSPHRASE
+        string "Station passphrase"
+        default ""
 
-        config HC_WIFI_STATIC_IP
-            string "Static IPv4 (empty = DHCP)"
-            default ""
-            help
-                Only four dotted-quad forms are accepted; anything else falls back
-                to DHCP.
+    config HC_WIFI_STATIC_IP
+        string "Static IPv4 for the station (empty = DHCP)"
+        default ""
+        help
+            Only a dotted quad is accepted; anything else falls back to DHCP. The
+            soft-AP address is fixed at 192.168.4.1 so the Web URL never moves.
 
-        config HC_WEB_ENABLE
-            bool "Serve the Web UI (esp_http_server)"
-            default y
+    config HC_WEB_ENABLE
+        bool "Serve the Web UI (esp_http_server)"
+        default y
 
-        config HC_WEB_PORT
-            int "Web UI TCP port"
-            default 80
-            range 1 65535
+    config HC_WEB_PORT
+        int "Web UI TCP port"
+        default 80
+        range 1 65535
 
-        config HC_UDP_TLM_ENABLE
-            bool "Push telemetry over UDP"
-            default y
+    config HC_UDP_TLM_ENABLE
+        bool "Push telemetry over UDP"
+        default y
 
-        config HC_UDP_TLM_HOST
-            string "Telemetry destination IPv4 (unicast; empty = no destination)"
-            default ""
-            help
-                Set at runtime with 'TLM HOST=192.168.1.20' (NVS 'udph').
+    config HC_UDP_TLM_HOST
+        string "Telemetry destination IPv4 (empty = auto: the first station on our AP)"
+        default ""
+        help
+            Set at runtime with 'TLM HOST=192.168.1.20' (NVS 'udph'). Left empty in
+            AP role, the push goes to the first PC that joined the AP, which makes
+            'join the AP, run udp_tool.py listen' the whole bench setup.
 
-        config HC_UDP_TLM_PORT
-            int "Telemetry destination UDP port"
-            default 18100
+    config HC_UDP_TLM_PORT
+        int "Telemetry destination UDP port"
+        default 18100
 
-        config HC_UDP_TLM_RATE_HZ
-            int "Telemetry push rate (Hz, 0 = paused)"
-            default 5
-            range 0 20
+    config HC_UDP_TLM_RATE_HZ
+        int "Telemetry push rate (Hz, 0 = paused)"
+        default 5
+        range 0 20
 
-        config HC_UDP_CMD_PORT
-            int "UDP command server port (0 = disabled)"
-            default 18101
-            range 0 65535
+    config HC_UDP_CMD_PORT
+        int "UDP command server port (0 = disabled)"
+        default 18101
+        range 0 65535
 
     config HC_CMD_ENABLE_UART
         bool "Accept command lines on the GNSS UART lines as well"

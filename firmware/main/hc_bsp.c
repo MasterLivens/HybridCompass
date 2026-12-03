@@ -224,9 +224,42 @@ int hc_angles_selftest(void)
     return fails;
 }
 
+/** What reset the board, in words. Worth printing because the answer changes the
+ *  diagnosis completely: a brown-out means the supply, a panic means our code. */
+static const char *reset_reason_name(esp_reset_reason_t r)
+{
+    switch (r) {
+    case ESP_RST_UNKNOWN:    return "unknown";
+    case ESP_RST_POWERON:    return "power-on";
+    case ESP_RST_EXT:        return "external pin";
+    case ESP_RST_SW:         return "software (esp_restart)";
+    case ESP_RST_PANIC:      return "panic / exception";
+    case ESP_RST_INT_WDT:    return "interrupt watchdog";
+    case ESP_RST_TASK_WDT:   return "task watchdog";
+    case ESP_RST_WDT:        return "other watchdog";
+    case ESP_RST_DEEPSLEEP:  return "wake from deep sleep";
+    case ESP_RST_BROWNOUT:   return "BROWN-OUT: the supply sagged";
+    case ESP_RST_SDIO:       return "SDIO";
+    case ESP_RST_USB:        return "USB";
+    case ESP_RST_JTAG:       return "JTAG";
+    case ESP_RST_EFUSE:      return "efuse error";
+    case ESP_RST_PWR_GLITCH: return "power glitch";
+    case ESP_RST_CPU_LOCKUP: return "CPU lock-up";
+    default:                 return "not in this table";
+    }
+}
+
 void hc_bsp_log_system_info(void)
 {
-    ESP_LOGI(TAG, "reset reason code: %d", (int)esp_reset_reason());
+    const esp_reset_reason_t why = esp_reset_reason();
+    ESP_LOGI(TAG, "reset reason: %s (%d)", reset_reason_name(why), (int)why);
+    if (why == ESP_RST_BROWNOUT) {
+        ESP_LOGE(TAG, "the last reset was a brown-out. This board browns out when the Wi-Fi "
+                      "radio starts, which kills a soft-AP a few milliseconds after its first "
+                      "beacon (it then looks like the hotspot does not exist). Check that 5 V "
+                      "can supply >= 1 A, that the cable is short, and that any second supply "
+                      "is really connected to the board's 5 V and not only to the GNSS modules.");
+    }
     ESP_LOGI(TAG, "IDF: %s", esp_get_idf_version());
     ESP_LOGI(TAG, "heap internal: %u B free / %u B total",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

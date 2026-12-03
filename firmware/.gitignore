@@ -1,10 +1,10 @@
 # ESP-IDF build output and generated config (sdkconfig.defaults is the source of truth)
 build/
-build_wifi/
+build_*/
 sdkconfig
-sdkconfig.wifi
+sdkconfig.*
+!sdkconfig.*.defaults
 sdkconfig.old
-sdkconfig.*.old
 *.log
 
 # host-test scratch
@@ -14,3 +14,8 @@ host_test/*.out
 
 # python scratch
 __pycache__/
+
+# the bench overlay that actually holds the site Wi-Fi credentials stays local;
+# the committed template is sdkconfig.local.defaults.example
+sdkconfig.local.defaults
+!sdkconfig.local.defaults.example

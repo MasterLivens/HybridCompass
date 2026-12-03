@@ -12,10 +12,11 @@
 
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_types.h"      /* hc_copy_str() */
 
 /* from cmd_stubs.c */
 extern int t_nvs_commit, t_udp_notify, t_gnss_rearm, t_gnss_ant;
-extern int t_wifi_start, t_wifi_disconnect, t_wifi_creds;
+extern int t_wifi_start, t_wifi_creds, t_wifi_apply, t_wifi_mode, t_wifi_mode_last;
 extern int t_restart, t_sensors_init;
 extern char t_last_ssid[64];
 
@@ -44,6 +45,17 @@ static int has(const char *needle)
     return 0;
 }
 
+/* The inverse, without has()'s complaint: for the checks that want something
+ * absent (a password must never come back over the wire). */
+static int hasnt(const char *needle)
+{
+    if (strstr(out, needle)) {
+        printf("  reply contained the forbidden '%s':\n%s", needle, out);
+        return 0;
+    }
+    return 1;
+}
+
 int main(void)
 {
     hc_cfg_load();                      /* NVS stub misses -> Kconfig defaults */
@@ -69,6 +81,9 @@ int main(void)
     /* queries that must never report an error even with nothing locked */
     run("STAT");
     CHECK(has("STAT fix=") && has("funnel:"));
+    /* role is what was configured, running is what the radio really is: the stub
+     * build boots in AP role but has not been told to start it yet. */
+    CHECK(has("STAT net role=") && has("running=OFF"));
     run("SV");
     CHECK(has("SV"));
     run("IMU");
@@ -79,6 +94,7 @@ int main(void)
     CHECK(has("cmd port=") && has("tlm ->"));
     run("CFG");
     CHECK(has("SET L=") && has("MYAW"));
+    CHECK(has("CFG net role=") && has("AP ssid='HybridCompass'"));
 
     /* ------------------------------------------------------- SET: the basics */
     const int commits0 = t_nvs_commit;
@@ -171,19 +187,63 @@ int main(void)
     CHECK(out[0] == 'E');
 
     /* --------------------------------------------------------------- Wi-Fi */
-    run("WIFI SSID=bench PASS=secret ON");
+    /* The whole point of the role switch: no recompile to go between joining an
+     * AP and being one. */
+    run("WIFI MODE=STA SSID=bench PASS=secret");
     CHECK(strcmp(g_cfg.wifi_ssid, "bench") == 0);
     CHECK(strcmp(g_cfg.wifi_pass, "secret") == 0);
-    CHECK(g_cfg.wifi_enable);
-    CHECK(t_wifi_creds >= 1);
-    /* This host build has CONFIG_HC_ENABLE_WIFI=0, so the honest answer is that
-     * the settings were stored but the radio is compiled out. */
-    CHECK(has("Wi-Fi settings applied"));        /* the stub build has Wi-Fi compiled in */
-    CHECK(t_wifi_start >= 1);
-    run("WIFI STATUS");
-    CHECK(has("ssid='bench'") && has("enabled=yes"));
+    CHECK(g_cfg.wifi_mode == HC_WIFI_STA);
+    CHECK(t_wifi_mode_last == HC_WIFI_STA);
+    CHECK(has("role set to STA"));
+    CHECK(has("running=STA"));                  /* asked for == actually running */
+
+    /* Written the way people actually write it, with the trailing ON: ON must not
+     * pull the role back to whatever was running a moment ago. On the bench this
+     * silently left the box in STA while answering 'OK'. */
+    run("WIFI MODE=AP APSSID=benchap APPASS=bringup123 APCH=11 ON");
+    CHECK(g_cfg.wifi_mode == HC_WIFI_AP);
+    CHECK(t_wifi_mode_last == HC_WIFI_AP);
+    CHECK(strcmp(g_cfg.ap_ssid, "benchap") == 0);
+    CHECK(strcmp(g_cfg.ap_pass, "bringup123") == 0);
+    CHECK(g_cfg.ap_channel == 11);
+    CHECK(has("role set to AP"));
+    CHECK(has("192.168.4.1"));                  /* the AP address, and how to reach it */
+
+    /* Bare ON keeps the stored role; it does not flip anything. */
+    run("WIFI ON");
+    CHECK(g_cfg.wifi_mode == HC_WIFI_AP);
+    CHECK(has("role set to AP"));
+
+    run("IP");
+    CHECK(has("role=AP") && has("ip=192.168.4.1") && has("ap_clients=1"));
+    /* In hotspot role the PC has an address out of our DHCP pool and no other way
+     * to find it, so the reply has to name the stations that joined. */
+    CHECK(has("station 1: 192.168.4.2"));
+
+    /* With AP role and no explicit destination the push follows the station that
+     * joined - that is what makes the bench setup one command. */
+    g_cfg.tlm_host[0] = '\0';
+    run("NET");
+    CHECK(has("192.168.4.2(auto)"));
+
+    /* WPA2 needs 8 characters; a short one would silently become an open AP. */
+    run("WIFI MODE=AP APPASS=short");
+    CHECK(out[0] == 'E');
+    run("SET APPASS=short");
+    CHECK(out[0] == 'E');
+    run("WIFI MODE=SPECTRE");
+    CHECK(out[0] == 'E');
+    run("WIFI BOGUS=1");
+    CHECK(out[0] == 'E');
+
+    run("WIFI ON");                             /* bare ON keeps the chosen role */
+    CHECK(g_cfg.wifi_mode == HC_WIFI_AP);
+    run("WIFI RECONNECT");
+    CHECK(out[0] == 'O' && t_wifi_apply >= 1);
     run("WIFI OFF");
-    CHECK(!g_cfg.wifi_enable && t_wifi_disconnect >= 1);
+    CHECK(g_cfg.wifi_mode == HC_WIFI_OFF && t_wifi_mode_last == HC_WIFI_OFF);
+    run("WIFI STATUS");
+    CHECK(has("running=OFF"));
 
     /* ------------------------------------------------- grammar and hygiene */
     CHECK(hc_cmd_looks_like_command("STAT"));
@@ -221,6 +281,40 @@ int main(void)
      * that, and these commands only change inputs. */
     run("SET MYAW=0");
     CHECK(has("stored") || has("effective"));
+
+    /* Network parameters have to be retunable without a rebuild - that is the
+     * whole point of the command layer - but a port that is already bound can
+     * only be stored, and the reply must say so. */
+    run("SET UDPR=10");
+    CHECK(has("OK UDPR = 10"));
+    run("GET UDPR");
+    CHECK(has("UDPR=10"));
+    run("SET UDPR=9999");
+    CHECK(has("range"));
+    run("SET UDPR=0");
+    CHECK(has("range"));
+    run("SET UDPH=192.168.6.139");
+    CHECK(has("OK UDPH"));
+    run("GET UDPH");
+    CHECK(has("192.168.6.139"));
+    run("SET CMDP=80");                       /* would collide with the web port */
+    CHECK(has("OK CMDP = 80"));
+    CHECK(g_cfg.cmd_port != g_cfg.web_port);  /* sanitize moved it off 80 */
+    run("SET APCH=99");
+    CHECK(has("range") || has("channel"));
+    run("GET NOSUCHKEY");
+    CHECK(out[0] == 'E');
+
+    /* GET may report that a secret exists, never what it is: these replies end
+     * up on a browser page and in a UDP packet. */
+    hc_copy_str(g_cfg.wifi_pass, sizeof g_cfg.wifi_pass, "hunter2secret");
+    hc_copy_str(g_cfg.ap_pass,   sizeof g_cfg.ap_pass,   "apsecret12");
+    run("GET WPASS");
+    CHECK(hasnt("hunter2") && has("set"));
+    run("GET APPASS");
+    CHECK(hasnt("apsecret") && has("set"));
+    run("GET SSID");
+    CHECK(has("SSID="));
 
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;

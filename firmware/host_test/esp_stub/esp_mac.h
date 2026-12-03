@@ -1,4 +1,11 @@
+/* Minimal esp_mac.h stand-in for host_test/ only (declarations, not behaviour). */
 #pragma once
+#include "esp_err.h"
 #include <stdint.h>
-typedef enum { ESP_MAC_WIFI_STA = 0, ESP_MAC_WIFI_SOFTAP } esp_mac_type_t;
+
+typedef enum { ESP_MAC_WIFI_STA = 0, ESP_MAC_WIFI_SOFTAP, ESP_MAC_BT } esp_mac_type_t;
+
 esp_err_t esp_read_mac(uint8_t *mac, esp_mac_type_t type);
+
+#define MACSTR "%02X:%02X:%02X:%02X:%02X:%02X"
+#define MAC2STR(a) (a)[0], (a)[1], (a)[2], (a)[3], (a)[4], (a)[5]

@@ -66,6 +66,10 @@ typedef struct {
     /* RF health per antenna: raw channels in the last epoch, best C/N0 from
      * 0x01 0x30, best SNR from 0x02 0x57. Appended last - see the version note. */
     uint32_t n_chan[2], best_cno[2], best_snr[2];
+    /* Radio role, appended last (see the version note): 0 = off, 1 = station,
+     * 2 = soft-AP; ap_sta counts the stations associated with our AP. */
+    uint8_t wifi_mode;
+    uint8_t ap_sta;
 } hc_tlm_dbg_t;
 
 /** Append '$HC...' sentences; returns the number of bytes written. */

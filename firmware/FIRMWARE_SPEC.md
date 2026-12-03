@@ -86,6 +86,7 @@ flowchart LR
    - 关 Wi-Fi 整机均值约 `165 ~ 255 mA`（普通 500 mA USB 口轻松带动）；
    - 开 Wi-Fi 时发射瞬态峰值可达 `480 ~ 560 mA`，**开发板自带 `3.3V` LDO 极易掉压触发 Brownout 重启**！
    - **对策**：两块带板载 LDO 的 GPS 模块优先接开发板 **`5V (VBUS)`** 引脚分流，只把 9 轴模块留在 `3V3` 上；插电脑 USB 3.0（900 mA）+ 短粗线；如仍遇重启，固件初始化 Wi-Fi 后把发射功率限制在 `11 ~ 15 dBm`（`esp_wifi_set_max_tx_power`），并在电源轨并一颗 `470~1000 µF` 电解电容。
+   - **实测确认（开发板，双 USB 供电）**：STA 关联办公网在 `15 dBm` 下正常；**软 AP（热点）角色更容易拉垮电源**，因为 beacon 是连续的且没有 modem sleep——`21 dBm` 与 `15 dBm` 都在 `esp_wifi_start()` 之后 ~1 ms 内触发 `Brownout detector was triggered`，`10 dBm` 才稳定。所以软 AP 台架默认 `CONFIG_HC_WIFI_MAX_TX_POWER=40`（=10 dBm），并且启动时按 `esp_reset_reason()`+`rtc_reset_reason()` 识别 brown-out，连续 3 次“射频已武装却 brown-out 复位”就自动不武装射频（存 NVS），避免无限重启循环。
 3. **串口必须交叉 + 全局共地**：`ESP32 TX → GPS RXD`、`ESP32 RX ← GPS TXD`，所有模块 `GND` 必须可靠连通。
 4. **功分器防馈电对冲（对标 `UM982` 时）**：使用一分二有源功分器同时喂给 `UM982` 与 `TAU1201` 时，务必把 **`DC PASS`（直流直通）口接 `UM982`**、**`DC BLOCK`（隔直）口接 `TAU1201`**，防止两路 3.3V 天线馈电对冲。
 5. **地磁无磁红线**：测试罗经模块时远离电脑、USB 金属接头与电源电感；外置有源天线装上无磁测试夹具前，**务必揭开底贴抠除内置钕铁硼强磁铁**。

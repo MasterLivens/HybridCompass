@@ -169,8 +169,21 @@ static esp_err_t handler_status_json(httpd_req_t *req)
     jb(&b, ",\"pps1\":\"%lu edges / %ld ns\",\"pps2\":\"%lu edges / %ld ns\",\"skew\":%ld",
        (unsigned long)p1->n_edges, (long)p1->jitter_ns,
        (unsigned long)p2->n_edges, (long)p2->jitter_ns, (long)p1->skew_ns);
-    jb(&b, ",\"rssi\":%d,\"wifi\":\"%s\",\"udp\":\"%s (%u)\"", hc_wifi_rssi(), hc_wifi_connected() ? "connected" : "down",
-       s_udp_running ? "pushing" : "off", (unsigned)s_udp_port);
+    {
+        char wdesc[24];
+        hc_wifi_stat_t ws;
+        hc_wifi_status(&ws);
+        if (ws.mode == HC_WIFI_AP) {
+            snprintf(wdesc, sizeof wdesc, "AP (%d cli)", ws.ap_clients);
+        } else if (ws.mode == HC_WIFI_STA) {
+            snprintf(wdesc, sizeof wdesc, "STA %s", ws.sta_up ? "up" : "down");
+        } else {
+            snprintf(wdesc, sizeof wdesc, "off");
+        }
+        jb(&b, ",\"rssi\":%d,\"wifi\":\"%s\",\"udp\":\"%s (%u)\"",
+           hc_wifi_rssi(), wdesc,
+           s_udp_running ? "pushing" : "off", (unsigned)s_udp_port);
+    }
 
     /* Satellite rows straight out of the last paired epoch of antenna 0. A static
      * hc_epoch_t is ~5 kB and must not sit on the httpd task stack. */
@@ -294,8 +307,10 @@ esp_err_t hc_web_start(void)
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) {
         httpd_register_uri_handler(s_srv, &uris[i]);
     }
-    ESP_LOGI(TAG, "Web UI: http://%s:%u/   (Wi-Fi SSID '%s')",
-             hc_wifi_ip(), (unsigned)cfg.server_port, g_cfg.wifi_ssid);
+    ESP_LOGI(TAG, "Web UI: http://%s:%u/   (radio role: %s)",
+             hc_wifi_ip(), (unsigned)cfg.server_port,
+             (g_cfg.wifi_mode == HC_WIFI_AP) ? "soft-AP"
+             : (g_cfg.wifi_mode == HC_WIFI_STA) ? g_cfg.wifi_ssid : "off");
     return ESP_OK;
 }
 

@@ -13,16 +13,37 @@
 #define HC_CFG_SSID_MAX  33
 #define HC_CFG_PASS_MAX  64
 
+/* Runtime Wi-Fi role. Deliberately not compile-time: esp_wifi is in the image
+ * whenever CONFIG_HC_ENABLE_WIFI=y, and 'WIFI MODE=STA|AP|OFF' switches role
+ * without a reflash. The radio stays down unless something asks for it. */
+#define HC_WIFI_OFF 0u
+#define HC_WIFI_STA 1u
+#define HC_WIFI_AP  2u
+
 typedef struct {
     /* ---- network (M5): UDP telemetry push, command server, Web UI ----
      * The fields always exist (so the command interpreter behaves identically in
-     * every build), but the radio itself is behind CONFIG_HC_ENABLE_WIFI: TX
-     * bursts reach 480-560 mA and the bench supply has a 500 mA red line
-     * (SPEC §2.3). Everything here is runtime-settable over PROTOCOL.md. */
-    bool     wifi_enable;           /* WIFI ON/OFF; join at boot if SSID set */
+     * every build), but a 2.4 GHz transmitter 30 cm from a GNSS LNA, and TX
+     * bursts of 480-560 mA against a 500 mA bench red line (SPEC §2.3), mean the
+     * role is a runtime choice that has to be visible in the logs. */
+    uint8_t  wifi_mode;             /* HC_WIFI_OFF / _STA / _AP              */
     char     wifi_ssid[HC_CFG_SSID_MAX];
     char     wifi_pass[HC_CFG_PASS_MAX];
-    char     static_ip[16];         /* empty = DHCP                          */
+    char     static_ip[16];         /* empty = DHCP (STA interface)          */
+    /* Soft-AP role: no router and no reflash needed to reach the Web UI, which is
+     * how a bare bench brings the network layer up. Address is fixed at
+     * 192.168.4.1 so the URL never moves. */
+    char     ap_ssid[HC_CFG_SSID_MAX];
+    char     ap_pass[HC_CFG_PASS_MAX];   /* empty = open AP (bench only)     */
+    uint8_t  ap_channel;            /* 1..13                                 */
+    uint8_t  max_tx_power;        /* 0.25 dBm steps, 8..84; 0 = driver max.  
+                                  * Lower it on a weak USB supply: this board
+                                  * brown-outs when the radio starts.        */
+    /* Boot counter, not a user parameter: how many boots in a row armed the radio
+     * without it ever reporting a link. The dev board brown-outs during RF
+     * bring-up on a USB supply, and a board that brown-out-loops can corrupt the
+     * very NVS it is writing, so the firmware stops trying (see app_main). */
+    uint8_t  radio_boot_tries;
     char     tlm_host[HC_CFG_HOST_MAX];
     uint16_t tlm_port;
     uint16_t cmd_port;

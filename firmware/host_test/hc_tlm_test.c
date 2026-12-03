@@ -152,6 +152,8 @@ int main(void)
     d.best_cno[1] = 43;
     d.best_snr[0] = 51;
     d.best_snr[1] = 47;
+    d.wifi_mode = 2;                            /* AP role, one station joined */
+    d.ap_sta = 1;
 
     const int dl = hc_tlm_build_dbg(&d, buf, sizeof buf);
     CHECK(dl > 0);
@@ -159,6 +161,8 @@ int main(void)
     CHECK(check_sentences(buf, dl, NULL) == 0);
     CHECK(strstr(buf, "nan") != NULL);           /* floating VIN says so */
     CHECK(strstr(buf, "36,48,51,35,43,47") != NULL);   /* RF health tail */
+    CHECK(strstr(buf, ",2,1*") != NULL);        /* radio role + AP station count,
+                                                  * appended last, never inserted */
     printf("debug sentence:\n  %.*s", dl, buf);
 
     /* ---- satellite rows: chunked, and every chunk is a complete sentence ---- */

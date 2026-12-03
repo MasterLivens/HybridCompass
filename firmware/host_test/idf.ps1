@@ -3,15 +3,20 @@
 #
 # Called from Git Bash like this (named parameters, so order cannot go wrong):
 #   powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action build
-#   powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action build -Overlay wifi
-#   powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6 -Overlay wifi
+#   powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6
+#   powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6 -Overlay local
 # $Action = build | flash | monitor | dfu (flash+monitor) | size | clean | reconfigure
 #
-# The Wi-Fi configuration gets its OWN sdkconfig and build directory. That is not
-# cosmetic: ESP-IDF treats an existing sdkconfig entry as authoritative, so an
-# overlay silently does nothing once "# CONFIG_HC_ENABLE_WIFI is not set" has been
-# written into sdkconfig by an earlier build. Separate files make the two
-# configurations reproducible.
+# -Overlay <name> builds with sdkconfig.<name>.defaults on top of
+# sdkconfig.defaults (e.g. -Overlay local for the bench AP credentials, which are
+# git-ignored). Each overlay gets its OWN sdkconfig and build directory, and that
+# is not cosmetic: ESP-IDF treats an existing sdkconfig entry as authoritative, so
+# an overlay silently does nothing once the opposite value has been written into
+# sdkconfig by an earlier build. The overlay file also carries
+# 'source "sdkconfig.defaults"' because PowerShell mangles a semicolon passed in
+# -D SDKCONFIG_DEFAULTS="a;b"; passing both files as ONE cmake argument is what
+# actually survives, and passing the overlay alone would drop the 16 MB flash size
+# and the custom partition table (idf.py would build an image for a 2 MB part).
 param(
     [Parameter(Position = 0)]
     [string]$Action = "build",
@@ -30,12 +35,15 @@ Set-Location ..
 $defaults = 'sdkconfig.defaults'
 $cfgfile = 'sdkconfig'
 $bdir = 'build'
-if ($Overlay -eq "wifi") {
-    # The overlay is additive: passing it alone would drop the 16 MB flash size
-    # and the custom partition table from sdkconfig.defaults.
-    $defaults = 'sdkconfig.defaults;sdkconfig.wifi.defaults'
-    $cfgfile = 'sdkconfig.wifi'
-    $bdir = 'build_wifi'
+if ($Overlay -ne "") {
+    $ofile = "sdkconfig.$Overlay.defaults"
+    if (-not (Test-Path $ofile)) {
+        Write-Host "ERROR: no $ofile - create it (it starts with 'source \`"sdkconfig.defaults\`"') or drop -Overlay"
+        exit 2
+    }
+    $defaults = "sdkconfig.defaults;$ofile"
+    $cfgfile = "sdkconfig.$Overlay"
+    $bdir = "build_$Overlay"
 }
 Write-Host "config: SDKCONFIG=$cfgfile  DEFAULTS=$defaults  build dir $bdir/"
 $idfArgs = @('-B', $bdir, '-D', "SDKCONFIG=$cfgfile", '-D', "SDKCONFIG_DEFAULTS=$defaults")

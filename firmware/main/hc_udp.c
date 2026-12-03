@@ -72,6 +72,31 @@ void hc_udp_report_stacks(uint32_t min_free_words)
 }
 
 /* --------------------------------------------------------------- snapshot */
+/** Is this dotted quad on the network our own active interface serves?
+ *
+ *  Only used to decide whether a stored telemetry destination still makes sense
+ *  after a role switch: a station joining our hotspot is on it, the office laptop
+ *  remembered from when we were a station is not. */
+static bool host_on_our_net(const char *host)
+{
+    hc_wifi_stat_t w;
+    hc_wifi_status(&w);
+    struct in_addr t;
+    if (host == NULL || host[0] == '\0' || inet_pton(AF_INET, host, &t) != 1) {
+        return false;
+    }
+    const uint32_t h = t.s_addr;
+    if (inet_pton(AF_INET, w.ip, &t) != 1) {
+        return false;
+    }
+    const uint32_t ip = t.s_addr;
+    if (inet_pton(AF_INET, w.mask, &t) != 1) {
+        return false;
+    }
+    const uint32_t mask = t.s_addr;
+    return (h & mask) == (ip & mask);
+}
+
 static void fill_nav(hc_tlm_nav_t *t, uint32_t seq)
 {
     const hc_nav_t n = hc_solver_nav();
@@ -143,6 +168,8 @@ static void fill_dbg(hc_tlm_dbg_t *d)
     d->stack_free_words = s_stack_free;
     d->wifi_rssi = hc_wifi_rssi();
     d->web_clients = hc_web_client_count();
+    d->wifi_mode = (uint8_t)hc_wifi_mode();
+    d->ap_sta = (d->wifi_mode == HC_WIFI_AP) ? (uint8_t)hc_wifi_ap_client_count() : 0u;
 
     /* RF health per antenna. This snapshot is a ~5 kB copy, which is why it is
      * taken for the 0.5 Hz debug packet only, never on the 5 Hz nav packet. */
@@ -231,21 +258,20 @@ static void tlm_task(void *arg)
          * Sending into a down interface would fail with EHOSTUNREACH five times a
          * second, which is log spam rather than diagnosis. */
         const bool want = hc_udp_tlm_running();
-        const bool link = hc_wifi_connected();
+        const bool link = hc_wifi_ready();
         if (!want || !link) {
             if (want && s_link_logged != 0) {
                 s_link_logged = 0;
-                ESP_LOGW(TAG, "telemetry paused: the Wi-Fi station is not up (NET / WIFI STATUS)");
+                ESP_LOGW(TAG, "telemetry paused: %s - see NET / IP",
+                         hc_wifi_radio_up()
+                             ? "the radio is up but there is nowhere to send (no TLM HOST= and "
+                               "no station on our AP)"
+                             : "no IP path (station down, or the radio never came up)");
             } else if (!want && s_link_logged != 1) {
                 s_link_logged = 1;
             }
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
-        }
-        if (s_link_logged != 2) {
-            s_link_logged = 2;
-            ESP_LOGI(TAG, "telemetry running -> %s:%u at %u Hz",
-                     g_cfg.tlm_host, (unsigned)g_cfg.tlm_port, (unsigned)g_cfg.tlm_rate_hz);
         }
         if (sock < 0) {
             sock = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -255,13 +281,48 @@ static void tlm_task(void *arg)
                 continue;
             }
         }
+        /* Destination: an explicit host wins - except in AP role, where the only
+         * peer that can answer is a station sitting on our own hotspot network.
+         * A destination stored while the box was a station (the office laptop) is
+         * simply not reachable once it becomes the access point, and pushing at it
+         * five times a second would be silence, not diagnosis. Left empty in AP
+         * role, the target is the station that just joined, which makes 'join the
+         * AP, run udp_tool.py listen' the entire bench setup. */
+        char host[HC_CFG_HOST_MAX];
+        const bool ap_role = (hc_wifi_mode() == HC_WIFI_AP);
+        if (g_cfg.tlm_host[0] != '\0' && (!ap_role || host_on_our_net(g_cfg.tlm_host))) {
+            hc_copy_str(host, sizeof host, g_cfg.tlm_host);
+        } else {
+            char ip[16];
+            if (!hc_wifi_first_client(ip, sizeof ip)) {
+                if (s_link_logged != 3) {
+                    s_link_logged = 3;
+                    ESP_LOGW(TAG, "telemetry has no reachable destination and no station is on "
+                                  "our AP (TLM HOST=192.168.1.20 pins one; TLM HOST= clears it)");
+                }
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+            hc_copy_str(host, sizeof host, ip);
+            if (g_cfg.tlm_host[0] != '\0' && s_link_logged != 4) {
+                s_link_logged = 4;
+                ESP_LOGW(TAG, "AP role: the stored TLM HOST='%s' is not on the hotspot's own "
+                              "network - pushing to the station that joined (%s) instead. "
+                              "TLM HOST= clears it.", g_cfg.tlm_host, ip);
+            }
+        }
+        if (s_link_logged != 2) {
+            s_link_logged = 2;
+            ESP_LOGI(TAG, "telemetry running -> %s:%u at %u Hz", host,
+                     (unsigned)g_cfg.tlm_port, (unsigned)g_cfg.tlm_rate_hz);
+        }
         dst.sin_port = htons(g_cfg.tlm_port);
-        if (inet_pton(AF_INET, g_cfg.tlm_host, &dst.sin_addr) != 1) {
+        if (inet_pton(AF_INET, host, &dst.sin_addr) != 1) {
             static bool warned;
             if (!warned) {
                 warned = true;
                 ESP_LOGW(TAG, "telemetry host '%s' is not a dotted IPv4 quad - push paused "
-                              "(TLM HOST=192.168.1.20)", g_cfg.tlm_host);
+                              "(TLM HOST=192.168.1.20)", host);
             }
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
@@ -282,7 +343,7 @@ static void tlm_task(void *arg)
                 s_bytes += (uint32_t)sent;
             } else {
                 ESP_LOGW(TAG, "sendto %s:%u failed (%d) - is the Wi-Fi link up?",
-                         g_cfg.tlm_host, (unsigned)g_cfg.tlm_port, errno);
+                         host, (unsigned)g_cfg.tlm_port, errno);
             }
         }
 

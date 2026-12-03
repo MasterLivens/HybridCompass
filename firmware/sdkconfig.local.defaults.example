@@ -1,0 +1,40 @@
+# Bench overlay TEMPLATE. Copy to sdkconfig.local.defaults (git-ignored) and fill in
+# the site credentials - that file is where the Wi-Fi password lives, so it stays out
+# of git. Build with it:
+#
+#   powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 \
+#       -Action flash -Port COM6 -Overlay local
+#
+# The overlay is ADDITIVE: idf.ps1 passes "sdkconfig.defaults;sdkconfig.local.defaults"
+# as one cmake argument, so the 16 MB flash + partition-table settings survive.
+# Delete the generated sdkconfig.local after changing values here, otherwise the old
+# generated file wins (SDKCONFIG_DEFAULTS only fills in what is missing).
+
+# ---- radio role -------------------------------------------------------------
+# OFF = compiled driver present but idle; switch at runtime with WIFI MODE=STA|AP|OFF.
+# AP is the bench default: the device is its own network, so a laptop joins HCbench and
+# opens http://192.168.4.1/ with no router, no pairing and no IP discovery.
+# NOTE: in AP mode the radio transmits beacons continuously (no modem sleep), so it is
+# harder on a USB-powered dev board than STA. 40 = 10 dBm is what survives here; 60
+# (15 dBm) and 84 (21 dBm) brown-out the board within ~1 ms of esp_wifi_start().
+CONFIG_HC_ENABLE_WIFI=y
+CONFIG_HC_WIFI_ROLE_OFF=y
+CONFIG_HC_WIFI_MAX_TX_POWER=40
+
+# ---- station role -----------------------------------------------------------
+CONFIG_HC_WIFI_SSID=""
+CONFIG_HC_WIFI_PASSPHRASE=""
+CONFIG_HC_WIFI_STATIC_IP=""        # empty = DHCP. A wrong gateway here means the device
+                                   # answers nothing on the LAN and looks "dead".
+
+# ---- soft-AP role -----------------------------------------------------------
+CONFIG_HC_WIFI_AP_SSID="HCbench"
+CONFIG_HC_WIFI_AP_PASSPHRASE="bench1234"      # "" = open network (bench only)
+CONFIG_HC_WIFI_AP_CHANNEL=6
+
+# ---- bench geometry ---------------------------------------------------------
+# Measured antenna spacing on the bench jig, in millimetres.
+CONFIG_HC_BASELINE_MM=730
+
+# ---- logging on the console -------------------------------------------------
+CONFIG_HC_LOG_SV_TABLE=y

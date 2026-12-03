@@ -30,7 +30,7 @@ FIELDS = {  # PROTOCOL.md 3.1-3.4, excluding the leading id and the *CS tail
     "$HCLP1": 28,
     "$HCLPI": 11,
     "$HCLS": None,    # variable: 3 header fields + 9 columns per row
-    "$HCLXB": 28,
+    "$HCLXB": 30,
 }
 
 # Sentence ids are 2-3 characters after "$HC" ($HCLS has two, $HCLP1 has three).

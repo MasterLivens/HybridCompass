@@ -1,7 +1,7 @@
 # AGENT_STATUS — 给其它 Agent 会话的交接文件
 
 > 本文件是**唯一权威进度快照**。改完固件请更新 §1/§2/§5。
-> 最后更新：2026-07-28，工作目录 `firmware/`，分支 `main`。
+> 最后更新：2026-12-03，工作目录 `firmware/`，分支 `main`。
 > 联网调试层的接口规范在 **`PROTOCOL.md`**；进度快照只看本文件。
 
 ## 0. 30 秒上手
@@ -9,9 +9,10 @@
 ```bash
 # 主机测试（不需要 ESP-IDF，改了 main/*.c 必须跑）
 cd firmware && sh host_test/run_host_tests.sh
-# 期望最后两行：
-#   0 failure(s)
+# 期望最后三行：
+#   udp_tool <-> hc_tlm agree: wire format ok
 #   syntax sweep over 14 firmware sources: clean
+#   same sources with CONFIG_HC_ENABLE_WIFI=n: clean
 ```
 
 ```powershell
@@ -28,9 +29,13 @@ idf.py reconfigure; idf.py -p COM6 flash
 ```
 
 ```bash
-# 联网版（Wi-Fi + Web + UDP）：独立 sdkconfig.wifi + build_wifi/，不会污染默认构建
-powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6 -Overlay wifi
-python host_test/udp_tool.py listen        # PC 端收 $HC... 遥测（校 XOR）；另有 cmd / mon / sky
+# 台架联网版（覆盖文件模板入库，真文件不入库：模板 cp 成 sdkconfig.local.defaults 再填密码）
+cp sdkconfig.local.defaults.example sdkconfig.local.defaults   # 首次
+powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6 -Overlay local
+python host_test/net_check.py <设备IP> 8    # 一次自检命令服务/遥测/Web，全项 PASS 才算通
+python host_test/udp_tool.py listen         # PC 端收 $HC... 遥测（校 XOR）；另有 cmd / mon / sky
+./host_test/build/cmd_eval "WIFI MODE=AP ON"  # 不接设备也能试命令文法
+# Wi-Fi 角色是运行时的，不必重编译：WIFI MODE=STA|AP|OFF、IP、SET UDPH/UDPR/TXP=...
 ```
 
 **改了 `main/Kconfig.projbuild` 之后必须 `idf.py reconfigure`**，否则新 `CONFIG_HC_*` 宏不存在，编译报
@@ -40,7 +45,7 @@ python host_test/udp_tool.py listen        # PC 端收 $HC... 遥测（校 XOR�
 
 | 子系统 | 状态 | 证据（真实板子日志） |
 |---|---|---|
-| 启动/烧录 | ✅ | `hybridcompass.bin 0x67a50`（默认关 Wi-Fi）/ `0xf0220`（开 Wi-Fi）；无 `Guru Meditation`，无复位循环 |
+| 启动/烧录 | ✅ | `hybridcompass.bin`：默认（无 Wi-Fi）`0x690e0`，带射频 `0xeb680`（分区 2 MB，均 ≪ 80% 空）；无 `Guru Meditation` |
 | XMC C 系列 flash | ✅ 需补丁 | `patches/idf-v6.1-xmc-c-flash-rdid-0x70.patch`（未打补丁会 `XMC flash startup fail` 死循环） |
 | I2C 9 轴 | ✅ | `IMU: ISM330DHCX @0x6B who=0x6B \| MAG: MMC5983MA`，自动扫描/幽灵地址抑制/总线恢复/掉线重探 |
 | MMC5983MA | ✅ | `PRODUCT_ID(0x2F)=0x30`，100 Hz 连续 + 芯片级周期 SET，`T=` 介质温度 |
@@ -53,7 +58,9 @@ python host_test/udp_tool.py listen        # PC 端收 $HC... 遥测（校 XOR�
 | VIN 遥测 | ⏸ 禁用 | 硬件勘误：原理图把 `VIN_ADC` 接 `GPIO38`，S3 上不是 ADC 脚；`CONFIG_HC_ENABLE_VIN_ADC=n` |
 | NMEA2000 / NMEA0183 | ✅ 代码 | `N2K tx=1`；输出受安全门控制，无合法源时 `[OUTPUT SUPPRESSED]` |
 | 命令/遥测层（传输无关） | ✅ 代码 + 主机测试 | `hc_cmd`（语法/夹取/REINIT 语义）、`hc_tlm`（`$HCLP1/PI/LS/XB`）各有独立测试 |
-| Wi-Fi / Web / UDP | ✅ 编译通过，**未上机** | 默认 `CONFIG_HC_ENABLE_WIFI=n`；烧 Wi-Fi 版前先确认电源能吃突发（480–560 mA）；默认构建下日志 `NET:` 行已能看到命令服务器在跑 |
+| Wi-Fi STA | ✅ **上机实测通过** | 关联 `LivensOffice2` → `192.168.6.164`（DHCP）、RSSI ≈ −70 dBm；首次关联 reason 201 后 15 s 退避重试成功；`net_check.py` 全项 PASS（命令服务、SET/GET、遥测 121 句全过 XOR+布局、卫星分组重组、`/status.json` 与 UDP 航向一致） |
+| Wi-Fi 软 AP（热点） | 🟡 代码完成、AP 已 up，**待笔记本连入验证** | `soft-AP up: ssid 'HCbench' ch 6, WPA2`、`NET: role=AP running=AP ip=192.168.4.1 ch=6`；但 `TXP=60/84` 会在射频启动后 ~1 ms brown-out 复位，`TXP=40`（10 dBm）才稳定；笔记本 `netsh` 扫描里还看不到该 SSID |
+| 射频电源保护 | ✅ | 启动日志 `reset reason: BROWN-OUT: the supply sagged (9)`；连续 3 次“武装却 brown-out”自动不武装射频并存 OFF，日志写恢复方法 |
 
 **当前实测几何**：两天线实测 **730 mm**（`CONFIG_HC_BASELINE_MM=730`），开发板 + 阳台半遮挡。
 GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8°真 ⇒ 差 **−69°**（= 模块 X 轴安装艏向误差）。
@@ -80,14 +87,30 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
     （`error: expected expression before ‘=’`）。帮助文本改放函数内的 `static const char *const kHelp[]`。
 12. **网络类 `CONFIG_HC_*` 必须在所有构建里存在**（不能包在 `if HC_ENABLE_WIFI` 里）：`hc_cfg.c` 无条件读这些
     宏，包起来就 `'CONFIG_HC_WEB_PORT' undeclared`。无线电可以编译剔除，配置面不行。
-13. **idf 覆盖配置的两个坑**：(a) 只传 `sdkconfig.wifi.defaults` 会丢 16 MB flash / 自定义分区表（造出 2 MB
-    镜像）；(b) PowerShell 里 `-D SDKCONFIG_DEFAULTS="a;b"` 会被剔成 cmake 参数错误。⇒ 用 `host_test/idf.ps1`，
-    它把 `sdkconfig.defaults;sdkconfig.wifi.defaults` 作为**单个** array 元素传给 cmake。
+13. **idf 覆盖配置的两个坑 + 一个后置坑**：(a) 只传 `sdkconfig.local.defaults` 会丢 16 MB flash /
+    自定义分区表（造出 2 MB 镜像）；(b) PowerShell 里 `-D SDKCONFIG_DEFAULTS="a;b"` 会被剔成 cmake
+    参数错误 ⇒ 用 `host_test/idf.ps1`，它把 `sdkconfig.defaults;sdkconfig.local.defaults` 作为**单个** array
+    元素传给 cmake；(c) **`SDKCONFIG_DEFAULTS` 只填充缺失项**：改了 defaults（角色、TXP）必须删掉生成的
+    `sdkconfig.local`，否则新值不生效（实测被坑：角色仍是 STA、TXP 仍是 84）。
 14. **IDF v6 的 Wi-Fi/lwIP API 与旧文档不同**：没有 `esp_netif_ipv4_aton()`（用 `esp_netif_str_to_ip4()`）、
     没有 `esp_wifi_get_ap_record()`（用 `esp_wifi_sta_get_ap_info()`）；不能在 Wi-Fi 事件循环里 `vTaskDelay`
     重试（会卡住其它 handler）⇒ 用 `esp_timer` 退避。
 15. **Wi-Fi 关掉时 `hc_wifi.c` 也要参与编译**：它提供 no-op 降级实现，`hc_udp`/`hc_web`/`hc_cmd` 都调它；
     从 `main/CMakeLists.txt` 的 SRCS 里省掉它只会得到一串 `undefined reference`。
+16. **`CONFIG_HC_ENABLE_WIFI=n` 的 `#else` 分支自己会带 bug**：钔扫只看开 Wi-Fi 版本，一个多参的 `ok()`
+    在 `hc_cmd.c` 里藏了一整个会话。⇒ `run_host_tests.sh` 把网络 5 个源文件在 `ENABLE_WIFI=0` 的桩下再扫一遍。
+17. **`WIFI MODE=AP ... ON` 里的 `ON` 会覆盖 `MODE=`**（只在设备上出现：从 OFF 起步的主机测试采不到）：
+    `ON` 取的是“尚未应用的旧角色”⇒ 实际回到 STA 却回答 `OK`。⇒ 只有 `want < 0` 时才让 `ON` 定角色，
+    `hc_cmd_test.c` 里已加带尾 `ON` 的回归用例。
+18. **brown-out 不是软件 bug**：软 AP 连续 beacon 无 modem sleep，开发板从 USB（含第二路 USB）取电时
+    `TXP=84`（21 dBm）与 `TXP=60`（15 dBm）都在 `phy_init`/`esp_wifi_start` 后 ~1 ms 内复位；`TXP=40`（10 dBm）稳定。
+    现象链：`soft-AP up` → `E BOD: Brownout detector was triggered` → 热点“不存在”。
+    看启动日志的 `reset reason:` 一行就能区分 brown-out / panic / USB。
+19. **brown-out 保护只能数“因 brown-out 复位的启动”**，不能数“射频武装过但没链接的启动”：
+    空闲热点（没人连）是正常状态，把它当失败会在 3 次重启后把 AP 关掉（实测踩到）。
+20. **贴补丁时丢掉 `*/`**：一条没闭合的行尾注释把后面 100 行变注释，编译器只在远处报
+    `unknown type name 'TaskHandle_t'`。⇒ `host_test/src_hygiene.py` 现在检查未闭合 `/*`、注释里套 `/*`、
+    字符串里的真换行。
 
 ## 3. 代码地图
 
@@ -136,15 +159,20 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 
 ## 5. 待办（按优先级）
 
-1. **机械对准 + 磁校准**（用户侧）：固定位置 → 等 `baseline FIXED` → 看 `ALIGN:` → 转模块或设 `myaw` →
+1. **热点（软 AP）连入验证**（用户侧：笔记本接网线 + 同时连设备热点）。
+   设备侧已确认：`soft-AP up: ssid 'HCbench' ch 6, WPA2` + `NET: role=AP running=AP ip=192.168.4.1 ch=6 ap_cli=0`，
+   `TXP=40`（10 dBm）下不 brown-out。未确认：笔记本 `netsh wlan show networks` 里看不到该 SSID。
+   判定顺序：先用**手机**看热点列表——手机也看不到 ⇒ 设备侧发射问题（换信道 1/11、供电够了再
+   `SET TXP=60`、确认开发板天线/外置天线座）；手机看得到 ⇒ 网卡/驱动问题（手动按 SSID 加入）。
+   连上后设备会打 `sta ... associated, AID n`，`IP` 会列出站点 IP/MAC/RSSI；AP 角色下没设 `TLM HOST=`
+   就自动推遥测给第一个站点；笔记本浏览器 `http://192.168.4.1/`，再 `python host_test/net_check.py 192.168.4.1 8`。
+2. **STA 联网已完成**（2026-12-03 实测：`192.168.6.164`，`net_check.py` 命令/遥测/Web 全项 PASS）。
+   仍未测：Web 多客户端、Wi-Fi 与双 UART+I2C+TWAI 同跑的 CPU/堆余量、长时间掉线重连。
+3. **机械对准 + 磁校准**（用户侧）：固定位置 → 等 `baseline FIXED` → 看 `ALIGN:` → 转模块或设 `myaw` →
    长按 BOOT 校准（先让 `|B|` 回到 45–60 µT）→ 确认 `src=MAG` 并开始发 `$HEHDM`/PGN127250。
-2. **联网调试层上机**（代码与主机测试都已完成，只差接上家里/办公室 AP）：确认电源能吃 Wi-Fi 突发
-   → `idf.ps1 -Action flash -Overlay wifi -Port COM6` → 日志出现 `got IP` → `udp_tool.py listen` 看 `$HC...`
-   → 浏览器看卫星表/姿态 → `TLM HOST=… ON`、`WIFI SSID=… ON` 之类都无需重烧。
-   已知未测项：真实 AP 下的关联/掉线重连、`web` 多客户端、Wi-Fi 与双 UART+I2C+TWAI 同时跑的 CPU/堆余量。
-3. **算法调优（用户要求：先把机械固定好再动）**：当前阳台两块独立钟的 `DD sigma ≈ 0.21 cyc` 不代表 PCBA
+4. **算法调优（用户要求：先把机械固定好再动）**：当前阳台两块独立钟的 `DD sigma ≈ 0.21 cyc` 不代表 PCBA
    性能，不要在台架上死调 AR 参数；先解决 `myaw`（`ALIGN` 行给值）与 `|B|=163 µT` 的干扰。
-4. **PCBA 之后**：共钟前端下 `DD noise < 0.02 cyc` 验收、1PPS `skew` 验收、转台 15° 对标 UM982。
+5. **PCBA 之后**：共钟前端下 `DD noise < 0.02 cyc` 验收、1PPS `skew` 验收、转台 15° 对标 UM982。
 
 ## 6. 联网配置 / 调试层（已实现，接口规范见 `PROTOCOL.md`）
 
@@ -161,6 +189,15 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
   `TLM`/`WIFI` 改目标与凭据即时生效。TWAI 与 1PPS **故意**不给运行时 reinit（见 `PROTOCOL.md` §5）。
 - **推送节奏**：每次 1 条 `$HCLP1`+`$HCLPI`，每 2 次加 `$HCLXB`，每 5 次加 `$HCLS`（卫星按窗口轮转，
   2 s 内全天空覆盖一次）；上限 1200 B/报，装不下的整句丢弃。
+- **角色是运行时的**：`CONFIG_HC_ENABLE_WIFI=y` 只把射频驱动编进来（默认构建已是），角色默认 OFF；
+  `WIFI MODE=STA|AP|OFF`、`SSID/PASS/APSSID/APPASS/APCH/TXP`、`SET UDPH/UDPP/UDPR/WEBP/CMDP` 全部存 NVS，
+  不必重编译。`IP` 命令回答“配置角色 / 实际在跑的角色 / IP / 掩码 / 网关 / MAC / 信道 / RSSI / AP 站点列表”。
+- **AP 角色的可发现性**：没连入者时 AP 没有“自己的 IP 可告知”，所以 `IP`/`WIFI STATUS`/`NET:` 会主动把
+  SSID、安全类型、Web 地址、命令端口和“等第一个站点”的提示打出来；AP 角色下未设 `TLM HOST=` 就自动
+  推给第一个连入站点（NVS 里存的办公网旧地址会被忽略并打 WARN）。
+- **实测（2026-12-03）**：STA 模式 `net_check.py` 全项 PASS（命令服务、`SET/GET` 往返与越界拒绍、
+  遥测 XOR+字段布局、四种报文齐全、卫星分组重组、序号递增、`/status.json` 与 UDP 航向一致）；
+  软 AP 在 `TXP=40`（10 dBm）下稳定 up，`TXP=60/84` 会 brown-out 复位（见坑 18）。
 - **剩余未实现**：`logstore` 分区上的日志索引、BNO085 的 SH-2 驱动、Web 上的磁校准交互（目前只能
   长按 BOOT 或 `CAL START/STOP`）、NMEA2000 的 PG 接收侧（目前只发）。
 

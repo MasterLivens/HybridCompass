@@ -173,6 +173,12 @@ static const param_t *find_param(const char *key)
 }
 
 /* ------------------------------------------------------------------- verbs */
+/* Defined with the Wi-Fi verbs below, used by CFG/STAT/NET as well. */
+static const char *mode_name(int m);
+static const char *tlm_target_str(void);
+static void wifi_report(out_t *o, const char *prefix);
+static void cmd_ip(out_t *o);
+
 static void cmd_cfg(out_t *o)
 {
     app(o, "CFG L=%.3f m (NVS bl)\r\n", (double)g_cfg.baseline_m);
@@ -187,15 +193,23 @@ static void cmd_cfg(out_t *o)
         app(o, "  SET %s=%.2f %s   # %s\r\n", kParams[i].key,
             (double)(*kParams[i].slot * kParams[i].scale), kParams[i].unit, kParams[i].what);
     }
+    app(o, "CFG net role=%s  STA ssid='%s' sip='%s'  AP ssid='%s' pass=%s ch=%u\r\n",
+        mode_name((int)g_cfg.wifi_mode), g_cfg.wifi_ssid, g_cfg.static_ip,
+        g_cfg.ap_ssid[0] ? g_cfg.ap_ssid : CONFIG_HC_AP_SSID,
+        g_cfg.ap_pass[0] ? "set" : "OPEN", (unsigned)g_cfg.ap_channel);
+    app(o, "CFG net max TX power=%u (0.25 dBm steps, 0 = driver default)\r\n",
+        (unsigned)g_cfg.max_tx_power);
+    app(o, "CFG TLM=%s host='%s' port=%u rate=%u Hz  CMD port=%u  WEB port=%u  radio in build=%s\r\n",
+        g_cfg.tlm_enabled ? "on" : "off",
+        g_cfg.tlm_host[0] ? g_cfg.tlm_host : "(auto: first station on our AP)",
+        (unsigned)g_cfg.tlm_port, (unsigned)g_cfg.tlm_rate_hz,
+        (unsigned)g_cfg.cmd_port, (unsigned)g_cfg.web_port,
 #ifdef CONFIG_HC_ENABLE_WIFI
-    app(o, "CFG SSID='%s'  SIP='%s'  TLM=%s host='%s' port=%u rate=%u Hz  CMD port=%u  WEB port=%u\r\n",
-        g_cfg.wifi_ssid, g_cfg.static_ip, g_cfg.tlm_enabled ? "on" : "off",
-        g_cfg.tlm_host, (unsigned)g_cfg.tlm_port, (unsigned)g_cfg.tlm_rate_hz,
-        (unsigned)g_cfg.cmd_port, (unsigned)g_cfg.web_port);
+        "yes"
 #else
-    app(o, "CFG network DISABLED (CONFIG_HC_ENABLE_WIFI=n) - rebuild with it on for "
-           "the Web UI, the UDP telemetry push and the UDP command server\r\n");
+        "no - WIFI MODE needs a rebuild, everything else still stores"
 #endif
+        );
 }
 
 static void cmd_stat(out_t *o)
@@ -236,14 +250,17 @@ static void cmd_stat(out_t *o)
     app(o, "STAT bus N2K tx=%lu err=%lu | 0183 tx=%lu rx=%lu\r\n",
         (unsigned long)hc_n2k_tx_frames(), (unsigned long)hc_n2k_tx_errors(),
         (unsigned long)hc_nmea0183_tx_lines(), (unsigned long)hc_nmea0183_rx_bytes());
-#ifdef CONFIG_HC_ENABLE_WIFI
-    app(o, "STAT net wifi=%s ip=%s rssi=%d | web=%s | tlm pkts=%lu bytes=%lu -> %s:%u @%u Hz | cmds=%lu\r\n",
-        hc_wifi_connected() ? "up" : "down", hc_wifi_ip(), hc_wifi_rssi(),
-        hc_web_running() ? "up" : "down",
-        (unsigned long)hc_udp_tx_packets(), (unsigned long)hc_udp_tx_bytes(),
-        g_cfg.tlm_host, (unsigned)g_cfg.tlm_port, (unsigned)g_cfg.tlm_rate_hz,
-        (unsigned long)hc_udp_cmd_count());
-#endif
+    {
+        hc_wifi_stat_t w;
+        hc_wifi_status(&w);
+        app(o, "STAT net role=%s running=%s ip=%s ch=%d rssi=%d ap_clients=%d | web=%s | "
+               "tlm pkts=%lu bytes=%lu -> %s:%u @%u Hz | cmds=%lu\r\n",
+            mode_name((int)g_cfg.wifi_mode), mode_name(w.mode), w.ip, w.channel, w.rssi, w.ap_clients,
+            hc_web_running() ? "up" : "down",
+            (unsigned long)hc_udp_tx_packets(), (unsigned long)hc_udp_tx_bytes(),
+            tlm_target_str(), (unsigned)g_cfg.tlm_port, (unsigned)g_cfg.tlm_rate_hz,
+            (unsigned long)hc_udp_cmd_count());
+    }
 }
 
 static void cmd_sv(out_t *o, int ant)
@@ -407,16 +424,91 @@ static void cmd_tlm(out_t *o, const char *rest)
     }
 }
 
-/* Wi-Fi association is the one network setting that cannot be changed blindly: an
- * open hotspot, a wrong passphrase and a static IP outside the subnet all look
- * identical from here, so STATUS reports what the station actually reached. */
+/* ------------------------------------------------------------- Wi-Fi role */
+static const char *mode_name(int m)
+{
+    return (m == HC_WIFI_STA) ? "STA" : (m == HC_WIFI_AP) ? "AP" : "OFF";
+}
+
+/* Where the telemetry push would actually go. An explicit host wins; with AP
+ * role and no host configured the target is the one laptop that joined us, so
+ * "join the AP, run udp_tool.py listen" is the whole bench setup. */
+static const char *tlm_target_str(void)
+{
+    static char buf[HC_CFG_HOST_MAX + 24];
+    if (g_cfg.tlm_host[0] != '\0') {
+        snprintf(buf, sizeof buf, "%s", g_cfg.tlm_host);
+    } else if (hc_wifi_mode() == HC_WIFI_AP) {
+        char ip[16];
+        if (hc_wifi_first_client(ip, sizeof ip)) {
+            snprintf(buf, sizeof buf, "%s(auto)", ip);
+        } else {
+            snprintf(buf, sizeof buf, "(auto: nobody on our AP)");
+        }
+    } else {
+        snprintf(buf, sizeof buf, "(no destination)");
+    }
+    return buf;
+}
+
+/* What was asked for and what the radio really did are printed apart: a wrong
+ * passphrase, a 5 GHz-only SSID (the S3 has no 5 GHz radio) and a dead AP would
+ * otherwise all look identical from here. */
+static void wifi_report(out_t *o, const char *prefix)
+{
+    hc_wifi_stat_t w;
+    hc_wifi_status(&w);
+    app(o, "%s role=%s running=%s ip=%s mask=%s gw=%s mac=%s ch=%d rssi=%d ap_clients=%d\r\n",
+        prefix, mode_name((int)g_cfg.wifi_mode), mode_name(w.mode),
+        w.ip, w.mask, w.gw, w.mac, w.channel, w.rssi, w.ap_clients);
+#ifdef CONFIG_HC_ENABLE_WIFI
+    if (w.mode == HC_WIFI_AP) {
+        app(o, "     join '%s' (%s) and open http://%s:%u/  - commands to udp/%u\r\n",
+            g_cfg.ap_ssid[0] ? g_cfg.ap_ssid : CONFIG_HC_AP_SSID,
+            g_cfg.ap_pass[0] ? "WPA2" : "OPEN", w.ip, (unsigned)g_cfg.web_port,
+            (unsigned)g_cfg.cmd_port);
+        /* Naming the joined stations is what makes the hotspot usable: the PC has
+         * an address out of our DHCP pool and nothing else to look it up with. */
+        hc_wifi_client_t cl[4];
+        const int n = hc_wifi_client_list(cl, (int)(sizeof cl / sizeof cl[0]));
+        if (n <= 0) {
+            app(o, "     nobody has joined yet%s\r\n",
+                g_cfg.tlm_host[0] ? "" : "  (no TLM HOST= set: the push follows the "
+                                   "first station that joins)");
+        } else {
+            for (int i = 0; i < n; i++) {
+                app(o, "     station %d: %s  %s  %d dBm\r\n", i + 1, cl[i].ip,
+                    cl[i].mac, cl[i].rssi);
+            }
+        }
+    }
+    if (w.mode == HC_WIFI_STA && !w.sta_up) {
+        app(o, "     station not up: WIFI MODE=STA SSID=name PASS=secret, and the AP "
+               "must be 2.4 GHz (ESP32-S3 cannot see 5 GHz)\r\n");
+    }
+#else
+    app(o, "     CONFIG_HC_ENABLE_WIFI=n in this build: no radio, nothing to reach\r\n");
+#endif
+}
+
+static void cmd_ip(out_t *o)
+{
+    wifi_report(o, "IP");
+}
+
+/* Role and credentials are runtime state: reflashing to change an SSID is not
+ * acceptable once the box is up a mast. Everything is stored in NVS first, then
+ * applied to the driver in place. */
 static void cmd_wifi(out_t *o, const char *rest)
 {
     bool changed = false;
+    int want = -1;
     const char *p = (rest != NULL && *rest != 0) ? rest : "STATUS";
+
     while (p != NULL && *p != 0) {
         const char *next;
         char val[HC_CFG_PASS_MAX];
+        float v = 0.0f;
 
         if ((next = kv(p, "SSID", val, sizeof val)) != NULL) {
             hc_copy_str(g_cfg.wifi_ssid, sizeof g_cfg.wifi_ssid, val);
@@ -436,58 +528,115 @@ static void cmd_wifi(out_t *o, const char *rest)
             p = next;
             continue;
         }
+        if ((next = kv(p, "APSSID", val, sizeof val)) != NULL) {
+            hc_copy_str(g_cfg.ap_ssid, sizeof g_cfg.ap_ssid, val);
+            changed = true;
+            p = next;
+            continue;
+        }
+        if ((next = kv(p, "APPASS", val, sizeof val)) != NULL) {
+            if (val[0] != '\0' && strlen(val) < 8u) {
+                err(o, "APPASS must be empty (open AP, bench only) or >= 8 characters");
+                return;
+            }
+            hc_copy_str(g_cfg.ap_pass, sizeof g_cfg.ap_pass, val);
+            changed = true;
+            p = next;
+            continue;
+        }
+        if ((next = num_at(p, "APCH", &v)) != NULL) {
+            g_cfg.ap_channel = (uint8_t)v;
+            changed = true;
+            p = next;
+            continue;
+        }
+        if ((next = num_at(p, "TXP", &v)) != NULL) {
+            if (v != 0.0f && (v < 8.0f || v > 84.0f)) {
+                err(o, "WIFI TXP is in 0.25 dBm steps: 8..84 (2..21 dBm), 0 = driver default");
+                return;
+            }
+            g_cfg.max_tx_power = (uint8_t)v;
+            changed = true;
+            p = next;
+            continue;
+        }
+        if ((next = kv(p, "MODE", val, sizeof val)) != NULL) {
+            if (strcasecmp(val, "STA") == 0) {
+                want = HC_WIFI_STA;
+            } else if (strcasecmp(val, "AP") == 0) {
+                want = HC_WIFI_AP;
+            } else if (strcasecmp(val, "OFF") == 0) {
+                want = HC_WIFI_OFF;
+            } else {
+                err(o, "WIFI MODE needs STA, AP or OFF");
+                return;
+            }
+            changed = true;
+            p = next;
+            continue;
+        }
         if ((next = word(p, "ON")) != NULL) {
-            g_cfg.wifi_enable = true;
+            /* Bare ON means "use the radio": keep a previously chosen role, and
+             * otherwise pick STA when an SSID is known, AP when it is not. It may
+             * NOT overrule an explicit MODE= earlier in the same line: 'WIFI
+             * MODE=AP ... ON' is the natural way to write it, and taking the role
+             * from the still-unapplied g_cfg.wifi_mode here put the box back into
+             * STA while reporting success (found on the bench, not in the host
+             * test, which started from OFF and so never noticed the clobber). */
+            if (want < 0) {
+                want = (g_cfg.wifi_mode != HC_WIFI_OFF) ? (int)g_cfg.wifi_mode
+                       : (g_cfg.wifi_ssid[0] != '\0' ? HC_WIFI_STA : HC_WIFI_AP);
+            }
             changed = true;
             p = next;
             continue;
         }
         if ((next = word(p, "OFF")) != NULL) {
-            g_cfg.wifi_enable = false;
+            want = HC_WIFI_OFF;
             changed = true;
-            hc_wifi_disconnect();
             p = next;
             continue;
         }
         if (word(p, "RECONNECT") != NULL) {
-            hc_wifi_start();
-            hc_wifi_set_credentials(NULL, NULL);
-            ok(o, "reassociating with the stored credentials");
+            hc_wifi_apply_config();
+            ok(o, "re-applying the stored configuration (IP shows what happened)");
             return;
         }
         if (word(p, "STATUS") != NULL) {
-            app(o, "WIFI %s ssid='%s' ip=%s rssi=%d  enabled=%s  build CONFIG_HC_ENABLE_WIFI=%s\r\n",
-                hc_wifi_connected() ? "connected" : "down",
-                g_cfg.wifi_ssid[0] ? g_cfg.wifi_ssid : "(none)",
-                hc_wifi_ip(), hc_wifi_rssi(), g_cfg.wifi_enable ? "yes" : "no",
-#ifdef CONFIG_HC_ENABLE_WIFI
-                "y"
-#else
-                "n"
-#endif
-                );
-            app(o, "     web port %u, command port udp/%u\r\n",
-                (unsigned)g_cfg.web_port, (unsigned)g_cfg.cmd_port);
+            wifi_report(o, "WIFI");
             return;
         }
-        err(o, "unknown WIFI argument (SSID= PASS= SIP= ON OFF RECONNECT STATUS)");
+        err(o, "unknown WIFI argument (MODE=STA|AP|OFF SSID= PASS= SIP= APSSID= APPASS= "
+               "APCH= ON OFF RECONNECT STATUS)");
         return;
     }
-    if (changed) {
-        hc_cfg_sanitize();
-        hc_cfg_save();
-        hc_wifi_set_credentials(NULL, NULL);
-#ifdef CONFIG_HC_ENABLE_WIFI
-        if (g_cfg.wifi_enable && g_cfg.wifi_ssid[0] != 0) {
-            hc_wifi_start();
-            ok(o, "Wi-Fi settings applied without a reboot (NET reports the result shortly)");
-        } else {
-            ok(o, "Wi-Fi settings stored; not joining (WIFI ON with an SSID to join)");
-        }
-#else
-        ok(o, "Wi-Fi settings stored, but this build has CONFIG_HC_ENABLE_WIFI=n");
-#endif
+
+    if (!changed) {
+        wifi_report(o, "WIFI");
+        return;
     }
+
+    if (want >= 0) {
+        g_cfg.wifi_mode = (uint8_t)want;
+    }
+    hc_cfg_sanitize();
+    hc_cfg_save();                      /* role, SSID and AP settings survive a reboot */
+#ifdef CONFIG_HC_ENABLE_WIFI
+    const esp_err_t e = hc_wifi_set_mode((int)g_cfg.wifi_mode);
+    if (e != ESP_OK) {
+        /* Usually STA role with no SSID, or the driver rejecting a channel. */
+        app(o, "ERR radio did not start: %s (role=%s)\r\n",
+            esp_err_to_name(e), mode_name((int)g_cfg.wifi_mode));
+        app(o, "     settings are stored anyway; WIFI STATUS shows the live state\r\n");
+        return;
+    }
+    app(o, "OK role set to %s - no reboot needed, persisted to NVS\r\n",
+        mode_name((int)g_cfg.wifi_mode));
+    wifi_report(o, "     ");
+#else
+    app(o, "OK role stored (%s), but this build has CONFIG_HC_ENABLE_WIFI=n - there is no "
+           "radio to use it\r\n", mode_name((int)g_cfg.wifi_mode));
+#endif
 }
 
 /* ------------------------------------------------------------------- verbs */
@@ -495,12 +644,16 @@ static void cmd_help(out_t *o)
 {
     app(o, "HC command protocol v1 (see firmware/PROTOCOL.md)\r\n"
            "  HELP ID STAT CFG SV [ant] IMU SENS NET\r\n"
-           "  SET <K>=<V>   K: L(mm) HOF MYAW MRR MRP DEC (deg)\r\n"
-           "  GET <K> | SAVE | FACTORYRESET | REBOOT\r\n"
+           "  SET <K>=<V>   K: L(mm) HOF MYAW MRR MRP DEC (deg) UDPH UDPP UDPR WEBP\r\n"
+           "               CMDP TXP SSID SIP WPASS APSSID APCH APPASS\r\n"
+           "  GET <K> (same keys, secrets read back as set) | SAVE | FACTORYRESET\r\n"
+           "  REBOOT\r\n"
            "  CAL START | CAL STOP | CAL STATUS      (same as a BOOT-key long press)\r\n"
            "  REINIT SENS | GNSS | ALL               (re-probe I2C / re-arm the rawx stream)\r\n"
            "  TLM [HOST=ip PORT=n RATE=hz ON OFF STATUS]\r\n"
-           "  WIFI [SSID=x PASS=y SIP=ip ON OFF RECONNECT STATUS]\r\n"
+           "  WIFI [MODE=STA|AP|OFF SSID=x PASS=y SIP=ip APSSID=x APPASS=y APCH=n TXP=n]\r\n"
+           "       [ON OFF RECONNECT STATUS]   AP role = the device makes its own net\r\n"
+           "  IP                               (address / mask / gw / MAC / RSSI)\r\n"
            "  LOG LEVEL=<none|error|warn|info|debug|verbose>\r\n");
 }
 
@@ -570,17 +723,19 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
         app(&o, "SENS read errors imu=%lu mag=%lu  set/reset=%lu\r\n",
             (unsigned long)s->n_imu_read_err, (unsigned long)s->n_mag_read_err,
             (unsigned long)s->n_setreset);
-    } else if ((rest = word(s, "NET"))) {
-#ifdef CONFIG_HC_ENABLE_WIFI
-        app(&o, "NET wifi=%s ssid='%s' ip=%s rssi=%d\r\n", hc_wifi_connected() ? "up" : "down",
-            g_cfg.wifi_ssid, hc_wifi_ip(), hc_wifi_rssi());
-        app(&o, "NET web=%s port=%u  cmd port=%u  tlm -> %s:%u @%u Hz\r\n",
-            hc_web_running() ? "up" : "down", (unsigned)g_cfg.web_port,
-            (unsigned)g_cfg.cmd_port, g_cfg.tlm_host, (unsigned)g_cfg.tlm_port,
-            (unsigned)g_cfg.tlm_rate_hz);
-#else
+    } else if ((rest = word(s, "IP"))) {
         (void)rest;
-        err(&o, "network is compiled out (CONFIG_HC_ENABLE_WIFI=n)");
+        cmd_ip(&o);
+    } else if ((rest = word(s, "NET"))) {
+        (void)rest;
+        wifi_report(&o, "NET");
+        app(&o, "NET web=%s port=%u  cmd port=%u  tlm -> %s:%u @%u Hz (%s)\r\n",
+            hc_web_running() ? "up" : "down", (unsigned)g_cfg.web_port,
+            (unsigned)g_cfg.cmd_port, tlm_target_str(), (unsigned)g_cfg.tlm_port,
+            (unsigned)g_cfg.tlm_rate_hz, g_cfg.tlm_enabled ? "on" : "off");
+#if !CONFIG_HC_ENABLE_WIFI
+        app(&o, "NET this build has CONFIG_HC_ENABLE_WIFI=n: the settings parse and "
+                "store, but there is no radio in the image\r\n");
 #endif
     } else if ((rest = word(s, "CAL"))) {
         if (!rest || !*rest) {
@@ -669,21 +824,98 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
 
         /* string parameters first (they are not in the numeric table) */
         if (strcasecmp(key, "SSID") == 0 || strcasecmp(key, "WPASS") == 0 ||
-            strcasecmp(key, "SIP") == 0) {
-#ifdef CONFIG_HC_ENABLE_WIFI
+            strcasecmp(key, "SIP") == 0 || strcasecmp(key, "APSSID") == 0 ||
+            strcasecmp(key, "APPASS") == 0 || strcasecmp(key, "APCH") == 0 ||
+            strcasecmp(key, "UDPH") == 0) {
             if (strcasecmp(key, "SSID") == 0) {
                 hc_copy_str(g_cfg.wifi_ssid, sizeof g_cfg.wifi_ssid, vbuf);
             } else if (strcasecmp(key, "WPASS") == 0) {
                 hc_copy_str(g_cfg.wifi_pass, sizeof g_cfg.wifi_pass, vbuf);
-            } else {
+            } else if (strcasecmp(key, "SIP") == 0) {
                 hc_copy_str(g_cfg.static_ip, sizeof g_cfg.static_ip, vbuf);
+            } else if (strcasecmp(key, "APSSID") == 0) {
+                hc_copy_str(g_cfg.ap_ssid, sizeof g_cfg.ap_ssid, vbuf);
+            } else if (strcasecmp(key, "UDPH") == 0) {
+                hc_copy_str(g_cfg.tlm_host, sizeof g_cfg.tlm_host, vbuf);
+            } else if (strcasecmp(key, "APPASS") == 0) {
+                if (vbuf[0] != '\0' && strlen(vbuf) < 8u) {
+                    err(&o, "SET APPASS must be empty (open AP) or >= 8 characters");
+                    return (int)o.n;
+                }
+                hc_copy_str(g_cfg.ap_pass, sizeof g_cfg.ap_pass, vbuf);
+            } else {
+                float f = 0.0f;
+                if (!parse_num(vbuf, &f)) {
+                    err(&o, "SET APCH needs a channel number 1-13");
+                    return (int)o.n;
+                }
+                if (f < 1.0f || f > 13.0f) {
+                    err(&o, "SET APCH out of range (1..13)");
+                    return (int)o.n;
+                }
+                g_cfg.ap_channel = (uint8_t)f;
             }
             hc_cfg_sanitize();
             hc_cfg_save();
-            ok(&o, "Wi-Fi settings stored - REBOOT (or power cycle) to reconnect");
-#else
-            err(&o, "Wi-Fi is compiled out (CONFIG_HC_ENABLE_WIFI=n)");
-#endif
+            hc_udp_notify_config_changed();
+            /* No reboot: the driver is re-configured in place. A role change goes
+             * through 'WIFI MODE=...', which reports why the radio did not come
+             * up; storing an SSID by itself never kills the link. */
+            hc_wifi_apply_config();
+            app(&o, "OK %s stored and applied (role=%s - WIFI MODE=STA|AP|OFF to switch)\r\n",
+                key, mode_name((int)g_cfg.wifi_mode));
+            return (int)o.n;
+        }
+
+        /* Numeric network parameters. The rate and the TX power are applied
+         * immediately; a port cannot be re-bound under a running socket, so the
+         * reply says when it lands. Everything still goes through sanitize, so
+         * 'SET CMDP=80' cannot silently collide with the Web server. */
+        int nk = -1;
+        if      (strcasecmp(key, "UDPP") == 0) { nk = 0; }
+        else if (strcasecmp(key, "UDPR") == 0) { nk = 1; }
+        else if (strcasecmp(key, "WEBP") == 0) { nk = 2; }
+        else if (strcasecmp(key, "CMDP") == 0) { nk = 3; }
+        else if (strcasecmp(key, "TXP")  == 0) { nk = 4; }
+        if (nk >= 0) {
+            float v = 0.0f;
+            if (!parse_num(vbuf, &v)) {
+                err(&o, "value must be a number");
+                return (int)o.n;
+            }
+            float lo = 1.0f, hi = 65535.0f;
+            const char *what = "port";
+            bool live = false;
+            switch (nk) {
+            case 0: what = "telemetry port";                      break;
+            case 1: what = "telemetry rate"; lo = 1; hi = 20;     live = true; break;
+            case 2: what = "web port";                           break;
+            case 3: what = "command port";                       break;
+            case 4: what = "max TX power";   lo = 0; hi = 84;     live = true; break;
+            }
+            if (v < lo || v > hi) {
+                char m[64];
+                snprintf(m, sizeof m, "%s out of range (%.0f..%.0f)", what,
+                         (double)lo, (double)hi);
+                err(&o, m);
+                return (int)o.n;
+            }
+            switch (nk) {
+            case 0: g_cfg.tlm_port     = (uint16_t)v; break;
+            case 1: g_cfg.tlm_rate_hz  = (uint8_t)v;  break;
+            case 2: g_cfg.web_port     = (uint16_t)v; break;
+            case 3: g_cfg.cmd_port     = (uint16_t)v; break;
+            case 4: g_cfg.max_tx_power = (uint8_t)v;  break;
+            }
+            hc_cfg_sanitize();
+            hc_cfg_save();
+            if (nk == 4) {
+                hc_wifi_apply_config();
+            } else {
+                hc_udp_notify_config_changed();
+            }
+            app(&o, "OK %s = %s (%s)\r\n%s\r\n", key, vbuf, what,
+                live ? "" : "   stored - takes effect after REBOOT, the socket is already bound");
             return (int)o.n;
         }
 
@@ -719,11 +951,29 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
         }
         *ke = '\0';
         const param_t *pr = find_param(k);
-        if (!pr) {
-            err(&o, "unknown parameter");
+        if (pr) {
+            app(&o, "%s=%.3f %s\r\n", pr->key, (double)(*pr->slot * pr->scale), pr->unit);
             return (int)o.n;
         }
-        app(&o, "%s=%.3f %s\r\n", pr->key, (double)(*pr->slot * pr->scale), pr->unit);
+        /* The network keys are readable too - but the two secrets come back as
+         * 'set', never as the password. */
+        if      (strcasecmp(k, "UDPH")   == 0) { app(&o, "UDPH=%s\r\n", g_cfg.tlm_host); }
+        else if (strcasecmp(k, "UDPP")   == 0) { app(&o, "UDPP=%u\r\n", (unsigned)g_cfg.tlm_port); }
+        else if (strcasecmp(k, "UDPR")   == 0) { app(&o, "UDPR=%u\r\n", (unsigned)g_cfg.tlm_rate_hz); }
+        else if (strcasecmp(k, "WEBP")   == 0) { app(&o, "WEBP=%u\r\n", (unsigned)g_cfg.web_port); }
+        else if (strcasecmp(k, "CMDP")   == 0) { app(&o, "CMDP=%u\r\n", (unsigned)g_cfg.cmd_port); }
+        else if (strcasecmp(k, "TXP")    == 0) { app(&o, "TXP=%u\r\n", (unsigned)g_cfg.max_tx_power); }
+        else if (strcasecmp(k, "APCH")   == 0) { app(&o, "APCH=%u\r\n", (unsigned)g_cfg.ap_channel); }
+        else if (strcasecmp(k, "SSID")   == 0) { app(&o, "SSID=%s\r\n", g_cfg.wifi_ssid); }
+        else if (strcasecmp(k, "APSSID") == 0) { app(&o, "APSSID=%s\r\n", g_cfg.ap_ssid); }
+        else if (strcasecmp(k, "SIP")    == 0) { app(&o, "SIP=%s\r\n", g_cfg.static_ip); }
+        else if (strcasecmp(k, "WPASS")  == 0) { app(&o, "WPASS=%s\r\n",
+                                                     g_cfg.wifi_pass[0] ? "set (not echoed)" : "unset"); }
+        else if (strcasecmp(k, "APPASS") == 0) { app(&o, "APPASS=%s\r\n",
+                                                     g_cfg.ap_pass[0] ? "set (not echoed)" : "open AP"); }
+        else {
+            err(&o, "unknown parameter - CFG lists them");
+        }
     } else if ((rest = word(s, "SAVE"))) {
         (void)rest;
         hc_cfg_sanitize();

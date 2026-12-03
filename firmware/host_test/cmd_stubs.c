@@ -31,7 +31,7 @@ hc_gnss_t g_gnss[2];
 
 /* ------------------------------------------------------- what the test watches */
 int t_cfg_save, t_udp_notify, t_gnss_rearm, t_gnss_ant = -1;
-int t_wifi_start, t_wifi_disconnect, t_wifi_creds;
+int t_wifi_start, t_wifi_creds, t_wifi_apply, t_wifi_mode, t_wifi_mode_last = -1;
 int t_restart, t_sensors_init, t_nvs_commit;
 char t_last_ssid[64];
 
@@ -189,11 +189,76 @@ esp_err_t hc_udp_start(void) { return ESP_OK; }
 bool hc_web_running(void) { return false; }
 void hc_web_report_udp(bool r, int p) { (void)r; (void)p; }
 
-bool hc_wifi_connected(void) { return false; }
-const char *hc_wifi_ip(void) { return "192.168.1.55"; }
-int hc_wifi_rssi(void) { return -57; }
+/* The command layer must be testable with a fake radio whose live role can be
+ * read back, otherwise 'WIFI MODE=...' could not be tested for reporting the
+ * difference between what was asked for and what is actually running. */
+static int s_wifi_running = HC_WIFI_OFF;
+
+bool hc_wifi_connected(void) { return s_wifi_running == HC_WIFI_STA; }
+bool hc_wifi_ready(void) { return s_wifi_running != HC_WIFI_OFF; }
+bool hc_wifi_radio_up(void) { return s_wifi_running != HC_WIFI_OFF; }
+int  hc_wifi_mode(void) { return s_wifi_running; }
+const char *hc_wifi_ip(void)
+{
+    return (s_wifi_running == HC_WIFI_AP) ? "192.168.4.1" : "192.168.1.55";
+}
+int hc_wifi_rssi(void) { return (s_wifi_running == HC_WIFI_STA) ? -57 : 0; }
+int hc_wifi_ap_client_count(void) { return (s_wifi_running == HC_WIFI_AP) ? 1 : 0; }
 void hc_wifi_reconnect(void) { }
-void hc_wifi_disconnect(void) { t_wifi_disconnect++; }
+
+int hc_wifi_client_list(hc_wifi_client_t *out, int max)
+{
+    if (out == NULL || max <= 0 || s_wifi_running != HC_WIFI_AP) {
+        return 0;
+    }
+    snprintf(out[0].ip, sizeof out[0].ip, "192.168.4.2");
+    snprintf(out[0].mac, sizeof out[0].mac, "AA:BB:CC:DD:EE:02");
+    out[0].rssi = -55;
+    return 1;
+}
+
+bool hc_wifi_first_client(char *ip, size_t cap)
+{
+    if (ip == NULL || cap == 0) {
+        return false;
+    }
+    if (s_wifi_running != HC_WIFI_AP) {
+        ip[0] = '\0';
+        return false;
+    }
+    snprintf(ip, cap, "192.168.4.2");
+    return true;
+}
+
+void hc_wifi_status(hc_wifi_stat_t *st)
+{
+    if (st == NULL) {
+        return;
+    }
+    memset(st, 0, sizeof *st);
+    st->mode = s_wifi_running;
+    st->sta_up = (s_wifi_running == HC_WIFI_STA);
+    st->ap_up = (s_wifi_running == HC_WIFI_AP);
+    st->rssi = hc_wifi_rssi();
+    st->ap_clients = hc_wifi_ap_client_count();
+    st->channel = (s_wifi_running == HC_WIFI_OFF) ? 0 : 6;
+    snprintf(st->ip, sizeof st->ip, "%s", hc_wifi_ip());
+    snprintf(st->mask, sizeof st->mask, "255.255.255.0");
+    snprintf(st->gw, sizeof st->gw, "%s",
+             (s_wifi_running == HC_WIFI_AP) ? "0.0.0.0" : "192.168.1.1");
+    snprintf(st->mac, sizeof st->mac, "2C:30:33:11:22:33");
+}
+
+esp_err_t hc_wifi_set_mode(int mode)
+{
+    t_wifi_mode++;
+    t_wifi_mode_last = mode;
+    s_wifi_running = mode;
+    return ESP_OK;
+}
+
+void hc_wifi_apply_config(void) { t_wifi_apply++; }
+
 void hc_wifi_set_credentials(const char *ssid, const char *pass)
 {
     (void)pass;
@@ -202,4 +267,10 @@ void hc_wifi_set_credentials(const char *ssid, const char *pass)
         snprintf(t_last_ssid, sizeof t_last_ssid, "%s", ssid);
     }
 }
-esp_err_t hc_wifi_start(void) { t_wifi_start++; return ESP_OK; }
+
+esp_err_t hc_wifi_start(void)
+{
+    t_wifi_start++;
+    s_wifi_running = (int)g_cfg.wifi_mode;
+    return ESP_OK;
+}

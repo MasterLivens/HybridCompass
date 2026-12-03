@@ -72,11 +72,12 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 | `SV [ant]` | 当前历元的卫星几何表（El/Az/C/N0/SNR/lock/sigId/相位小数） | — |
 | `IMU` | 姿态、角速度、加速度、磁力原始值 | — |
 | `SENS` | 九轴型号/地址/温度/读错误计数/SET-RESET 次数 | — |
-| `NET` | Wi-Fi/IP/RSSI、Web、UDP 推送与命令端口 | — |
+| `NET` | Wi-Fi 角色/IP/RSSI/信道、Web、UDP 推送与命令端口 | — |
+| `IP` | 同 `WIFI STATUS`：角色、实际在跑的角色、IP/掩码/网关/MAC/信道/RSSI、AP 已连入的站点 | — |
 | `CAL START \| STOP \| STATUS` | 3-D 磁校准（等价于长按 BOOT） | 立即开始/结束 |
 | `REINIT SENS \| GNSS \| ALL` | 见 §5 | 立即 |
 | `TLM [HOST= PORT= RATE= ON \| OFF \| STATUS]` | 推送目标与速率 | 立即（并持久化） |
-| `WIFI [SSID= PASS= SIP= ON \| OFF \| RECONNECT \| STATUS]` | 见 §6 | 立即（并持久化） |
+| `WIFI [MODE=STA\|AP\|OFF SSID= PASS= SIP= APSSID= APPASS= APCH= TXP= ON \| OFF \| RECONNECT \| STATUS]` | 见 §六：角色与凭据都是运行时的 | 立即（并持久化） |
 | `LOG LEVEL=<none\|error\|warn\|info\|debug\|verbose>` | 日志等级 | 立即 |
 | `SAVE` | 把当前 RAM 里的参数写 NVS | — |
 | `FACTORYRESET` | 擦 NVS + 重启（回到编译期默认值） | 立即 |
@@ -92,7 +93,15 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 | `MRR` | deg | IMU 板安装横滚零偏 | `mroff` | ±30 |
 | `MRP` | deg | IMU 板安装俯仰零偏 | `mpoff` | ±30 |
 | `DEC` | deg | 磁偏角（东正西负；武汉约 `-3.0`） | `dec` | ±180 |
-| `SSID` / `WPASS` / `SIP` | 文本 | Wi-Fi 名/密码/静态 IP（空=不配/DHCP） | `ssid`/`wpass`/`sip` | 截断到字段长 |
+| `SSID` / `WPASS` / `SIP` | 文本 | STA 角色：要加入的名/密码/静态 IP（空=不配/DHCP） | `ssid`/`wpass`/`sip` | 截断到字段长 |
+| `APSSID` / `APPASS` / `APCH` | 文本 / 信道 | 软 AP 角色：名/密码（空=开放，仅台架）/信道 | `apssid`/`appass`/`apch` | `APPASS` 空或 ≥8；`APCH` 1–13 |
+| `UDPH` | 文本 | 遥测目标 IP（空=AP 角色下自动选第一个连入站点） | `udph` | 40 字符 |
+| `UDPP` / `WEBP` / `CMDP` | 端口 | 推送端口 / Web 端口 / 命令端口 | `udpp`/`webp`/`cmdp` | 1–65535；`WEBP==CMDP` 会被挪开 |
+| `UDPR` | Hz | 推送速率 | `udpr` | 1–20（立即生效） |
+| `TXP` | 0.25 dBm 档 | 射频最大发射功率（0=驱动默认） | `wtxp` | 8–84（立即生效） |
+
+端口类参数改动会写 NVS，但要 **`REBOOT`** 才生效（socket 已经绑定）；速率与发射功率是立即生效。
+`GET` 不会把密码吐出来：`GET WPASS` / `GET APPASS` 只回 `set (not echoed)`。
 
 数值文法：`-?数字(.数字)?`，**值里不能有空格**；`SET L = 730`（空格在 `=` 两边）是错的，
 `SET  L=730`（`SET` 与键之间多个空格）可以。
@@ -226,21 +235,47 @@ TWAI（NMEA2000）与 1PPS 捕获**故意不提供运行时 reinit**：它们的
 
 ---
 
-## 六、启用 Wi-Fi / Web / UDP（第一次必须编译期配 SSID）
+## 六、Wi-Fi 角色：运行时切换（STA / 软 AP / 关闭），不必重编译
 
-```bash
-# 1) 把 SSID/密码写进 sdkconfig.wifi.defaults（或直接 menuconfig）
-# 2) 用独立的 sdkconfig + 独立 build 目录，避免污染默认（关 Wi-Fi）构建：
-powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6 -Overlay wifi
-# 3) 看日志里的 "got IP ... the Web UI is on http://<IP>/", 然后浏览器打开该地址
+编译期只需要 `CONFIG_HC_ENABLE_WIFI=y`（默认构建已经编入射频驱动，但**角色默认 OFF**，
+不碰功耗红线）；角色、SSID、AP 名/密码/信道、发射功率全部是运行时参数，改完存 NVS：
+
+```text
+WIFI MODE=STA SSID=LivensOffice2 PASS=xxxx        # 加入路由器，IP 交给 DHCP
+WIFI MODE=AP APSSID=HCbench APPASS=bench1234 APCH=6   # 设备自建网络（台架最常用）
+WIFI MODE=OFF                                    # 关射频（RF 干净测量 / 功耗）
+IP                                              # 角色 + 实际在跑的角色 + IP/掩码/网关/MAC/信道/RSSI/AP 站点
 ```
 
-- 覆盖文件是**追加**式：`-D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wifi.defaults"`。
-  只传覆盖文件会丢掉 16 MB flash 与自定义分区表，`idf.py` 会造出 2 MB 镜像——`idf.ps1` 已避免这个坑。
-- 连上之后，换 AP 不必重烧：`WIFI SSID=新名 PASS=新密码 ON`（存 NVS）。
-- **功耗红线**（SPEC §2.3）：Wi-Fi 发射突发 480–560 mA。开发板从 USB 取电时，
-  若关联质量差（RSSI 低）导致发射占空比升高，可能把板子拉复位；
-  出现「关联成功日志之后开始复位」就是这个问题——把 AP 拉近或换 ≥1 A 供电。
+要点：
+
+- **`MODE=` 比句尾的 `ON` 优先**。曾经 `WIFI MODE=AP ... ON` 里的 `ON` 会把角色打回“上一个角色”
+  并回答 `OK`——只在设备上暴露、主机测试没发现（因为测试从 OFF 起步）。现在 `ON` 只在不与
+  `MODE=` 同句时用来“保持已有角色”。
+- 软 AP 角色下设备固定 `192.168.4.1`：Web 是 `http://192.168.4.1:80/`，命令仍是 udp/18101，
+  `IP` / `WIFI STATUS` 会列出已连入的站点（IP/MAC/RSSI）——笔记本连上之后没有别的办法找到自己的地址。
+- AP 角色且没设 `TLM HOST=` 时，遥测自动推给**第一个连入设备 AP 的站点**；
+  若 NVS 里存着当 STA 时记下的办公网地址，AP 角色下会自动忽略它并打一条 WARN（`TLM HOST=` 清空）。
+- `CONFIG_HC_WIFI_BOOT_MODE_{STA,AP,OFF}` 只是**出厂角色**；一旦 `WIFI MODE=` 写过，NVS 里的值赢。
+  改编译期角色要同时删掉生成的 `sdkconfig.local`（`SDKCONFIG_DEFAULTS` 只填充缺失项，不会覆盖已有项）。
+
+实测（开发板 + 双 USB 供电，阳台，2.4 GHz）：
+
+| 场景 | 结果 |
+|---|---|
+| STA 加入 2.4 GHz 路由器（DHCP） | 关联成功，`192.168.6.164`，RSSI ≈ −70 dBm；Web + UDP 命令 + 遥测全部通过（见下） |
+| 首次关联返回 reason 201 | 15 s 退避后自动重试成功 |
+| `TXP=84`（21 dBm）软 AP | 射频启动后 ~1 ms 内 **brown-out** 复位 |
+| `TXP=60`（15 dBm）软 AP | 同样 brown-out：AP 是连续 beacon 且无 modem sleep，平均电流比突发式 STA 高 |
+| `TXP=40`（10 dBm）软 AP | 稳定：`NET: role=AP running=AP ip=192.168.4.1 ch=6` 持续无复位 |
+
+- **brown-out 自动保护**：连续 3 次“射频已武装却因 brown-out 复位”→ 本次启动跳过射频并把角色存成 OFF，
+  日志写清原因与恢复办法。判据是启动日志里的 `reset reason: BROWN-OUT: the supply sagged (9)`，
+  不是“普通重启”——空闲的热点/没人连的 AP 不会被计成失败。
+- **台架网络自检**：`python host_test/net_check.py <设备IP> 8` 一次跑完命令服务、遥测（校验和+字段布局）、
+  卫星分组重组、Web `/status.json`、`/cmd`、404，并核对 Web 与 UDP 的航向一致。
+- **仍未确认**：笔记本 `netsh wlan show networks` 里看不到 `HCbench`，而设备侧确认 AP 已 up、ch=6、SSID 正确、
+  无复位。下一步用手机的热点列表做第三方验证：手机也看不到 → 设备侧发射问题；手机看得到 → 该网卡/驱动过滤。
 
 ---
 
@@ -251,7 +286,8 @@ powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Po
 | `bl hofs myaw mroff mpoff dec` | 几何/安装/磁偏角 | `SET`、长按 BOOT 校准流程 |
 | `mogx mogy mogz mscx mscy mscz mcal` | 磁校准偏置/标度/有效标志 | `CAL STOP` |
 | `n2ksa nmbd` | N2K 源地址、NMEA0183 波特率 | 编译期默认（运行时改需重启） |
-| `ssid wpass sip wfe` | Wi-Fi 凭据、静态 IP、启用标志 | `WIFI` / `SET` |
+| `ssid wpass sip wfe` | STA 凭据、静态 IP、Web 使能 | `WIFI` / `SET` |
+| `wmd apssid appass apch wtxp wtri` | Wi-Fi 角色（0=关 1=STA 2=AP）、软 AP 名/密码/信道、最大发射功率、brown-out 连续计数 | `WIFI MODE=` / `SET` / 启动保护 |
 | `udph udpp udpr udpe cmdp webp` | 推送目标/端口/速率/使能、命令端口、Web 端口 | `TLM` / `SET` |
 
 `FACTORYRESET` 擦掉以上全部，回到 Kconfig/`sdkconfig.defaults` 的编译期值。

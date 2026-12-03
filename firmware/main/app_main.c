@@ -19,6 +19,7 @@
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"      /* esp_reset_reason(): the brown-out guard */
 #include "esp_timer.h"
 #include <stdio.h>
 
@@ -190,6 +191,12 @@ static void task_navout(void *arg)
 }
 
 /* --------------------------------------------------------------- boot / report */
+/* Radio role, spelled the same way in the log as in the 'IP' / 'WIFI' replies. */
+static const char *wmode_name(int m)
+{
+    return (m == HC_WIFI_STA) ? "STA" : (m == HC_WIFI_AP) ? "AP" : "OFF";
+}
+
 static void print_status(void)
 {
     const hc_nav_t n = hc_solver_nav();
@@ -323,13 +330,17 @@ static void print_status(void)
     hc_udp_report_stacks(wmin == 0xFFFFFFFFu ? 0u : wmin);
 
     const uint32_t nfree = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    ESP_LOGI(TAG, "NET: wifi %s rssi=%d | udp push %s -> %s:%u @%u Hz (%lu pkts, %lu B) "
-                  "| cmd udp/%u (%lu) | web %s:%u | internal heap %u kB",
-             hc_wifi_connected() ? "up" : "down", hc_wifi_rssi(),
+    hc_wifi_stat_t ws;
+    hc_wifi_status(&ws);
+    ESP_LOGI(TAG, "NET: role=%s running=%s ip=%s ch=%d rssi=%d ap_cli=%d | udp push %s -> %s:%u @%u Hz "
+                  "(%lu pkts, %lu B) | cmd udp/%u (%lu) | web %s:%u | internal heap %u kB",
+             wmode_name((int)g_cfg.wifi_mode), wmode_name(ws.mode), ws.ip, ws.channel, ws.rssi, ws.ap_clients,
              hc_udp_tlm_running() ? "on" : "off",
-             g_cfg.tlm_host[0] ? g_cfg.tlm_host : "-", (unsigned)g_cfg.tlm_port,
-             (unsigned)g_cfg.tlm_rate_hz, (unsigned long)hc_udp_tx_packets(),
-             (unsigned long)hc_udp_tx_bytes(), (unsigned)g_cfg.cmd_port,
+             g_cfg.tlm_host[0] ? g_cfg.tlm_host
+                               : ((ws.mode == HC_WIFI_AP) ? "auto-ap" : "-"),
+             (unsigned)g_cfg.tlm_port, (unsigned)g_cfg.tlm_rate_hz,
+             (unsigned long)hc_udp_tx_packets(), (unsigned long)hc_udp_tx_bytes(),
+             (unsigned)g_cfg.cmd_port,
              (unsigned long)hc_udp_cmd_count(), hc_web_running() ? "on" : "off",
              (unsigned)g_cfg.web_port, (unsigned)(nfree / 1024u));
     ESP_LOGI(TAG, "BUSY: N2K tx=%lu err=%lu | 0183 tx=%lu%s | stack free imu=%u solve=%u nav=%u words",
@@ -420,20 +431,48 @@ void app_main(void)
         ESP_LOGE(TAG, "NMEA0183 init failed");
     }
 
-    /* ---------------- network (optional, off by default) ----------------
-     * Wi-Fi is the one feature that can push this board over the 500 mA power
-     * budget, so it stays behind CONFIG_HC_ENABLE_WIFI and the SSID has to be
-     * filled in deliberately. Nothing in the navigation path depends on it. */
+    /* ---------------- network (radio off unless something asks for it) ----------------
+     * Wi-Fi is the one feature that can push this board over the 500 mA power budget,
+     * and a soft-AP is an unauthenticated command interface on the air, so the role is
+     * explicit: CONFIG_HC_WIFI_BOOT_MODE_* until a 'WIFI MODE=...' command overrides
+     * it (persisted). Compiling the driver in is what makes that switch possible
+     * without reflashing; nothing in the navigation path depends on any of it. */
 #if CONFIG_HC_ENABLE_WIFI
-    if (g_cfg.wifi_enable && g_cfg.wifi_ssid[0]) {
-        hc_wifi_start();
-        if (g_cfg.web_enabled) {
-            hc_web_start();
+    if (g_cfg.wifi_mode != HC_WIFI_OFF) {
+        /* Measured on this dev board from a USB supply: RF bring-up (phy_init)
+         * trips the brown-out detector and the board reset-loops, with two GNSS
+         * modules and PSRAM already loaded - and a soft-AP that dies a few
+         * milliseconds after its first beacon looks from the laptop like a hotspot
+         * that does not exist. A board that brown-out-loops while writing NVS is
+         * worse than a board with no radio, so count consecutive brown-outs and
+         * stop after three. Consecutive brown-outs, not plain boots: a reboot on a
+         * bench nobody has joined yet is a working radio, not a failure. */
+        g_cfg.radio_boot_tries = (esp_reset_reason() == ESP_RST_BROWNOUT)
+                               ? (uint8_t)(g_cfg.radio_boot_tries + 1u) : 0u;
+        hc_cfg_save();
+        if (g_cfg.radio_boot_tries >= 3u) {
+            ESP_LOGE(TAG, "%u boots in a row ended in a brown-out with the radio armed - "
+                          "skipping the radio now. The supply cannot cover RF bring-up: give "
+                          "the board >= 1 A at 5 V (USB3 port, short cable, and make sure a "
+                          "second supply really reaches the board's 5 V rather than only the "
+                          "GNSS modules). Wi-Fi role is OFF and stored; re-arm with "
+                          "'WIFI MODE=STA SSID=... PASS=...' or 'WIFI MODE=AP'.",
+                     (unsigned)g_cfg.radio_boot_tries);
+            g_cfg.wifi_mode = HC_WIFI_OFF;
+            g_cfg.radio_boot_tries = 0;
+            hc_cfg_save();
+        } else {
+            ESP_LOGI(TAG, "arming the radio (role=%s, brown-out streak %u/3)",
+                     wmode_name((int)g_cfg.wifi_mode), (unsigned)g_cfg.radio_boot_tries);
+            hc_wifi_start();
+            if (g_cfg.web_enabled) {
+                hc_web_start();
+            }
         }
     } else {
-        ESP_LOGW(TAG, "Wi-Fi compiled in but not armed (enable=%d ssid='%s') - "
-                      "set CONFIG_HC_WIFI_SSID or send 'WIFI SSID=... PASS=... ON' to udp/%u",
-                 (int)g_cfg.wifi_enable, g_cfg.wifi_ssid, (unsigned)g_cfg.cmd_port);
+        ESP_LOGI(TAG, "Wi-Fi role OFF - 'WIFI MODE=AP' (own network, Web on 192.168.4.1) or "
+                      "'WIFI MODE=STA SSID=... PASS=...' to udp/%u brings it up without a reboot",
+                 (unsigned)g_cfg.cmd_port);
     }
 #else
     ESP_LOGI(TAG, "Wi-Fi disabled (CONFIG_HC_ENABLE_WIFI=n): the 500 mA bench budget and the "

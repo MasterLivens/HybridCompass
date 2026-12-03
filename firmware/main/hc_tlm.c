@@ -165,6 +165,7 @@ int hc_tlm_build_dbg(const hc_tlm_dbg_t *d, char *buf, size_t cap)
         (unsigned long)d->n_chan[0], (unsigned long)d->best_cno[0],
         (unsigned long)d->best_snr[0], (unsigned long)d->n_chan[1],
         (unsigned long)d->best_cno[1], (unsigned long)d->best_snr[1]);
+    put(&b, ",%u,%u", (unsigned)d->wifi_mode, (unsigned)d->ap_sta);
     if (!finish(&b, s)) {
         b.n = s;
     }

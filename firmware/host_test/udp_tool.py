@@ -90,13 +90,14 @@ def render(line: str) -> str:
     if sid == "$HCLXB":
         (b0, b1, r0, r1, ck0, ck1, dr0, dr1, n2k, n2ke, n0183, imue, mage,
          pe0, pe1, pj0, pj1, skew, vin, stack, rssi, web, ch0, cno0, snr0,
-         ch1, cno1, snr1) = fld[1:29]
+         ch1, cno1, snr1, wmode, apsta) = fld[1:31]
         return ("bus  rx %s/%s B raw %s/%s ckerr %s/%s drop %s/%s | "
                 "n2k %s (err %s) 0183 %s | imuerr %s magerr %s | "
                 "pps %s/%s edges jit %s/%s ns skew %s ns | vin %s | stack %s w | "
-                "wifi %s dBm web %s | ch %s/%s bestC/N0 %s/%s bestSNR %s/%s"
+                "wifi %s dBm role %s(%s) web %s | ch %s/%s bestC/N0 %s/%s bestSNR %s/%s"
                 % (b0, b1, r0, r1, ck0, ck1, dr0, dr1, n2k, n2ke, n0183, imue, mage,
-                   pe0, pe1, pj0, pj1, skew, vin, stack, rssi, web,
+                   pe0, pe1, pj0, pj1, skew, vin, stack, rssi,
+                   {"0": "off", "1": "STA", "2": "AP"}.get(wmode, wmode), apsta, web,
                    ch0, ch1, cno0, cno1, snr0, snr1))
     return line
 
@@ -124,9 +125,10 @@ def listen(port: int, show=None):
         print("\nstopped (%d bad checksums)" % bad)
 
 
-def send_command(dev: str, line: str, port: int = TLM_PORT):
+def send_command(dev: str, line: str):
+    # No bind: the device answers to our source address/port, and grabbing the
+    # telemetry port here would stop 'listen' from running at the same time.
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("0.0.0.0", port))       # replies land on our telemetry port
     sock.settimeout(2.0)
     sock.sendto(line.encode("ascii"), (dev, CMD_PORT))
     try:

@@ -56,12 +56,26 @@ void hc_cfg_set_defaults(void)
     g_cfg.cmd_port    = CONFIG_HC_UDP_CMD_PORT;
     g_cfg.web_port    = CONFIG_HC_WEB_PORT;
     g_cfg.tlm_rate_hz = CONFIG_HC_UDP_TLM_RATE_HZ;
-    g_cfg.wifi_enable = false;
+    g_cfg.wifi_mode = HC_WIFI_OFF;
 #ifdef CONFIG_HC_ENABLE_WIFI
-    g_cfg.wifi_enable = true;
+    /* Power-on role when NVS holds nothing. The bench default is a soft-AP: it
+     * makes the Web UI reachable at 192.168.4.1 with no router, no credentials
+     * and no reflash, which is the only way to then configure STA by command.
+     * For RF-clean / power-limited runs choose HC_WIFI_BOOT_MODE_OFF and the radio
+     * never comes up by itself. */
+#if CONFIG_HC_WIFI_BOOT_MODE_AP
+    g_cfg.wifi_mode = HC_WIFI_AP;
+#elif CONFIG_HC_WIFI_BOOT_MODE_STA
+    g_cfg.wifi_mode = HC_WIFI_STA;
+#endif
     strncpy(g_cfg.wifi_ssid, CONFIG_HC_WIFI_SSID,     sizeof g_cfg.wifi_ssid - 1);
     strncpy(g_cfg.wifi_pass, CONFIG_HC_WIFI_PASSPHRASE, sizeof g_cfg.wifi_pass - 1);
     strncpy(g_cfg.static_ip, CONFIG_HC_WIFI_STATIC_IP,  sizeof g_cfg.static_ip - 1);
+    strncpy(g_cfg.ap_ssid,   CONFIG_HC_AP_SSID,         sizeof g_cfg.ap_ssid - 1);
+    strncpy(g_cfg.ap_pass,   CONFIG_HC_AP_PASSPHRASE,   sizeof g_cfg.ap_pass - 1);
+    g_cfg.ap_channel   = CONFIG_HC_AP_CHANNEL;
+    g_cfg.max_tx_power = CONFIG_HC_WIFI_MAX_TX_POWER;
+    g_cfg.radio_boot_tries = 0;
     strncpy(g_cfg.tlm_host,  CONFIG_HC_UDP_TLM_HOST,    sizeof g_cfg.tlm_host - 1);
     g_cfg.tlm_enabled = CONFIG_HC_UDP_TLM_ENABLE;
     g_cfg.web_enabled = CONFIG_HC_WEB_ENABLE;
@@ -98,10 +112,12 @@ esp_err_t hc_cfg_load(void)
      * every read here is optional and leaves the compile-time default alone. */
     {
         size_t n;
-        n = sizeof g_cfg.wifi_ssid;  nvs_get_str(h, "ssid",  g_cfg.wifi_ssid, &n);
-        n = sizeof g_cfg.wifi_pass;  nvs_get_str(h, "wpass", g_cfg.wifi_pass, &n);
-        n = sizeof g_cfg.static_ip;  nvs_get_str(h, "sip",   g_cfg.static_ip, &n);
-        n = sizeof g_cfg.tlm_host;   nvs_get_str(h, "udph",  g_cfg.tlm_host,  &n);
+        n = sizeof g_cfg.wifi_ssid;  nvs_get_str(h, "ssid",   g_cfg.wifi_ssid, &n);
+        n = sizeof g_cfg.wifi_pass;  nvs_get_str(h, "wpass",  g_cfg.wifi_pass, &n);
+        n = sizeof g_cfg.static_ip;  nvs_get_str(h, "sip",    g_cfg.static_ip, &n);
+        n = sizeof g_cfg.ap_ssid;    nvs_get_str(h, "apssid", g_cfg.ap_ssid,   &n);
+        n = sizeof g_cfg.ap_pass;    nvs_get_str(h, "appass", g_cfg.ap_pass,   &n);
+        n = sizeof g_cfg.tlm_host;   nvs_get_str(h, "udph",   g_cfg.tlm_host,  &n);
         uint32_t v = 0;
         if (nvs_get_u32(h, "udpp", &v) == ESP_OK) { g_cfg.tlm_port = (uint16_t)v; }
         v = 0;
@@ -113,7 +129,13 @@ esp_err_t hc_cfg_load(void)
         v = 0;
         if (nvs_get_u32(h, "udpe", &v) == ESP_OK) { g_cfg.tlm_enabled = (v != 0); }
         v = 0;
-        if (nvs_get_u32(h, "wfe", &v) == ESP_OK) { g_cfg.wifi_enable = (v != 0); }
+        if (nvs_get_u32(h, "wmd", &v) == ESP_OK) { g_cfg.wifi_mode = (uint8_t)v; }
+        v = 0;
+        if (nvs_get_u32(h, "apch", &v) == ESP_OK) { g_cfg.ap_channel = (uint8_t)v; }
+        v = 0;
+        if (nvs_get_u32(h, "wtxp", &v) == ESP_OK) { g_cfg.max_tx_power = (uint8_t)v; }
+        v = 0;
+        if (nvs_get_u32(h, "wtri", &v) == ESP_OK) { g_cfg.radio_boot_tries = (uint8_t)v; }
     }
 
     uint32_t u;
@@ -174,16 +196,21 @@ esp_err_t hc_cfg_save(void)
     put_f32(h, "mpoff", g_cfg.mount_pitch_deg);
     put_f32(h, "myaw",  g_cfg.mag_yaw_deg);
     put_f32(h, "dec",  g_cfg.declination_deg);
-    nvs_set_str(h, "ssid",  g_cfg.wifi_ssid);
-    nvs_set_str(h, "wpass", g_cfg.wifi_pass);
-    nvs_set_str(h, "sip",   g_cfg.static_ip);
-    nvs_set_str(h, "udph",  g_cfg.tlm_host);
+    nvs_set_str(h, "ssid",   g_cfg.wifi_ssid);
+    nvs_set_str(h, "wpass",  g_cfg.wifi_pass);
+    nvs_set_str(h, "sip",    g_cfg.static_ip);
+    nvs_set_str(h, "apssid", g_cfg.ap_ssid);
+    nvs_set_str(h, "appass", g_cfg.ap_pass);
+    nvs_set_str(h, "udph",   g_cfg.tlm_host);
     nvs_set_u32(h, "udpp",  g_cfg.tlm_port);
     nvs_set_u32(h, "cmdp",  g_cfg.cmd_port);
     nvs_set_u32(h, "webp",  g_cfg.web_port);
     nvs_set_u32(h, "udpr",  g_cfg.tlm_rate_hz);
     nvs_set_u32(h, "udpe",  g_cfg.tlm_enabled ? 1u : 0u);
-    nvs_set_u32(h, "wfe",   g_cfg.wifi_enable ? 1u : 0u);
+    nvs_set_u32(h, "wmd",   g_cfg.wifi_mode);
+    nvs_set_u32(h, "apch",  g_cfg.ap_channel);
+    nvs_set_u32(h, "wtxp",  g_cfg.max_tx_power);
+    nvs_set_u32(h, "wtri",  g_cfg.radio_boot_tries);
     put_f32(h, "mogx", g_cfg.mag_offset[0]);
     put_f32(h, "mogy", g_cfg.mag_offset[1]);
     put_f32(h, "mogz", g_cfg.mag_offset[2]);
@@ -315,6 +342,23 @@ void hc_cfg_sanitize(void)
         g_cfg.cmd_port = (uint16_t)(g_cfg.web_port + 1u);
     }
     g_cfg.wifi_pass[sizeof g_cfg.wifi_pass - 1] = '\0';
+    g_cfg.ap_ssid[sizeof g_cfg.ap_ssid - 1]     = '\0';
+    g_cfg.ap_pass[sizeof g_cfg.ap_pass - 1]     = '\0';
     g_cfg.tlm_host[sizeof g_cfg.tlm_host - 1]   = '\0';
     g_cfg.static_ip[sizeof g_cfg.static_ip - 1] = '\0';
+    if (g_cfg.wifi_mode > HC_WIFI_AP) {
+        g_cfg.wifi_mode = HC_WIFI_OFF;
+    }
+    if (g_cfg.ap_channel < 1u || g_cfg.ap_channel > 13u) {
+        g_cfg.ap_channel = CONFIG_HC_AP_CHANNEL;
+    }
+    if (g_cfg.max_tx_power > 84u) {
+        g_cfg.max_tx_power = 0u;          /* 0 = leave the driver default alone */
+    }
+    if (g_cfg.ap_pass[0] != '\0' && strlen(g_cfg.ap_pass) < 8u) {
+        /* WPA2 needs >= 8 characters. hc_cmd refuses such a value outright; this
+         * path only sees garbage from NVS, and the honest fallback is an open AP
+         * that hc_wifi logs loudly rather than an AP that fails to start. */
+        g_cfg.ap_pass[0] = '\0';
+    }
 }
