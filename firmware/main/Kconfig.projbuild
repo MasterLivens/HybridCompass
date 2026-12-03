@@ -1,0 +1,209 @@
+menu "HybridCompass application"
+
+    config HC_BOOT_LOG_DELAY_MS
+        int "Delay before the boot self-test log (ms)"
+        default 6000
+        range 0 30000
+        help
+            The console is the native USB-Serial-JTAG CDC port: Windows re-attaches
+            it a few seconds after every reset, so a PC-side capture misses the
+            boot-time self-test unless the firmware waits first.  Set to 0 in a
+            production build.
+
+    config HC_BASELINE_MM
+        int "Dual-antenna baseline length (mm)"
+        default 500
+        range 20 2000
+        help
+            Rigid antenna baseline L used as the magnitude constraint in the
+            carrier-phase baseline search (SPEC §5.1).  Must match the mechanical
+            layout: 300 / 500 / 800 / 1000 mm.  Overridable at runtime in NVS.
+
+            For the lab zero-baseline jig (two receivers side by side, used only to
+            measure double-difference noise) go as low as the phase-centre spacing
+            really is; below 100 mm the firmware keeps publishing the DD statistics
+            but refuses to publish a heading, because such a baseline cannot
+            define one.
+
+    config HC_BASELINE_ALIGN_STERN_AFT
+        bool "Baseline vector points to stern on antenna #1 (GNSS1 = aft)"
+        default y
+        help
+            SPEC §2: GNSS1 = stern (aft) reference, GNSS2 = bow.  If the baseline
+            is defined A->B (GNSS1 -> GNSS2) it points to the bow, so heading =
+            azimuth(baseline).  Clearing this inverts the baseline by 180 deg.
+
+    config HC_USE_MCPWM_CAPTURE
+        bool "Capture 1PPS with the MCPWM hardware capture unit (80 MHz)"
+        default y
+        help
+            Recommended path (SPEC §5.1): MCPWM capture timer + 2 channels on
+            GPIO11/GPIO14, 80 MHz time base => 12.5 ns resolution, immune to
+            FreeRTOS/Wi-Fi jitter.  Disable to fall back to a plain GPIO ISR +
+            esp_timer() timestamp (~1-3 us jitter, shared GPIO dispatcher).
+
+    config HC_PPS_WINDOW_MS
+        int "1PPS lock window (ms) used for skew/jitter statistics"
+        default 5000
+        depends on HC_USE_MCPWM_CAPTURE
+        help
+            ESP32-S3 clocks the MCPWM capture timer from APB, so the time base
+            is fixed at 80 MHz (12.5 ns) — the driver reports it through
+            mcpwm_capture_timer_get_resolution(), no Kconfig needed here.
+
+    config HC_GNSS_RX_BUFSIZE
+        int "Per-UART DMA RX buffer (bytes)"
+        default 8192
+        range 2048 32768
+        help
+            SPEC §3.2: >= 8192 B per receiver (2.5-3.0 kB/s per module).
+
+    config HC_ENABLE_HD_STREAM
+        bool "Auto-send TAU1201 '0x02 0x01' + '0x01 0x30' enable commands"
+        default y
+
+    config HC_LOG_SV_TABLE
+        bool "Verbose per-satellite double-difference table (debug)"
+        default n
+
+    config HC_HDT_RATE_HZ
+        int "Heading output rate (Hz) for HDT/HDM/ROT and PGN 127250"
+        default 10
+        range 1 50
+
+    config HC_NMEA0183_BAUD
+        int "NMEA0183 (RS-422, GPIO40/39) baud rate"
+        default 4800
+
+    config HC_N2K_SRC_ADDR
+        int "NMEA2000 source address (ISO 11783/SA)"
+        default 4
+        range 1 253
+
+    config HC_ENABLE_N2K
+        bool "Enable NMEA2000 (TWAI, GPIO42/41 @ 250 kbps)"
+        default y
+
+    config HC_ENABLE_NMEA0183
+        bool "Enable NMEA0183 output (RS-422, GPIO40/39)"
+        default y
+
+    config HC_SENS_RST_GPIO
+        int "Sensor RESET pin (GPIO15 on the PCBA; -1 = module has no RESET)"
+        default -1
+        range -1 48
+        help
+            On the PCBA this net only feeds the J9.6 R&D header (10k pull-up) and
+            exists to hard-reset a plug-in BNO085 module.  Bench modules such as
+            the ISM330DHCX + MMC5983MA 9-axis board have no RESET pin at all, so
+            leave this at -1 and the firmware will never touch the pin; parts come
+            up on their own power-on reset.
+
+    config HC_USE_SENSOR_INT_PINS
+        bool "Wire up MAG_INT (GPIO6) / IMU_INT1 (GPIO7) data-ready inputs"
+        default n
+        help
+            The firmware polls the 9-axis chain at 100 Hz, so the INT pins are
+            optional.  Enable only when the module actually brings them out; a
+            floating INT pin is otherwise reported as a miswiring in the M1 log.
+
+    config HC_I2C_KHZ
+        int "I2C bus speed (kHz)"
+        default 400
+        range 50 400
+        help
+            400 kHz for the PCBA (4.7k pull-ups, short traces).  Drop to 100 kHz
+            on the bench: long jumper wires plus the module's own 10k pull-ups
+            give marginal edges that show up as ghost addresses in the scan.
+
+    config HC_ENABLE_VIN_ADC
+        bool "Enable boat-supply voltage telemetry"
+        default n
+        help
+            Bench/dev-board stage: VIN is not connected, so the divider tap is a
+            floating pad and the reading is meaningless (and would wander between
+            0 V and full scale).  Turn this on only once the boat supply is wired.
+            SEE HARDWARE ERRATUM in firmware/README.md: the netlist routes
+            VIN_ADC to GPIO38, but ESP32-S3 GPIO38 has NO ADC input
+            (ADC1 = GPIO1..10, ADC2 = GPIO11..20 and ADC2 is unusable with
+            Wi-Fi).  Move the divider tap to GPIO8 (= ADC1_CH7) or another
+            ADC1 pin, then set HC_VIN_ADC_GPIO accordingly.
+
+    config HC_VIN_ADC_GPIO
+        int "VIN divider tap GPIO (must be an ADC1 pin: 3..10)"
+        default 8
+        range 3 10
+        depends on HC_ENABLE_VIN_ADC
+        help
+            ADC1_CH2..CH9 = GPIO3..GPIO10.  Avoid GPIO1/GPIO2 (status LEDs).
+
+    config HC_VIN_DIVIDER_NUM
+        int "VIN divider ratio numerator (R_top)"
+        default 100
+        depends on HC_ENABLE_VIN_ADC
+
+    config HC_VIN_DIVIDER_DEN
+        int "VIN divider ratio denominator (R_bottom)"
+        default 10
+        depends on HC_ENABLE_VIN_ADC
+
+    config HC_HEADING_OFFSET_TENTHS
+        int "Baseline-to-bow heading offset (0.1 deg)"
+        default 0
+        range -1800 1800
+        help
+            Yaw mounting offset: heading of the antenna baseline relative to the
+            direction the compass is supposed to report, in tenths of a degree.
+            Set it from the ALIGN log line, which prints how far the carrier-phase
+            heading and the compass heading are apart. Overridable in NVS ('hofs').
+
+    config HC_MAG_YAW_TENTHS
+        int "Magnetometer X-axis yaw offset (0.1 deg)"
+        default 0
+        range -3600 3600
+        help
+            Clockwise angle from the reference direction (the antenna baseline /
+            the direction the compass is meant to report) to the X axis of the
+            magnetometer board, in tenths of a degree. The compass measures in the
+            module's own frame, so a module lying on the bench at an angle to the
+            baseline needs this; the ALIGN log line prints the value to use.
+            On the PCBA this is 0 by design (the IMU is mounted along the
+            baseline). Overridable in NVS ('myaw').
+
+    config HC_MOUNT_ROLL_TENTHS
+        int "IMU board mounting roll offset (0.1 deg)"
+        default 0
+        range -300 300
+        help
+            Roll of the IMU/magnetometer board relative to the antenna baseline
+            plane, in tenths of a degree. The board sitting "roughly level" on a
+            bench is exactly what this corrects: read the value from the log line
+            "board/baseline misalignment" once the carrier phase is fixed, then
+            rebuild (or write NVS 'mroff').
+
+    config HC_MOUNT_PITCH_TENTHS
+        int "IMU board mounting pitch offset (0.1 deg)"
+        default 0
+        range -300 300
+        help
+            Pitch of the IMU/magnetometer board relative to the antenna baseline
+            plane, in tenths of a degree. Same log line / NVS key ('mpoff').
+
+    config HC_MAG_DECLINATION_TENTHS
+        int "Magnetic declination default, in 0.1 deg (east positive; 0 = unset)"
+        default 0
+        range -900 900
+        help
+            SPEC 5.2 #1: a legal $HEHDT / PGN 127250 Reference=true needs a declination
+            the user actually entered.  This is the compile-time default (NVS overrides
+            it).  0 means UNSET, so only $HEHDM / Reference=magnetic is emitted.
+            Wuhan is about -3.0 deg -> -30; check the current IGRF value for the site.
+
+    config HC_ENABLE_WIFI
+        bool "Start Wi-Fi (Web config / TCP broadcast) — M5 milestone"
+        default n
+        help
+            Keep OFF on bench power: TX bursts reach 480-560 mA and can brown-out
+            the dev-board LDO (SPEC §2.3).
+
+endmenu

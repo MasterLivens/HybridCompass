@@ -1,0 +1,80 @@
+# ==============================================================================
+#  HybridCompass — sdkconfig.defaults  (target: ESP32-S3-WROOM-1-N16R8)
+#  16 MB flash (QIO) + 8 MB Octal PSRAM (OPI)
+#
+#  !! GPIO35 / GPIO36 / GPIO37 are HARD-WIRED to the Octal PSRAM. They must
+#     never be configured by firmware (hc_board.h enforces this at compile time).
+# ==============================================================================
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# ---------------- Flash ----------------
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_BEFORE="default"
+CONFIG_ESPTOOLPY_AFTER="hardreset"
+
+# ---------------- Octal PSRAM (8 MB) ----------------
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_BOOT_INIT=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+# Dev boards without PSRAM still boot (production PCBA always has it):
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+
+# ---------------- CPU / FreeRTOS ----------------
+CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240=y
+CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ=240
+CONFIG_FREERTOS_HZ=1000
+CONFIG_FREERTOS_UNICORE=n
+CONFIG_MAIN_TASK_STACK_SIZE=6144
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+CONFIG_ESP_TASK_WDT_PANIC=n
+
+# ---------------- Power / brownout (see SPEC §2.3 note on 500 mA rail) --------
+CONFIG_ESP_BROWNOUT_DET=y
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_3=y
+
+# ---------------- Console: native USB-Serial/JTAG (GPIO19/20, no CP210x) -----
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# ---------------- Driver placement (latency critical) ----------------
+CONFIG_UART_ISR_IN_IRAM=y
+CONFIG_MCPWM_ISR_IRAM_SAFE=y
+CONFIG_TWAI_ISR_IN_IRAM=y
+
+# ---------------- Cache / interrupts ----------------
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+
+# ---------------- Compiler / logs ----------------
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
+CONFIG_LOG_COLORS=y
+
+# ---------------- Partition table ----------------
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# ---------------- Wi-Fi is OFF until M5 (power budget, see SPEC §2.3) --------
+CONFIG_ESP_WIFI_ENABLED=n
+
+# ---------------- mbedTLS / HTTPS not needed yet ----------------
+CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
+
+# ---- bench / dev-board stage (no PCBA soldered, module has no RESET pin) ----
+# SparkFun 9DoF (ISM330DHCX @0x6B + MMC5983MA @0x30): VDD/GND/SDA/SCL only.
+CONFIG_HC_SENS_RST_GPIO=-1
+CONFIG_HC_USE_SENSOR_INT_PINS=n
+CONFIG_HC_I2C_KHZ=400
+CONFIG_HC_ENABLE_VIN_ADC=n
+CONFIG_HC_MAG_DECLINATION_TENTHS=-30

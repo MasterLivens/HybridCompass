@@ -1,0 +1,16 @@
+--- /tmp/bootloader_flash.c.orig	2026-12-03 12:10:46.844193900 +0800
++++ components/bootloader_support/bootloader_flash/src/bootloader_flash.c	2026-12-03 12:10:53.309820800 +0800
+@@ -935,6 +935,13 @@
+         if (cpid >= 0x15 && cpid <= 0x16) {
+             matched =  true;
+         }
++    } else if (mfid == 0x70) {
++        /* XMC "C"-series (e.g. XM25QH128C, RDID 0x20 70 18) shipped on
++         * ESP32-S3-WROOM-1-N16R8. Missing from the list, a healthy chip reads
++         * its own RDID, fails this check and the bootloader reboots forever. */
++        if (cpid >= 0x16 && cpid <= 0x18) {
++            matched =  true;
++        }
+     }
+     return matched;
+ }

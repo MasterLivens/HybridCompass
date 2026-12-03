@@ -1,7 +1,7 @@
 {
     "$schema": "https://schemas.kicad.org/drc.v1.json",
     "coordinate_units": "mm",
-    "date": "2026-11-25T14:42:34",
+    "date": "2026-12-03T14:18:16",
     "ignored_checks": [
         {
             "description": "Footprint has no courtyard defined",
@@ -45,21 +45,5 @@
     "schematic_parity": [],
     "source": "LowPriceCompass.kicad_pcb",
     "unconnected_items": [],
-    "violations": [
-        {
-            "description": "Via is not connected or connected on only one layer",
-            "items": [
-                {
-                    "description": "过孔 [/+3V3_SENS] (F.Cu - B.Cu)",
-                    "pos": {
-                        "x": 53.25,
-                        "y": 80.25
-                    },
-                    "uuid": "3166db38-c0b1-4c83-9ff9-07ea62839929"
-                }
-            ],
-            "severity": "warning",
-            "type": "via_dangling"
-        }
-    ]
+    "violations": []
 }

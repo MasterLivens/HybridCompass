@@ -1,0 +1,76 @@
+/**
+ * solver.h — dual-antenna carrier-phase baseline solver + 9-axis EKF hold.
+ *
+ * Pipeline (SPEC §5.1 task_heading_solver):
+ *   1. pair the two receivers on identical t_epoch        (gnss_rx.c)
+ *   2. single-difference the fractional carrier phases of the common satellites
+ *      (kills both receiver clock/phase offsets)
+ *   3. double-difference against the strongest satellite  (kills the ambiguity
+ *      common-mode term; the remaining integer ambiguity is resolved by the
+ *      baseline-length constrained mod-1 search)
+ *   4. grid + refine search of (heading, pitch) with |b| = L from the config,
+ *      using the L1/L5 wavelength per channel and the (elev, azim) look vectors
+ *      from 0x01 0x30 (no broadcast ephemeris needed — SPEC §3.4)
+ *   5. validation: RMS residual + separation from the next distinct minimum
+ *   6. EKF(heading, gyro bias) blends the RTK-quality heading with the IMU
+ *      gyro integration and, when legal, the tilt-compensated magnetometer.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "gnss_rx.h"
+#include "hc_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    /* last solver iteration diagnostics */
+    float   best_heading_deg;
+    float   best_pitch_deg;
+    float   rms_cycles;
+    float   second_rms_cycles;
+    float   second_sep_deg;
+    int     n_sat;
+    int     n_dd;
+    /* channel funnel: raw channels -> SNR/lock ok -> paired on the peer receiver
+     * -> has a look angle (0x01 0x30) -> above the elevation mask */
+    int     n_chan_in, n_snr_ok, n_pair_ok, n_geo_ok, n_elev_ok;
+    /* channels kept after the residual outlier pass, and how many were dropped */
+    int     n_inlier, n_outlier;
+    float   worst_res_cycles;   /* worst mod-1 residual at the accepted minimum */
+    float   accepted_fix_deg;   /* last fix that passed AR + confirmation (NAN = none) */
+    int     n_eval;
+    bool    fix;
+    /* raw tilt-compensated compass heading, diagnostics only (NAN = no data) */
+    float   mag_heading_raw_deg;
+    bool    mag_calibrated;
+    /* zero-baseline / epoch-to-epoch double-difference phase noise */
+    float   dd_sigma_cycles;
+    uint32_t dd_sigma_n;
+} hc_solver_diag_t;
+
+void hc_solver_init(void);
+
+/** 100 Hz: complementary roll/pitch + EKF prediction. */
+void hc_solver_imu(const float acc[3], const float gyro[3], float dt, int64_t now_us);
+
+/** Tilt-compensated magnetic heading measurement (may be rejected). */
+void hc_solver_mag(const float mag[3], int64_t now_us);
+
+/** 1 Hz: full baseline solve on a paired epoch set. */
+void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch);
+
+/** Thread-safe copy of the published solution. */
+hc_nav_t hc_solver_nav(void);
+hc_solver_diag_t hc_solver_diag(void);
+
+/** Set by app_main when the IMU chain goes stale (SPEC §5.2 #2). */
+void hc_solver_invalidate_imu(void);
+
+#ifdef __cplusplus
+}
+#endif

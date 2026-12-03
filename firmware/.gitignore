@@ -1,0 +1,10 @@
+# ESP-IDF build output and generated config (sdkconfig.defaults is the source of truth)
+build/
+sdkconfig
+sdkconfig.old
+*.log
+
+# host-test scratch
+host_test/build/
+host_test/*.exe
+host_test/*.out

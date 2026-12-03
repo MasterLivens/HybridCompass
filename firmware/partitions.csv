@@ -1,0 +1,8 @@
+# ==============================================================================
+#  HybridCompass partition table — 16 MB flash (single factory app + log store)
+#  NOTE: app partition offset/size must stay 64 KB (0x10000) aligned.
+#  Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x10000,
+phy_init,   data, phy,     0x19000,  0x1000,
+factory,    app,  factory, 0x20000,  0x200000,
+logstore,   data, spiffs,  0x220000, 0x400000,

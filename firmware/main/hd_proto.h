@@ -1,0 +1,167 @@
+/**
+ * hd_proto.h — Allystar HD8040D / TAU1201 binary protocol (Class/ID framing).
+ *
+ * Frame:  F1 D9 | Class | ID | Len(2, LE) | Payload | CK_A | CK_B
+ * Fletcher-8 over [Class .. last payload byte].
+ *
+ * All offsets/lengths below were validated on real hardware by
+ * hardware/scripts/tau1201_phase_monitor.py (SPEC §3) — hd_selftest() re-checks
+ * the five documented command frames against hd_build() on every boot.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+
+#define HD_SYNC1            0xF1
+#define HD_SYNC2            0xD9
+#define HD_MAX_PAYLOAD      4096u   /* SPEC §3.3 predicts 260 + 48*N <= 1460 B, but the
+                                     * shipped HD8040D firmware sends 2204 B raw blocks
+                                     * (measured on the bench) and more with every
+                                     * constellation enabled; anything above this is
+                                     * silently dropped as a length error, which looks
+                                     * exactly like "no raw data". */
+
+/* Message ids actually used by the firmware */
+#define HD_CLS_NAV          0x01
+#define HD_ID_NAV_SVINFO    0x30    /* pseudorange + elevation/azimuth          */
+#define HD_CLS_RXM          0x02
+#define HD_ID_RXM_RAWX      0x57    /* dual-fractional carrier phase block      */
+#define HD_CLS_CFG          0x06
+#define HD_ID_CFG_MSG       0x01    /* message enable/disable                   */
+#define HD_ID_CFG_RAW       0x01    /* raw channel enable/disable (class 0x02)  */
+#define HD_CLS_MON          0x0A
+#define HD_ID_MON_VER       0x04
+
+/* 0x02 0x57 layout */
+#define HD_RAWX_HDR_BYTES   260   /* full multi-constellation header            */
+#define HD_RAWX_HDR_MIN_BYTES 94  /* short header seen while few/no channels are
+                                   * tracked (94 B = 0 records, 142 B = 1)      */
+#define HD_RAWX_REC_BYTES    48
+
+/* 0x01 0x30 layout */
+#define HD_SVINFO_HDR_BYTES   8
+#define HD_SVINFO_REC_BYTES  24
+
+/* sig field bit layout (measured): bit10 = "L5/B2a/E5a band", low byte = band */
+#define HD_SIG_BAND_MASK    0x00FF
+#define HD_SIG_L5_MASK      0x0400
+#define HD_SIG_CONS_MASK    0x00F0
+#define HD_SIG_BDS          0x0020
+
+typedef struct {
+    uint8_t        cls, id;
+    uint16_t       len;
+    const uint8_t *pay;
+} hd_msg_t;
+
+/** Incremental frame decoder. Feed raw UART bytes; one hd_msg_t per callback. */
+typedef struct {
+    uint8_t  state;
+    uint8_t  cls, id;
+    uint8_t  len_lo;
+    uint16_t len, idx;
+    uint8_t  cka, ckb;          /* running Fletcher-8 */
+    uint8_t *pay;
+    uint16_t pay_cap;
+    /* statistics (never cleared) */
+    uint32_t n_ok, n_ckerr, n_over, n_lenerr, n_bytes;
+    int64_t  last_ok_us;
+} hd_rx_t;
+
+typedef struct {
+    uint16_t sv;
+    uint16_t sig;
+    int16_t  h4;
+    int16_t  bit_rate;
+    float    code_frac;
+    float    carr_frac;     /* core observable: 0..1 cycle */
+    double   nco_carr;      /* f_IF + Doppler, Hz */
+    double   nco_code;
+    uint8_t  lock;
+    uint8_t  snr;           /* dB-Hz, low byte of h46 */
+} hd_rawx_rec_t;
+
+/* 0x01 0x30 channel record (24 B stride, fields at the measured offsets:
+ * +0 u16 svid, +2 u8, +3 u8, +4 u8 cno, +5 i8 elev, +6 i16 azim,
+ *  +8 i32, +12 f32 doppler, +16 f64 pseudorange)  */
+typedef struct {
+    uint16_t svid;          /* GPS 1..32, QZSS 193..199, BDS = 200 + PRN */
+    uint8_t  health;
+    uint8_t  usable;
+    uint8_t  cno;           /* dB-Hz */
+    int8_t   elev;          /* degrees, 0..90 */
+    int16_t  azim;          /* degrees */
+    int32_t  prr_cm;        /* pseudorange rate */
+    float    doppler;       /* m/s */
+    double   pseudorange;   /* metres, 2.0e7..3.8e7 */
+} hd_svinfo_rec_t;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void hd_rx_init(hd_rx_t *rx, uint8_t *payload_store, uint16_t store_cap);
+
+/**
+ * Feed one received byte.  When a complete, checksum-verified frame arrives,
+ * *out is filled (payload points into rx->pay) and true is returned.
+ */
+bool hd_rx_byte(hd_rx_t *rx, uint8_t b, hd_msg_t *out);
+
+/** Fletcher-8 over body. */
+void hd_fletcher8(const uint8_t *body, size_t n, uint8_t *cka, uint8_t *ckb);
+
+/** Build a frame into out[]; returns total length, 0 on overflow. */
+size_t hd_build(uint8_t *out, size_t out_cap, uint8_t cls, uint8_t id,
+                const uint8_t *payload, size_t payload_len);
+
+/**
+ * Header length actually used by a raw block (0 = no record layout fits the
+ * length).  Resolved by hd_rawx_fit(): SPEC §3.3 says 260 + N*48, but the
+ * shipped HD8040D firmware uses other strides/headers, so the layout is fitted
+ * from the payload and the SPEC framing is only preferred, not assumed.
+ */
+uint16_t hd_rawx_header_len(const hd_msg_t *m);
+
+/* Layout fitted from one frame: where the channel records start, their stride,
+ * how many there are and how many pass the sanity test. */
+typedef struct {
+    uint16_t hdr;
+    uint16_t stride;
+    int      n;
+    int      good;
+    bool     spec;      /* matches SPEC §3.3: 260 + N*48 */
+} hd_rawx_layout_t;
+
+/** Fit the record layout of one raw block. false = nothing fits (the receiver
+ *  sends such frames while it tracks nothing). */
+bool hd_rawx_fit(const hd_msg_t *m, hd_rawx_layout_t *out);
+
+/** Decode helpers (return false on short/invalid payload). n_out == 0 means a
+ * valid epoch with no tracked channels. */
+bool hd_parse_rawx(const hd_msg_t *m, double *t_epoch, double *t_rx,
+                   hd_rawx_rec_t *recs, int max_recs, int *out_n);
+bool hd_parse_svinfo(const hd_msg_t *m, uint32_t *iTOW,
+                     hd_svinfo_rec_t *recs, int max_recs, int *out_n);
+
+/** Signal helpers */
+bool  hd_sig_is_l5(uint16_t sig);
+bool  hd_sig_is_bds(uint16_t sig);
+float hd_sig_wavelength(uint16_t sig);
+/** Key used to join a 0x02 0x57 channel with its 0x01 0x30 entry. */
+uint16_t hd_sv_key(uint16_t sv, uint16_t sig);
+const char *hd_sig_name(uint16_t sig);
+
+/**
+ * Re-verify the five hex frames documented in SPEC §3.2 against hd_build().
+ * Returns the number of mismatches (0 == protocol port is trustworthy).
+ */
+int hd_selftest(void);
+
+#ifdef __cplusplus
+}
+#endif

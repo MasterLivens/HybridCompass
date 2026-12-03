@@ -1,0 +1,808 @@
+/**
+ * solver.c — baseline search + EKF.  Body frame convention used everywhere:
+ *   x = bow, y = port, z = up;  heading = clockwise from North;  pitch > 0 =
+ *   bow up;  roll > 0 = starboard up.
+ */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+#include "hc_board.h"
+#include "hc_cfg.h"
+#include "hd_proto.h"
+#include "solver.h"
+
+static const char *TAG = "solver";
+
+#define MAX_SAT          64          /* must cover HC_MAX_CHAN: dual-freq multi-GNSS */
+/* Carrier-phase noise at 24 dB-Hz (1 Hz loop bandwidth) is still well under
+ * 0.05 cycle, so a 30 dB-Hz floor only threw away usable double differences:
+ * on a half-shielded balcony 37 raw channels used to collapse to 20 here. */
+#define DD_MIN_SNR       24      /* dB-Hz                                    */
+#define OUTLIER_CYCLES   0.20f  /* mod-1 residual beyond this = slipped / marginal.
+                                 * A fit absorbs ~0.1 cyc of a slip, so this catches
+                                 * slips of 0.3 cyc and up while leaving clean data
+                                 * (residuals < 0.1 cyc) alone. */
+#define HC_MIN_BASELINE_M 0.10f  /* below this the baseline cannot define a heading */
+#define DD_MIN_ELEV      10.0f  /* deg                                      */
+#define FIX_RMS_CYCLES   0.10f  /* fix if the mod-1 residual RMS is better  */
+#define FIX_RATIO        3.0f   /* and beats the next distinct minimum by 3x */
+#define FIX_CONFIRM_DEG  15.0f  /* a new fix must agree with the last one, or be
+                                 * reproduced by the next epoch (AR confirmation)  */
+#define COARSE_STEP_DEG  3.0f
+#define PITCH_WINDOW_DEG 15.0f
+#define REFINE_STEP_DEG  0.2f
+#define MIN_SATS_FOR_FIX  4
+#define IMU_TAU_S         1.0f  /* accel roll/pitch complementary time const */
+#define IMU_HOLD_MAX_US   60000000LL /* keep gyro-integrated heading <= 60 s */
+
+#define sq(x) ((x) * (x))
+
+typedef struct {
+    uint16_t key;
+    uint16_t sig;
+    float    lam;
+    float    ex, ey, ez;    /* ENU look unit vector (receiver -> satellite) */
+    float    sd;            /* single difference phase, cycles, wrapped     */
+    float    w;             /* SNR weight                                   */
+    uint8_t  bad;           /* flagged by the residual outlier pass, skipped in the cost */
+} sat_t;
+
+static hc_nav_t        s_nav;
+static SemaphoreHandle_t s_nav_lock;
+static hc_solver_diag_t s_diag;
+
+/* EKF state: [heading (rad), gyro_z bias (rad/s)] */
+static float s_psi, s_bias;
+static float s_P[2][2];
+static float s_roll, s_pitch;          /* rad, measured BOARD attitude */
+/* Board attitude -> vehicle (antenna baseline) attitude. The IMU sits on a board
+ * that is bolted/glued at some small angle to the baseline plane; the magnetic
+ * tilt compensation, the carrier-phase pitch window and the published roll/pitch
+ * all belong to the vehicle frame, so they use these two accessors.
+ * Small-angle addition: fine for the +-30 deg the config allows, and yaw
+ * misalignment is handled by heading_offset_deg. */
+static float veh_roll_rad(void)  { return s_roll  + g_cfg.mount_roll_deg  * HC_DEG2RAD; }
+static float veh_pitch_rad(void) { return s_pitch + g_cfg.mount_pitch_deg * HC_DEG2RAD; }
+static float s_rot_rads;
+static int64_t s_last_imu_us, s_last_mag_us, s_last_gnss_us;
+static bool  s_imu_ok, s_mag_ok, s_gnss_fix, s_ever_fixed;
+/* Diagnostic only: raw tilt-compensated compass heading (deg), computed before
+ * any validity gate so the bench log can show it. Never published. */
+static float s_psi_mag_raw_deg = NAN;
+
+/* epoch-to-epoch double-difference noise statistic (Welford) */
+static uint16_t s_prev_key[MAX_SAT];
+static float    s_prev_sd[MAX_SAT];
+static bool     s_prev_valid[MAX_SAT];
+static uint32_t s_ws_n;
+static float    s_ws_mean, s_ws_m2;
+
+/* --------------------------------------------------------------- publish */
+static void nav_publish(void)
+{
+    const int64_t now = esp_timer_get_time();
+    const bool imu_fresh  = s_imu_ok &&
+        (now - s_last_imu_us) < (int64_t)HC_NAV_MAX_AGE_MS * 1000;
+    const bool mag_fresh  = s_mag_ok && (now - s_last_mag_us) < 1000000;
+    const bool gnss_fresh = (now - s_last_gnss_us) < (int64_t)HC_GNSS_MAX_AGE_MS * 1000;
+    const bool gnss_ok    = s_gnss_fix && gnss_fresh && imu_fresh;
+    const bool mag_ok     = mag_fresh && imu_fresh && g_cfg.declination_set;
+    const bool held       = imu_fresh && s_ever_fixed &&
+                            (now - s_last_gnss_us) < IMU_HOLD_MAX_US;
+
+    /* SPEC §5.2 #1 — the hard rule for emitting TRUE heading (HDT / PGN127250
+     * with Reference=true): only a validated carrier-phase fix, or a legal
+     * magnetic variation combined with a healthy calibrated magnetometer,
+     * or a bounded IMU hold that started from a real fix. */
+    const bool true_ok = gnss_ok || mag_ok || held;
+
+    const float h_true = hc_wrap360f(s_psi * HC_RAD2DEG);
+
+    xSemaphoreTake(s_nav_lock, portMAX_DELAY);
+    s_nav.valid           = true_ok;
+    s_nav.gnss_fix        = gnss_ok;
+    s_nav.mag_valid       = s_mag_ok && mag_fresh;
+    s_nav.declination_set = g_cfg.declination_set;
+    s_nav.src   = gnss_ok ? HC_SRC_GNSS : (mag_ok ? HC_SRC_MAG : (held ? HC_SRC_EKF : HC_SRC_NONE));
+    s_nav.heading_true_deg = true_ok ? h_true : NAN;
+    s_nav.heading_mag_deg  = g_cfg.declination_set
+                             ? hc_wrap360f(h_true - g_cfg.declination_deg)
+                             : h_true;   /* no variation => the value IS magnetic */
+    s_nav.rot_rads  = s_rot_rads;
+    s_nav.roll_deg  = veh_roll_rad()  * HC_RAD2DEG;
+    s_nav.pitch_deg = veh_pitch_rad() * HC_RAD2DEG;
+    s_nav.t_us      = now;
+    s_nav.seq++;
+    xSemaphoreGive(s_nav_lock);
+}
+
+void hc_solver_init(void)
+{
+    s_nav_lock = xSemaphoreCreateMutex();
+    memset(&s_nav, 0, sizeof s_nav);
+    memset(&s_diag, 0, sizeof s_diag);
+    s_diag.accepted_fix_deg = NAN;   /* 0.0 would look like a real heading */
+    s_psi_mag_raw_deg = NAN;
+    s_psi = 0.0f;
+    s_bias = 0.0f;
+    s_P[0][0] = sq(1.0f * HC_DEG2RAD);   /* 1 deg initial uncertainty */
+    s_P[0][1] = s_P[1][0] = 0.0f;
+    s_P[1][1] = sq(0.01f * HC_DEG2RAD);
+    s_roll = s_pitch = s_bias = 0.0f;
+    s_imu_ok = s_mag_ok = s_gnss_fix = s_ever_fixed = false;
+    memset(s_prev_valid, 0, sizeof s_prev_valid);
+    s_ws_n = 0; s_ws_mean = 0.0f; s_ws_m2 = 0.0f;
+}
+
+hc_nav_t hc_solver_nav(void)
+{
+    hc_nav_t out = s_nav;
+    if (s_nav_lock) {
+        xSemaphoreTake(s_nav_lock, portMAX_DELAY);
+        out = s_nav;
+        xSemaphoreGive(s_nav_lock);
+    }
+    return out;
+}
+
+hc_solver_diag_t hc_solver_diag(void)
+{
+    hc_solver_diag_t d = s_diag;
+    d.mag_heading_raw_deg = s_psi_mag_raw_deg;
+    d.mag_calibrated = g_cfg.mag_calibrated;
+    return d;
+}
+
+void hc_solver_invalidate_imu(void)
+{
+    if (s_imu_ok) {
+        ESP_LOGE("solver", "IMU chain lost (I2C error) — heading output suppressed");
+    }
+    s_imu_ok = false;
+    nav_publish();          /* SPEC §5.2 #2: publish the invalid state at once */
+}
+
+/* ------------------------------------------------------------------- EKF */
+static void ekf_predict(float dt, float gyro_z)
+{
+    if (dt <= 0.0f || dt > 0.5f) {
+        return;
+    }
+    s_psi = hc_wrap_pi(s_psi + (gyro_z - s_bias) * dt);
+
+    const float F01 = -dt;
+    const float p00 = s_P[0][0] + F01 * (s_P[1][0] + s_P[0][1]) + F01 * F01 * s_P[1][1];
+    const float p01 = s_P[0][1] + F01 * s_P[1][1];
+    const float p10 = s_P[1][0] + F01 * s_P[1][1];
+    const float p11 = s_P[1][1];
+    s_P[0][0] = p00 + 1.0e-4f * dt;    /* heading process noise  (rad^2/s) */
+    s_P[0][1] = p01;
+    s_P[1][0] = p10;
+    s_P[1][1] = p11 + 1.0e-8f * dt;    /* gyro bias random walk            */
+}
+
+/** Scalar measurement of heading (rad, true). */
+static void ekf_update_heading(float meas_rad, float r_var)
+{
+    const float innov = hc_wrap_pi(meas_rad - s_psi);
+    const float S = s_P[0][0] + r_var;
+    if (S <= 0.0f) {
+        return;
+    }
+    const float K0 = s_P[0][0] / S;
+    const float K1 = s_P[1][0] / S;
+    s_psi += K0 * innov;
+    s_bias += K1 * innov;
+    s_psi = hc_wrap_pi(s_psi);
+
+    const float p00 = s_P[0][0], p01 = s_P[0][1], p10 = s_P[1][0], p11 = s_P[1][1];
+    s_P[0][0] = p00 - K0 * p00;
+    s_P[0][1] = p01 - K0 * p01;
+    s_P[1][0] = p10 - K1 * p10;
+    s_P[1][1] = p11 - K1 * p11;
+}
+
+/* -------------------------------------------------- 100 Hz IMU tick */
+void hc_solver_imu(const float acc[3], const float gyro[3], float dt, int64_t now_us)
+{
+    if (!acc || !gyro) {
+        s_imu_ok = false;
+        nav_publish();
+        return;
+    }
+    if (!isfinite(acc[0]) || !isfinite(acc[2]) || !isfinite(gyro[2])) {
+        s_imu_ok = false;              /* SPEC §5.2 #2: NaN => fail silent  */
+        nav_publish();
+        return;
+    }
+    s_imu_ok = true;
+    s_last_imu_us = now_us;
+
+    /* complementary roll/pitch from the specific force vector */
+    const float ax = acc[0], ay = acc[1], az = acc[2];
+    const float rh = sqrtf(ay * ay + az * az);
+    const float roll_meas  = atan2f(ay, az);
+    const float pitch_meas = atan2f(-ax, (rh > 1e-3f) ? rh : 1e-3f);
+    const float a = (dt > 0.0f) ? (dt / (dt + IMU_TAU_S)) : 0.0f;
+    s_roll  += a * hc_wrap_pi(roll_meas - s_roll);
+    s_pitch += a * hc_wrap_pi(pitch_meas - s_pitch);
+
+    s_rot_rads = gyro[2] - s_bias;
+    ekf_predict(dt, gyro[2]);
+    nav_publish();
+}
+
+/* ------------------------------------------------------- magnetometer tick */
+/* Rate-limited explanation of why the magnetic path is being refused.  Without
+ * this the only symptom is "src=NONE", which costs an hour of bench time. */
+static int64_t s_mag_warn_us;
+static void mag_refuse(const char *why)
+{
+    const int64_t now = esp_timer_get_time();
+    if (now - s_mag_warn_us < 10000000) {      /* at most one per 10 s */
+        return;
+    }
+    s_mag_warn_us = now;
+    ESP_LOGW(TAG, "magnetometer refused: %s", why);
+}
+
+void hc_solver_mag(const float mag[3], int64_t now_us)
+{
+    /* Diagnostic-only: the raw tilt-compensated compass reading, computed before
+     * any gate, so the bench log can answer "what does the magnetometer think the
+     * heading is?" even while the fusion path is (correctly) refusing it.
+     * Never used for output - see s_mag_ok / nav_publish(). */
+    if (mag && isfinite(mag[0]) && isfinite(mag[1]) && isfinite(mag[2])) {
+        const float rp = veh_pitch_rad(), rr = veh_roll_rad();
+        const float cp = cosf(rp), sp = sinf(rp);
+        const float cr = cosf(rr),  sr = sinf(rr);
+        const float Hx = mag[0] * cp + mag[1] * sr * sp + mag[2] * cr * sp;
+        const float Hy = mag[1] * cr - mag[2] * sr;
+        /* Rotate out the module's mounting yaw: the compass measures in the
+         * module's own frame, the reference direction is the baseline. */
+        s_psi_mag_raw_deg = hc_wrap360f((atan2f(-Hy, Hx) - g_cfg.mag_yaw_deg * HC_DEG2RAD)
+                                        * HC_RAD2DEG);
+    } else {
+        s_psi_mag_raw_deg = NAN;
+    }
+
+    if (!mag || !isfinite(mag[0]) || !isfinite(mag[1]) || !isfinite(mag[2])) {
+        s_mag_ok = false;
+        mag_refuse("stale/invalid I2C read");
+        return;
+    }
+    if (!g_cfg.mag_calibrated) {
+        /* Uncalibrated magnetometer => no use.  Say so loudly (rate limited): this
+         * is the single most common reason the heading source stays NONE on the
+         * bench, and the fix is a BOOT-key long press. */
+        mag_refuse("NOT CALIBRATED - long-press BOOT to start the 3-D calibration, "
+                   "rotate through all attitudes, long-press again to store");
+        s_mag_ok = false;
+        return;
+    }
+
+    float c[3];
+    for (int i = 0; i < 3; i++) {
+        c[i] = (mag[i] - g_cfg.mag_offset[i]) * g_cfg.mag_scale[i];
+    }
+    const float norm = sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+    const float nom = g_cfg.mag_field_nominal_uT > 5.0f ? g_cfg.mag_field_nominal_uT : 45.0f;
+    if (norm < 0.25f * nom || norm > 3.0f * nom) {
+        char why[192];
+        snprintf(why, sizeof why,
+                 "|B|=%.1f outside %.1f..%.1f uT (nominal %.1f): interference, hard iron, "
+                 "or nominal field mis-set", (double)norm, (double)(0.25f * nom),
+                 (double)(3.0f * nom), (double)nom);
+        mag_refuse(why);
+        s_mag_ok = false;              /* hard-iron disturbance / bad sensor  */
+        return;
+    }
+    s_mag_ok = true;
+    s_last_mag_us = now_us;
+
+    /* tilt compensation into the horizontal plane */
+    const float rp = veh_pitch_rad(), rr = veh_roll_rad();
+    const float cp = cosf(rp), sp = sinf(rp);
+    const float cr = cosf(rr),  sr = sinf(rr);
+    const float Hx = c[0] * cp + c[1] * sr * sp + c[2] * cr * sp;   /* forward */
+    const float Hy = c[1] * cr - c[2] * sr;                          /* port    */
+    float psi_mag = atan2f(-Hy, Hx) - g_cfg.mag_yaw_deg * HC_DEG2RAD;  /* magnetic heading,
+                                                                       * reference frame */
+    psi_mag = hc_wrap_pi(psi_mag);
+
+    if (!g_cfg.declination_set) {
+        /* SPEC §5.2 #1: without a legal variation the EKF state stays in the
+         * TRUE frame, so a magnetic measurement cannot be fused. It is still
+         * exported as $GPHDM by nav_out. */
+        nav_publish();
+        return;
+    }
+    const float psi_true = hc_wrap_pi(psi_mag + g_cfg.declination_deg * HC_DEG2RAD);
+
+    /* Only help the filter when the carrier-phase solution is not fixing;
+     * otherwise the 1-2 cm baseline beats a magnetometer by an order of
+     * magnitude and would only inject local interference. */
+    if (!s_gnss_fix) {
+        ekf_update_heading(psi_true, sq(15.0f * HC_DEG2RAD));
+    }
+    nav_publish();
+}
+
+/* ---------------------------------------------------- baseline evaluation */
+static void baseline_vec(float head_rad, float pitch_rad, float roll_rad,
+                         float *bx, float *by, float *bz)
+{
+    const float sh = sinf(head_rad), ch = cosf(head_rad);
+    const float sp = sinf(pitch_rad), cp = cosf(pitch_rad);
+    const float sr = sinf(roll_rad),  cr = cosf(roll_rad);
+    *bx = sh * cp + ch * sp * sr;      /* East  */
+    *by = ch * cp - sh * sp * sr;      /* North */
+    *bz = sp * cr;                     /* Up    (pitch > 0 = bow up)         */
+}
+
+/* Weighted sum of squared mod-1 double-difference residuals. When res != NULL the
+ * per-channel residual (cycles, wrapped to +-0.5) is written out too - that is
+ * what the outlier pass needs. Channels flagged .bad are skipped either way. */
+static float eval_cost(const sat_t *sv, int n, int ref,
+                       float head_rad, float pitch_rad, float roll_rad,
+                       int *out_evals, float *res)
+{
+    float bx, by, bz;
+    baseline_vec(head_rad, pitch_rad, roll_rad, &bx, &by, &bz);
+
+    const float pref = (g_cfg.baseline_m / sv[ref].lam) *
+                       (bx * sv[ref].ex + by * sv[ref].ey + bz * sv[ref].ez);
+    const float sdref = sv[ref].sd;
+
+    float cost = 0.0f;
+    for (int i = 0; i < n; i++) {
+        if (i == ref || sv[i].bad) {
+            continue;
+        }
+        const float pred = (g_cfg.baseline_m / sv[i].lam) *
+                           (bx * sv[i].ex + by * sv[i].ey + bz * sv[i].ez) - pref;
+        const float dd = hc_wrap_half(sv[i].sd - sdref);
+        const float r  = hc_wrap_half(dd - pred);
+        if (res) {
+            res[i] = r;
+        }
+        cost += sv[i].w * r * r;
+    }
+    if (out_evals) {
+        (*out_evals)++;
+    }
+    return cost;
+}
+
+/* Full mod-1 search: coarse grid inside the IMU pitch window, then the best
+ * minimum at least 20 deg away (discrimination ratio), then a 0.2 deg refinement.
+ * Wrapped in a function because the whole search is repeated after the outlier
+ * pass. ~2000 cost evaluations per pass, i.e. ~1 MFLOP/s at 1 Hz: noise-free. */
+static void search_best(sat_t *sv, int n, int ref, float imu_pitch_rad, float roll_rad,
+                        float *best_cost, float *best_h, float *best_p,
+                        float *second_cost, float *second_h, int *evals)
+{
+    float bc = 1e30f, bh = 0.0f, bp = 0.0f;
+
+    for (int ip = 0; ip <= (int)(2.0f * PITCH_WINDOW_DEG / COARSE_STEP_DEG); ip++) {
+        const float pitch = (imu_pitch_rad * HC_RAD2DEG
+                             - PITCH_WINDOW_DEG
+                             + ip * COARSE_STEP_DEG) * HC_DEG2RAD;
+        for (int ih = 0; ih < (int)(360.0f / COARSE_STEP_DEG); ih++) {
+            const float h = ih * COARSE_STEP_DEG * HC_DEG2RAD;
+            const float c = eval_cost(sv, n, ref, h, pitch, roll_rad, evals, NULL);
+            if (c < bc) {
+                bc = c;
+                bh = h;
+                bp = pitch;
+            }
+        }
+    }
+
+    float sc = 1e30f, sh2 = 0.0f;
+    for (int ih = 0; ih < 360; ih += 15) {
+        const float h = ih * HC_DEG2RAD;
+        if (fabsf(hc_wrap180f(h * HC_RAD2DEG - bh * HC_RAD2DEG)) < 20.0f) {
+            continue;
+        }
+        const float c = eval_cost(sv, n, ref, h, bp, roll_rad, evals, NULL);
+        if (c < sc) {
+            sc = c;
+            sh2 = h;
+        }
+    }
+
+    for (int dp = -10; dp <= 10; dp++) {
+        const float pitch = bp + dp * 0.2f * HC_DEG2RAD;
+        for (int dh = -15; dh <= 15; dh++) {
+            const float h = hc_wrap_pi(bh + dh * REFINE_STEP_DEG * HC_DEG2RAD);
+            const float c = eval_cost(sv, n, ref, h, pitch, roll_rad, evals, NULL);
+            if (c < bc) {
+                bc = c;
+                bh = hc_wrap_pi(h);
+                bp = pitch;
+            }
+        }
+    }
+
+    *best_cost = bc;
+    *best_h = bh;
+    *best_p = bp;
+    *second_cost = sc;
+    *second_h = sh2;
+}
+
+/* ---------------------------------------------------- main 1 Hz solve */
+void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
+{
+    (void)dt_epoch;
+    sat_t sat[MAX_SAT];
+    memset(sat, 0, sizeof sat);   /* sat[].bad must start clean: garbage there
+                                   * silently deletes channels from the search */
+    int n = 0;
+    /* Where the channels get lost, printed in the status line: raw channels ->
+     * SNR/lock ok -> paired on the other receiver -> has a 0x01 0x30 look angle ->
+     * above the elevation mask. Without this a low "nsat" is guesswork. */
+    int st_snr = 0, st_pair = 0, st_geo = 0, st_elev = 0;
+    const int st_in = e1->nchan;
+
+    for (int i = 0; i < e1->nchan && n < MAX_SAT; i++) {
+        const hc_chan_obs_t *a = &e1->chan[i];
+        if (a->snr < DD_MIN_SNR || a->lock == 0) {
+            continue;
+        }
+        st_snr++;
+        /* matching channel on the second receiver */
+        const hc_chan_obs_t *b = NULL;
+        for (int j = 0; j < e2->nchan; j++) {
+            if (e2->chan[j].key == a->key && e2->chan[j].sig == a->sig) {
+                b = &e2->chan[j];
+                break;
+            }
+        }
+        if (!b || b->snr < DD_MIN_SNR || b->lock == 0) {
+            continue;
+        }
+        st_pair++;
+        /* look vector from 0x01 0x30 (SPEC §3.4 — no ephemeris needed) */
+        const hc_geo_t *g = NULL;
+        for (int j = 0; j < e1->ngeo; j++) {
+            if (e1->geo[j].key == a->key) {
+                g = &e1->geo[j];
+                break;
+            }
+        }
+        if (!g) {
+            for (int j = 0; j < e2->ngeo; j++) {  /* the peer's sky table counts too */
+                if (e2->geo[j].key == a->key) {
+                    g = &e2->geo[j];
+                    break;
+                }
+            }
+        }
+        if (!g) {
+            continue;
+        }
+        st_geo++;
+        if (g->elev < DD_MIN_ELEV) {
+            continue;
+        }
+        st_elev++;
+        const float el = (float)g->elev * HC_DEG2RAD;
+        const float az = (float)g->azim * HC_DEG2RAD;
+        if (!isfinite(el) || !isfinite(az)) {
+            continue;
+        }
+        sat[n].key = a->key;
+        sat[n].bad = 0;
+        sat[n].sig = a->sig;
+        sat[n].lam = hd_sig_wavelength(a->sig);
+        sat[n].ex = cosf(el) * sinf(az);
+        sat[n].ey = cosf(el) * cosf(az);
+        sat[n].ez = sinf(el);
+        sat[n].sd = hc_wrap_half(a->carr_frac - b->carr_frac);
+        const float snr = (a->snr < b->snr) ? a->snr : b->snr;
+        float w = (snr - 25.0f) / 20.0f;
+        if (w < 0.2f) { w = 0.2f; }
+        if (w > 1.0f) { w = 1.0f; }
+        sat[n].w = w;
+        n++;
+    }
+
+    /* ---- double-difference phase noise tracking (M2 acceptance metric) ----
+     * The epoch-to-epoch change of a single difference on the same satellite
+     * contains 2x the per-receiver noise for a zero-baseline rig, so
+     * sigma_single_differenced = stdev(delta)/sqrt(2). */
+    for (int i = 0; i < n; i++) {
+        int slot = -1;
+        for (int k = 0; k < MAX_SAT; k++) {
+            if (s_prev_valid[k] && s_prev_key[k] == sat[i].key) {
+                slot = k;
+                break;
+            }
+        }
+        if (slot >= 0) {
+            const float d = hc_wrap_half(sat[i].sd - s_prev_sd[slot]);
+            s_ws_n++;
+            const float delta = d - s_ws_mean;
+            s_ws_mean += delta / (float)s_ws_n;
+            s_ws_m2 += delta * (d - s_ws_mean);
+        } else {
+            for (int k = 0; k < MAX_SAT; k++) {
+                if (!s_prev_valid[k]) {
+                    slot = k;
+                    break;
+                }
+            }
+            if (slot < 0) {
+                slot = 0;
+            }
+            s_prev_valid[slot] = true;
+            s_prev_key[slot] = sat[i].key;
+        }
+        s_prev_sd[slot] = sat[i].sd;
+    }
+    if (s_ws_n > 3) {
+        const float var = s_ws_m2 / (float)(s_ws_n - 1);
+        s_diag.dd_sigma_cycles = sqrtf(var / 2.0f);
+        s_diag.dd_sigma_n = s_ws_n;
+        if (s_ws_n > 2000) {          /* slide the window a little */
+            s_ws_n = 1000;
+        }
+    }
+
+    s_diag.n_sat = n;
+    s_diag.n_chan_in = st_in;
+    s_diag.n_snr_ok  = st_snr;
+    s_diag.n_pair_ok = st_pair;
+    s_diag.n_geo_ok  = st_geo;
+    s_diag.n_elev_ok = st_elev;
+    s_nav.n_sv_tracked = (uint8_t)(e1->nchan > 255 ? 255 : e1->nchan);
+
+    if (n < MIN_SATS_FOR_FIX || g_cfg.baseline_m <= 0.05f) {
+        s_gnss_fix = false;
+        s_diag.fix = false;
+        s_diag.rms_cycles = 9.99f;
+        static int64_t last_warn_us;
+        const int64_t now = esp_timer_get_time();
+        if (now - last_warn_us > 10000000) {
+            last_warn_us = now;
+            ESP_LOGW(TAG, "only %d usable satellites (need %d) or baseline %.3f m — "
+                          "no carrier-phase fix", n, MIN_SATS_FOR_FIX,
+                          (double)g_cfg.baseline_m);
+        }
+        xSemaphoreTake(s_nav_lock, portMAX_DELAY);
+        s_nav.gnss_fix = false;
+        s_nav.n_sv_used = (uint8_t)n;
+        xSemaphoreGive(s_nav_lock);
+        nav_publish();
+        return;
+    }
+
+    /* reference satellite = strongest weight */
+    int ref = 0;
+    for (int i = 1; i < n; i++) {
+        if (sat[i].w > sat[ref].w) {
+            ref = i;
+        }
+    }
+
+    int evals = 0;
+    float best_cost, best_h, best_p, second_cost, second_h;
+    search_best(sat, n, ref, veh_pitch_rad(), veh_roll_rad(),
+                &best_cost, &best_h, &best_p, &second_cost, &second_h, &evals);
+
+    /* Residual outlier rejection. One slipped or marginal channel is enough to
+     * wreck both the residual and the discrimination ratio, and with two
+     * free-running receivers slips are routine. Mark the channels whose mod-1
+     * residual at the best minimum stays beyond OUTLIER_CYCLES and search again
+     * without them - but never give up more than a third of the set, otherwise
+     * the "clean" solution is just the leftovers of a bad one. */
+    float res[MAX_SAT];
+    bool  drop[MAX_SAT];
+    int   nbad = 0;
+    /* Only prune around a minimum that is already convincing. At a WRONG minimum
+     * the mod-1 residuals are spread over +-0.5 cycle, so "big residual" would flag
+     * half of perfectly good channels and the reduced set would happily fit an even
+     * more wrong answer. rms0 below the fix threshold means the fit is real and the
+     * stragglers are the slipped ones. */
+    const float rms0 = sqrtf(best_cost / (float)(n > 1 ? n - 1 : 1));
+    if (rms0 < FIX_RMS_CYCLES) {
+        eval_cost(sat, n, ref, best_h, best_p, veh_roll_rad(), NULL, res);
+        for (int i = 0; i < n; i++) {
+            drop[i] = (i != ref) && (fabsf(res[i]) > OUTLIER_CYCLES);
+            if (drop[i]) {
+                nbad++;
+            }
+        }
+    }
+    if (nbad > 0 && nbad * 3 <= n && (n - nbad) >= MIN_SATS_FOR_FIX) {
+        for (int i = 0; i < n; i++) {
+            if (drop[i]) {
+                sat[i].bad = 1;
+            }
+        }
+        search_best(sat, n, ref, veh_pitch_rad(), veh_roll_rad(),
+                    &best_cost, &best_h, &best_p, &second_cost, &second_h, &evals);
+    } else {
+        nbad = 0;          /* too few would survive: keep the full set and its verdict */
+    }
+    const int nen = n - nbad;
+
+    const int ndd = nen - 1;
+    const float rms = sqrtf(best_cost / (float)(ndd > 0 ? ndd : 1));
+    const float rms2 = sqrtf(second_cost / (float)(ndd > 0 ? ndd : 1));
+
+    bool fix = (rms < FIX_RMS_CYCLES) && (rms2 > FIX_RATIO * rms);
+
+    /* AR confirmation gate.  A single lucky epoch must not be allowed to jump the
+     * heading by a hundred degrees: on a noisy bench (two free-running receivers,
+     * DD sigma ~0.2 cycle) the second-best minimum sometimes sits only 2x away,
+     * and one epoch passing the 3x test is not proof.  A fix that disagrees with
+     * the last accepted one must be reproduced by the next epoch. */
+    static float s_fix_hdg = NAN;       /* last accepted fix heading, deg      */
+    static float s_pend_hdg = NAN;      /* candidate awaiting confirmation     */
+    static int64_t s_pend_us;
+
+    if (fix) {
+        const float cand = hc_wrap360f(best_h * HC_RAD2DEG);
+        const bool cont  = isfinite(s_fix_hdg) &&
+                           fabsf(hc_wrap180f(cand - s_fix_hdg)) <= FIX_CONFIRM_DEG;
+        const bool conf  = isfinite(s_pend_hdg) &&
+                           (esp_timer_get_time() - s_pend_us) < 5000000 &&
+                           fabsf(hc_wrap180f(cand - s_pend_hdg)) <= FIX_CONFIRM_DEG;
+        if (!cont && !conf) {
+            fix = false;                          /* not believed yet          */
+            s_pend_hdg = cand;
+            s_pend_us  = esp_timer_get_time();
+            static int64_t last_pend_log;
+            if (esp_timer_get_time() - last_pend_log > 10000000) {
+                last_pend_log = esp_timer_get_time();
+                if (isfinite(s_fix_hdg)) {
+                    ESP_LOGW(TAG, "AR candidate %.1f deg passes the 3x test but disagrees with the "
+                                  "last accepted fix (%.1f deg): awaiting the next epoch to confirm",
+                             (double)cand, (double)s_fix_hdg);
+                } else {
+                    ESP_LOGW(TAG, "AR candidate %.1f deg is the first to pass the 3x test: "
+                                  "awaiting one more epoch (within 5 s) to confirm it",
+                             (double)cand);
+                }
+            }
+        } else {
+            s_pend_hdg = NAN;
+            s_fix_hdg  = cand;
+            s_diag.accepted_fix_deg = cand;
+        }
+    }
+    /* A failed epoch does NOT void the pending candidate: on a noisy bench only a
+     * fraction of epochs pass the 3x test at all.  The candidate simply expires by
+     * age (5 s), so what is required is two passing epochs that agree, not two
+     * consecutive ones. */
+
+    s_diag.best_heading_deg = hc_wrap360f(best_h * HC_RAD2DEG);
+    s_diag.best_pitch_deg = best_p * HC_RAD2DEG;
+    s_diag.rms_cycles = rms;
+    s_diag.second_rms_cycles = rms2;
+    s_diag.second_sep_deg = fabsf(hc_wrap180f(second_h * HC_RAD2DEG - best_h * HC_RAD2DEG));
+    s_diag.n_dd = ndd;
+    {   /* Worst mod-1 residual at the accepted minimum: separates a cycle slip
+         * from plain noise, which the RMS alone hides. */
+        float wr[MAX_SAT];
+        float worst = 0.0f;
+        eval_cost(sat, n, ref, best_h, best_p, veh_roll_rad(), NULL, wr);
+        for (int i = 0; i < n; i++) {
+            if (i != ref && !sat[i].bad && fabsf(wr[i]) > worst) {
+                worst = fabsf(wr[i]);
+            }
+        }
+        s_diag.worst_res_cycles = worst;
+    }
+    s_diag.n_inlier = nen;
+    s_diag.n_outlier = nbad;
+    s_diag.n_eval = evals;
+    s_diag.fix = fix;
+
+    float heading = s_diag.best_heading_deg;
+#if CONFIG_HC_BASELINE_ALIGN_STERN_AFT
+    /* baseline A(aft) -> B(bow) already points at the bow */
+#else
+    heading = hc_wrap360f(heading + 180.0f);
+#endif
+    heading = hc_wrap360f(heading + g_cfg.heading_offset_deg);
+
+    s_last_gnss_us = esp_timer_get_time();
+    const bool was_fix = s_gnss_fix;
+
+    /* A baseline below ~10 cm cannot define a heading: the phase centres are
+     * close enough that every attitude looks the same and the mod-1 search has
+     * no magnitude constraint.  The lab zero-baseline jig is exactly that case -n     * it is there to measure DD noise (SPEC §11), not to navigate.  The fix
+     * statistics are still published, only the heading source is refused. */
+    const bool bl_ok = (g_cfg.baseline_m >= HC_MIN_BASELINE_M);
+    static bool warned_short_baseline;
+    if (fix && !bl_ok && !warned_short_baseline) {
+        warned_short_baseline = true;
+        ESP_LOGW(TAG, "carrier-phase fix valid but baseline is only %.3f m - "
+                      "heading NOT published (a <%.2f m baseline cannot define a heading). "
+                      "Set CONFIG_HC_BASELINE_MM / NVS 'bl' to the real phase-centre separation.",
+                 (double)g_cfg.baseline_m, (double)HC_MIN_BASELINE_M);
+    }
+    s_gnss_fix = fix && bl_ok;
+    if (fix) {
+        s_ever_fixed = true;
+    }
+
+    static bool logged_state;
+    if (fix != logged_state) {
+        logged_state = fix;
+        ESP_LOGI(TAG, "baseline %s: heading %7.2f deg  pitch %6.2f deg  rms %.4f cyc "
+                      "(%d sats, %d DD; 2nd minimum %.4f cyc @ %.0f deg)",
+                 fix ? "FIXED" : "FLOAT", (double)heading, (double)s_diag.best_pitch_deg,
+                 (double)rms, n, ndd, (double)rms2, (double)s_diag.second_sep_deg);
+    }
+
+    if (fix) {
+        /* Carrier phase knows the BASELINE pitch; the IMU knows the BOARD pitch.
+         * Their difference is the installation misalignment - on a bench where the
+         * 9-axis module is only "roughly level" this is exactly the number that
+         * belongs in CONFIG_HC_MOUNT_PITCH_TENTHS (or NVS 'mpoff'). */
+        const float dpitch = s_diag.best_pitch_deg - s_pitch * HC_RAD2DEG;
+        static int64_t last_mis_log;
+        if (fabsf(dpitch) > 2.0f && esp_timer_get_time() - last_mis_log > 30000000) {
+            last_mis_log = esp_timer_get_time();
+            ESP_LOGW(TAG, "board/baseline misalignment: phase pitch %+.1f deg vs IMU board pitch "
+                          "%+.1f deg => set CONFIG_HC_MOUNT_PITCH_TENTHS=%d (NVS 'mpoff'=%+.1f)",
+                     (double)s_diag.best_pitch_deg, (double)(s_pitch * HC_RAD2DEG),
+                     (int)lroundf(dpitch * 10.0f), (double)dpitch);
+            /* A tilt error theta shows up in a tilt-compensated compass as roughly
+             * theta * tan(inclination); near Wuhan the inclination is +58 deg, so
+             * tan = 1.6 - tens of degrees of heading error from tens of degrees of
+             * tilt is expected, and it is not a sensor defect. */
+            ESP_LOGW(TAG, "a %+.1f deg board tilt buys about %.1f deg of magnetic heading error "
+                          "(tan inclination ~1.6 at Wuhan) - level the module or set the mount "
+                          "offset before trusting MAGHDG", (double)dpitch, (double)(fabsf(dpitch) * 1.6f));
+        }
+    }
+
+    if (fix) {
+        /* Measurement noise scales with the residual: with L metres of baseline
+         * a 0.01 cycle DD residual is ~0.25 deg on a 0.5 m baseline. */
+        float sig_deg = 20.0f * rms;
+        if (sig_deg < 0.15f) { sig_deg = 0.15f; }
+        if (sig_deg > 15.0f) { sig_deg = 15.0f; }
+        const float meas = heading * HC_DEG2RAD;
+        const float innov = hc_wrap180f(heading - hc_wrap360f(s_psi * HC_RAD2DEG));
+
+        if (fabsf(innov) > 10.0f || !was_fix) {
+            /* A validated carrier-phase fix is accurate to a fraction of a
+             * degree, so a >10 deg disagreement means the FILTER is wrong
+             * (cold start, long hold, or the 15 deg step test rig of SPEC M3).
+             * Align instead of winding in over tens of seconds. */
+            const float prev_hdg = hc_wrap360f(s_psi * HC_RAD2DEG);
+            s_psi = hc_wrap_pi(meas);
+            s_P[0][0] = sq(sig_deg * HC_DEG2RAD);
+            s_P[0][1] = s_P[1][0] = 0.0f;
+            if (fabsf(innov) > 10.0f) {
+                ESP_LOGW(TAG, "EKF re-aligned to carrier-phase fix: %+.1f deg step "
+                              "(was %.2f, now %.2f)", (double)innov,
+                         (double)prev_hdg, (double)heading);
+            }
+        } else {
+            ekf_update_heading(meas, sq(sig_deg * HC_DEG2RAD));
+        }
+    }
+
+    xSemaphoreTake(s_nav_lock, portMAX_DELAY);
+    s_nav.gnss_fix = fix;
+    s_nav.n_sv_used = (uint8_t)n;
+    s_nav.dd_rms_cycles = rms;
+    s_nav.dd_sigma_cycles = s_diag.dd_sigma_cycles;
+    xSemaphoreGive(s_nav_lock);
+
+    nav_publish();
+}

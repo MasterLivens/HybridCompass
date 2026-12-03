@@ -5,13 +5,13 @@
       "Application": "Pcbnew",
       "Version": "10.0.8"
     },
-    "CreationDate": "2026-11-25T14:43:33+08:00"
+    "CreationDate": "2026-12-03T14:20:47+08:00"
   },
   "GeneralSpecs": {
     "ProjectId": {
       "Name": "LowPriceCompass",
       "GUID": "4c6f7750-7269-4636-9543-6f6d70617373",
-      "Revision": "v1.0"
+      "Revision": "v1.1"
     },
     "Size": {
       "X": 100.15,

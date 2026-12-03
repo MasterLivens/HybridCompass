@@ -1,8 +1,8 @@
 (export
 	(version "E")
 	(design
-		(source "d:\\Work\\LowPriceCompass\\hardware\\LowPriceCompass.kicad_sch")
-		(date "2026-11-24T21:13:42")
+		(source "D:\\Work\\LowPriceCompass\\hardware\\LowPriceCompass.kicad_sch")
+		(date "2026-12-03T12:18:13")
 		(tool "Eeschema 10.0.8")
 		(sheet
 			(number "1")
@@ -11,8 +11,8 @@
 			(title_block
 				(title "LowPriceCompass - Dual-GNSS Moving-Baseline + 9-Axis Mag Hybrid Marine Compass")
 				(company "LowPriceCompass Open Marine Hardware")
-				(rev "v1.0")
-				(date "2026-11-24")
+				(rev "v1.1")
+				(date "2026-12-03")
 				(source "LowPriceCompass.kicad_sch")
 				(comment
 					(number "1")
@@ -24,7 +24,7 @@
 				)
 				(comment
 					(number "3")
-					(value "Isolated NMEA2000 (CAN) + Isolated NMEA0183 (RS-422) | 9-36V Marine Input")
+					(value "Isolated NMEA2000 (CAN) + Isolated NMEA0183 (RS-422) | 9-33V Marine Surge-Safe (85V Buck)")
 				)
 				(comment
 					(number "4")
@@ -56,11 +56,11 @@
 	(components
 		(comp
 			(ref "C1")
-			(value "47uF/50V")
-			(footprint "Capacitor_SMD:CP_Elec_6.3x5.4")
+			(value "47uF/63V")
+			(footprint "Capacitor_SMD:CP_Elec_8x10.5")
 			(fields
 				(field
-					(name "Footprint") "Capacitor_SMD:CP_Elec_6.3x5.4")
+					(name "Footprint") "Capacitor_SMD:CP_Elec_8x10.5")
 				(field
 					(name "Datasheet")
 				)
@@ -110,7 +110,7 @@
 		)
 		(comp
 			(ref "C2")
-			(value "100nF/50V")
+			(value "100nF/100V")
 			(footprint "Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder")
 			(fields
 				(field
@@ -1946,7 +1946,7 @@
 		)
 		(comp
 			(ref "D1")
-			(value "SMBJ36CA")
+			(value "SMBJ33CA")
 			(footprint "Diode_SMD:D_SMB_Handsoldering")
 			(fields
 				(field
@@ -2000,7 +2000,7 @@
 		)
 		(comp
 			(ref "D2")
-			(value "SS36")
+			(value "SS210")
 			(footprint "Diode_SMD:D_SMA_Handsoldering")
 			(fields
 				(field
@@ -2054,7 +2054,7 @@
 		)
 		(comp
 			(ref "D3")
-			(value "SS36")
+			(value "SS210")
 			(footprint "Diode_SMD:D_SMA_Handsoldering")
 			(fields
 				(field
@@ -2108,7 +2108,7 @@
 		)
 		(comp
 			(ref "D4")
-			(value "SS36")
+			(value "SS210")
 			(footprint "Diode_SMD:D_SMA_Handsoldering")
 			(fields
 				(field
@@ -2162,7 +2162,7 @@
 		)
 		(comp
 			(ref "D5")
-			(value "SS36")
+			(value "SS210")
 			(footprint "Diode_SMD:D_SMA_Handsoldering")
 			(fields
 				(field
@@ -2492,11 +2492,11 @@
 		)
 		(comp
 			(ref "F1")
-			(value "1A/60V")
-			(footprint "Fuse:Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder")
+			(value "0.5A/60V")
+			(footprint "Fuse:Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder")
 			(fields
 				(field
-					(name "Footprint") "Fuse:Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder")
+					(name "Footprint") "Fuse:Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder")
 				(field
 					(name "Datasheet")
 				)
@@ -2842,7 +2842,7 @@
 		)
 		(comp
 			(ref "J1")
-			(value "PWR_9-36V")
+			(value "PWR_9-33V")
 			(footprint "TerminalBlock:TerminalBlock_MaiXu_MX126-5.0-02P_1x02_P5.00mm")
 			(fields
 				(field
@@ -3517,7 +3517,7 @@
 		)
 		(comp
 			(ref "L1")
-			(value "47uH/2A")
+			(value "47uH/1.3A")
 			(footprint "Inductor_SMD:L_Sunlord_SWPA6045S")
 			(fields
 				(field
@@ -3793,7 +3793,7 @@
 		)
 		(comp
 			(ref "R2")
-			(value "10k")
+			(value "4.7k")
 			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
 			(fields
 				(field
@@ -4333,7 +4333,7 @@
 		)
 		(comp
 			(ref "R12")
-			(value "0R")
+			(value "0R_DNP")
 			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
 			(fields
 				(field
@@ -4359,6 +4359,9 @@
 				(value "LowPriceCompass.kicad_sch")
 			)
 			(property
+				(name "dnp")
+			)
+			(property
 				(name "ki_keywords")
 				(value "R res resistor")
 			)
@@ -4370,7 +4373,7 @@
 				(names "/")
 				(tstamps "/")
 			)
-			(tstamps "84bda5b6-d774-4f36-9b7b-05780eb40e04")
+			(tstamps "afbf5dd6-0de8-40d7-add1-7fcd7aa8a229")
 			(units
 				(unit
 					(name "A")
@@ -4387,63 +4390,6 @@
 		)
 		(comp
 			(ref "R13")
-			(value "0R_DNP")
-			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
-			(fields
-				(field
-					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
-				(field
-					(name "Datasheet")
-				)
-				(field
-					(name "Description")
-				)
-			)
-			(libsource
-				(lib "Device")
-				(part "R")
-				(description "Resistor")
-			)
-			(property
-				(name "Sheetname")
-				(value "LowPriceCompass")
-			)
-			(property
-				(name "Sheetfile")
-				(value "LowPriceCompass.kicad_sch")
-			)
-			(property
-				(name "dnp")
-			)
-			(property
-				(name "ki_keywords")
-				(value "R res resistor")
-			)
-			(property
-				(name "ki_fp_filters")
-				(value "R_*")
-			)
-			(sheetpath
-				(names "/")
-				(tstamps "/")
-			)
-			(tstamps "ef7d71cc-3995-42c4-a7c5-32dc09190d4f")
-			(units
-				(unit
-					(name "A")
-					(pins
-						(pin
-							(num "1")
-						)
-						(pin
-							(num "2")
-						)
-					)
-				)
-			)
-		)
-		(comp
-			(ref "R14")
 			(value "0R")
 			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
 			(fields
@@ -4481,7 +4427,7 @@
 				(names "/")
 				(tstamps "/")
 			)
-			(tstamps "3c2087ab-3985-4752-a0d4-978b5881044b")
+			(tstamps "588e42d2-902b-47e6-8e3c-a0176af7b073")
 			(units
 				(unit
 					(name "A")
@@ -4497,7 +4443,7 @@
 			)
 		)
 		(comp
-			(ref "R15")
+			(ref "R14")
 			(value "0R_DNP")
 			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
 			(fields
@@ -4538,7 +4484,61 @@
 				(names "/")
 				(tstamps "/")
 			)
-			(tstamps "737c941b-eebb-4553-bd9f-2d2c0c1903e1")
+			(tstamps "45e5a3eb-3ee1-4ebb-9083-69b0e6f767fb")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R15")
+			(value "0R")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "abba8ca7-e554-4608-bc07-29934812d296")
 			(units
 				(unit
 					(name "A")
@@ -4555,7 +4555,7 @@
 		)
 		(comp
 			(ref "R16")
-			(value "0R_MB")
+			(value "0R_DNP")
 			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
 			(fields
 				(field
@@ -4581,6 +4581,9 @@
 				(value "LowPriceCompass.kicad_sch")
 			)
 			(property
+				(name "dnp")
+			)
+			(property
 				(name "ki_keywords")
 				(value "R res resistor")
 			)
@@ -4592,7 +4595,7 @@
 				(names "/")
 				(tstamps "/")
 			)
-			(tstamps "87b29573-3c67-4dd7-bbe0-72098bad1234")
+			(tstamps "e66027ba-bceb-4886-83bb-76629b6193aa")
 			(units
 				(unit
 					(name "A")
@@ -4609,7 +4612,7 @@
 		)
 		(comp
 			(ref "R17")
-			(value "0R_MB")
+			(value "0R_DNP")
 			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
 			(fields
 				(field
@@ -4635,6 +4638,9 @@
 				(value "LowPriceCompass.kicad_sch")
 			)
 			(property
+				(name "dnp")
+			)
+			(property
 				(name "ki_keywords")
 				(value "R res resistor")
 			)
@@ -4646,7 +4652,7 @@
 				(names "/")
 				(tstamps "/")
 			)
-			(tstamps "adfc921e-ddb4-4862-b603-d461cc861ae5")
+			(tstamps "d5267beb-2f91-414e-b27a-3e16ae32d1dc")
 			(units
 				(unit
 					(name "A")
@@ -5040,6 +5046,501 @@
 			)
 		)
 		(comp
+			(ref "R25")
+			(value "10k")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "fd383c80-e965-4c5b-a9f3-3de8056b0770")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R26")
+			(value "3.3k")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "6a0841a8-618b-4a15-aa72-37435d7db06a")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R27")
+			(value "0R_DNP")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "dnp")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "bc12e6e8-9311-41fc-8a8f-1f38ec2e218a")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R28")
+			(value "0R")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "e511b8c4-e6e6-4f80-8706-e08ef976b627")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R29")
+			(value "0R")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "babb92e5-c5bb-4c15-9036-0a1c7c6961b2")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R30")
+			(value "0R")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "4c1da0e0-97c5-45b1-afe8-909bdb9f0dc9")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R31")
+			(value "0R_DNP")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "dnp")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "4b70adb4-5a39-4494-adb9-bb849b7405ff")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R32")
+			(value "0R")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "9b8c91e1-cd8f-4698-9149-76610d5c0dc3")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R33")
+			(value "0R_DNP")
+			(footprint "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+			(fields
+				(field
+					(name "Footprint") "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "R")
+				(description "Resistor")
+			)
+			(property
+				(name "Sheetname")
+				(value "LowPriceCompass")
+			)
+			(property
+				(name "Sheetfile")
+				(value "LowPriceCompass.kicad_sch")
+			)
+			(property
+				(name "dnp")
+			)
+			(property
+				(name "ki_keywords")
+				(value "R res resistor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "R_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "ec9ed746-b20e-4607-a53e-80a98fb69a9a")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
 			(ref "SW1")
 			(value "RESET")
 			(footprint "Button_Switch_SMD:SW_SPST_PTS645Sx43SMTR92")
@@ -5327,7 +5828,7 @@
 			(libsource
 				(lib "LowPriceCompass_Lib")
 				(part "LC29H_TAU1201")
-				(description "")
+				(description "Dual-band L1+L5 GNSS module (Allystar TAU1201 / Quectel LC29H)")
 			)
 			(property
 				(name "Sheetname")
@@ -5439,7 +5940,7 @@
 			(libsource
 				(lib "LowPriceCompass_Lib")
 				(part "LC29H_TAU1201")
-				(description "")
+				(description "Dual-band L1+L5 GNSS module (Allystar TAU1201 / Quectel LC29H)")
 			)
 			(property
 				(name "Sheetname")
@@ -5641,7 +6142,7 @@
 			(libsource
 				(lib "LowPriceCompass_Lib")
 				(part "MMC5983MA")
-				(description "")
+				(description "MEMSIC 3-axis AMR magnetometer, LGA-16")
 			)
 			(property
 				(name "Sheetname")
@@ -5714,22 +6215,22 @@
 		)
 		(comp
 			(ref "U6")
-			(value "XL1509-5.0")
-			(footprint "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+			(value "XL7015E1")
+			(footprint "Package_TO_SOT_SMD:TO-252-5_TabPin3")
+			(datasheet "http://www.xlsemi.com/datasheet/XL7015%20datasheet-English.pdf")
 			(fields
 				(field
-					(name "Footprint") "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+					(name "Footprint") "Package_TO_SOT_SMD:TO-252-5_TabPin3")
 				(field
-					(name "Datasheet")
-				)
+					(name "Datasheet") "http://www.xlsemi.com/datasheet/XL7015%20datasheet-English.pdf")
 				(field
 					(name "Description")
 				)
 			)
 			(libsource
-				(lib "Regulator_Switching")
-				(part "XL1509-5.0")
-				(description "Buck DC/DC Converter, 2A, 5V Output Voltage, 7-40V Input Voltage")
+				(lib "LowPriceCompass_Lib")
+				(part "XL7015E1")
+				(description "80V 0.8A Step-Down DC/DC Converter, TO-252-5L")
 			)
 			(property
 				(name "Sheetname")
@@ -5741,11 +6242,11 @@
 			)
 			(property
 				(name "ki_keywords")
-				(value "Buck DC/DC Converter")
+				(value "80V Buck DC/DC Converter XL7015")
 			)
 			(property
 				(name "ki_fp_filters")
-				(value "SOIC*3.9x4.9mm*P1.27mm*")
+				(value "TO*252*5*TabPin3*")
 			)
 			(sheetpath
 				(names "/")
@@ -5760,25 +6261,16 @@
 							(num "1")
 						)
 						(pin
-							(num "4")
-						)
-						(pin
 							(num "5")
 						)
 						(pin
-							(num "6")
-						)
-						(pin
-							(num "7")
-						)
-						(pin
-							(num "8")
+							(num "3")
 						)
 						(pin
 							(num "2")
 						)
 						(pin
-							(num "3")
+							(num "4")
 						)
 					)
 				)
@@ -6050,7 +6542,7 @@
 		)
 		(comp
 			(ref "U11")
-			(value "TJA1051T")
+			(value "TJA1051T/3")
 			(footprint "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
 			(fields
 				(field
@@ -6063,9 +6555,9 @@
 				)
 			)
 			(libsource
-				(lib "Interface_CAN_LIN")
-				(part "TJA1051T")
-				(description "High-Speed CAN Transceiver, silent mode, SOIC-8")
+				(lib "LowPriceCompass_Lib")
+				(part "TJA1051T_3")
+				(description "High-Speed CAN Transceiver, VIO/NC universal SOIC-8")
 			)
 			(property
 				(name "Sheetname")
@@ -6099,10 +6591,10 @@
 							(num "4")
 						)
 						(pin
-							(num "8")
+							(num "5")
 						)
 						(pin
-							(num "5")
+							(num "8")
 						)
 						(pin
 							(num "3")
@@ -6122,7 +6614,7 @@
 		)
 		(comp
 			(ref "U12")
-			(value "MAX490ESA")
+			(value "SP490EEN/MAX490")
 			(footprint "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
 			(fields
 				(field
@@ -6962,69 +7454,6 @@
 			)
 		)
 		(libpart
-			(lib "Interface_CAN_LIN")
-			(part "TJA1051T")
-			(description "High-Speed CAN Transceiver, silent mode, SOIC-8")
-			(docs "http://www.nxp.com/docs/en/data-sheet/TJA1051.pdf")
-			(footprints
-				(fp "SOIC*3.9x4.9mm*P1.27mm*")
-			)
-			(fields
-				(field
-					(name "Reference") "U")
-				(field
-					(name "Value") "TJA1051T")
-				(field
-					(name "Footprint") "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
-				(field
-					(name "Datasheet") "http://www.nxp.com/docs/en/data-sheet/TJA1051.pdf")
-				(field
-					(name "Description") "High-Speed CAN Transceiver, silent mode, SOIC-8")
-			)
-			(pins
-				(pin
-					(num "1")
-					(name "TXD")
-					(type "input")
-				)
-				(pin
-					(num "2")
-					(name "GND")
-					(type "power_in")
-				)
-				(pin
-					(num "3")
-					(name "VCC")
-					(type "power_in")
-				)
-				(pin
-					(num "4")
-					(name "RXD")
-					(type "output")
-				)
-				(pin
-					(num "5")
-					(name "NC")
-					(type "no_connect")
-				)
-				(pin
-					(num "6")
-					(name "CANL")
-					(type "bidirectional")
-				)
-				(pin
-					(num "7")
-					(name "CANH")
-					(type "bidirectional")
-				)
-				(pin
-					(num "8")
-					(name "S")
-					(type "input")
-				)
-			)
-		)
-		(libpart
 			(lib "Interface_UART")
 			(part "ADM3490ExR")
 			(description "RS-485, RS-422 full duplex 12 Mbps transceiver, SOIC-8")
@@ -7153,6 +7582,7 @@
 		(libpart
 			(lib "LowPriceCompass_Lib")
 			(part "LC29H_TAU1201")
+			(description "Dual-band L1+L5 GNSS module (Allystar TAU1201 / Quectel LC29H)")
 			(fields
 				(field
 					(name "Reference") "U")
@@ -7164,8 +7594,7 @@
 					(name "Datasheet")
 				)
 				(field
-					(name "Description")
-				)
+					(name "Description") "Dual-band L1+L5 GNSS module (Allystar TAU1201 / Quectel LC29H)")
 			)
 			(pins
 				(pin
@@ -7206,7 +7635,7 @@
 				(pin
 					(num "8")
 					(name "~{RESET}")
-					(type "input")
+					(type "bidirectional")
 				)
 				(pin
 					(num "9")
@@ -7221,7 +7650,7 @@
 				(pin
 					(num "11")
 					(name "RF_IN")
-					(type "input")
+					(type "passive")
 				)
 				(pin
 					(num "12")
@@ -7240,27 +7669,27 @@
 				)
 				(pin
 					(num "15")
-					(name "TXD2_MB")
-					(type "output")
+					(name "RSV15")
+					(type "bidirectional")
 				)
 				(pin
 					(num "16")
-					(name "RXD2_MB")
-					(type "input")
+					(name "RSV16")
+					(type "bidirectional")
 				)
 				(pin
 					(num "17")
-					(name "RSV17")
+					(name "MB_RST_CTL")
 					(type "bidirectional")
 				)
 				(pin
 					(num "18")
-					(name "SDA_RSV")
+					(name "LC_TXD2")
 					(type "bidirectional")
 				)
 				(pin
 					(num "19")
-					(name "SCL_RSV")
+					(name "LC_RXD2")
 					(type "bidirectional")
 				)
 				(pin
@@ -7293,6 +7722,7 @@
 		(libpart
 			(lib "LowPriceCompass_Lib")
 			(part "MMC5983MA")
+			(description "MEMSIC 3-axis AMR magnetometer, LGA-16")
 			(fields
 				(field
 					(name "Reference") "U")
@@ -7304,8 +7734,7 @@
 					(name "Datasheet")
 				)
 				(field
-					(name "Description")
-				)
+					(name "Description") "MEMSIC 3-axis AMR magnetometer, LGA-16")
 			)
 			(pins
 				(pin
@@ -7387,6 +7816,117 @@
 					(num "16")
 					(name "SDA")
 					(type "bidirectional")
+				)
+			)
+		)
+		(libpart
+			(lib "LowPriceCompass_Lib")
+			(part "TJA1051T_3")
+			(description "High-Speed CAN Transceiver, VIO/NC universal SOIC-8")
+			(docs "http://www.nxp.com/docs/en/data-sheet/TJA1051.pdf")
+			(footprints
+				(fp "SOIC*3.9x4.9mm*P1.27mm*")
+			)
+			(fields
+				(field
+					(name "Reference") "U")
+				(field
+					(name "Value") "TJA1051T/3")
+				(field
+					(name "Footprint") "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+				(field
+					(name "Datasheet") "http://www.nxp.com/docs/en/data-sheet/TJA1051.pdf")
+				(field
+					(name "Description") "High-Speed CAN Transceiver, VIO/NC universal SOIC-8")
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "TXD")
+					(type "input")
+				)
+				(pin
+					(num "2")
+					(name "GND")
+					(type "power_in")
+				)
+				(pin
+					(num "3")
+					(name "VCC")
+					(type "power_in")
+				)
+				(pin
+					(num "4")
+					(name "RXD")
+					(type "output")
+				)
+				(pin
+					(num "5")
+					(name "VIO/NC")
+					(type "power_in")
+				)
+				(pin
+					(num "6")
+					(name "CANL")
+					(type "bidirectional")
+				)
+				(pin
+					(num "7")
+					(name "CANH")
+					(type "bidirectional")
+				)
+				(pin
+					(num "8")
+					(name "S")
+					(type "input")
+				)
+			)
+		)
+		(libpart
+			(lib "LowPriceCompass_Lib")
+			(part "XL7015E1")
+			(description "80V 0.8A Step-Down DC/DC Converter, TO-252-5L")
+			(docs "http://www.xlsemi.com/datasheet/XL7015%20datasheet-English.pdf")
+			(footprints
+				(fp "TO*252*5*TabPin3*")
+			)
+			(fields
+				(field
+					(name "Reference") "U")
+				(field
+					(name "Value") "XL7015E1")
+				(field
+					(name "Footprint") "Package_TO_SOT_SMD:TO-252-5_TabPin3")
+				(field
+					(name "Datasheet") "http://www.xlsemi.com/datasheet/XL7015%20datasheet-English.pdf")
+				(field
+					(name "Description") "80V 0.8A Step-Down DC/DC Converter, TO-252-5L")
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "VIN")
+					(type "power_in")
+				)
+				(pin
+					(num "2")
+					(name "SW")
+					(type "output")
+				)
+				(pin
+					(num "3")
+					(name "GND")
+					(type "power_in")
+				)
+				(pin
+					(num "4")
+					(name "FB")
+					(type "input")
+				)
+				(pin
+					(num "5")
+					(name "~{EN}")
+					(type "input")
 				)
 			)
 		)
@@ -7727,69 +8267,6 @@
 			)
 		)
 		(libpart
-			(lib "Regulator_Switching")
-			(part "XL1509-5.0")
-			(description "Buck DC/DC Converter, 2A, 5V Output Voltage, 7-40V Input Voltage")
-			(docs "https://datasheet.lcsc.com/lcsc/1809050422_XLSEMI-XL1509-5-0E1_C61063.pdf")
-			(footprints
-				(fp "SOIC*3.9x4.9mm*P1.27mm*")
-			)
-			(fields
-				(field
-					(name "Reference") "U")
-				(field
-					(name "Value") "XL1509-5.0")
-				(field
-					(name "Footprint") "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
-				(field
-					(name "Datasheet") "https://datasheet.lcsc.com/lcsc/1809050422_XLSEMI-XL1509-5-0E1_C61063.pdf")
-				(field
-					(name "Description") "Buck DC/DC Converter, 2A, 5V Output Voltage, 7-40V Input Voltage")
-			)
-			(pins
-				(pin
-					(num "1")
-					(name "VIN")
-					(type "power_in")
-				)
-				(pin
-					(num "2")
-					(name "OUT")
-					(type "power_out")
-				)
-				(pin
-					(num "3")
-					(name "FB")
-					(type "input")
-				)
-				(pin
-					(num "4")
-					(name "~{EN}")
-					(type "input")
-				)
-				(pin
-					(num "5")
-					(name "GND")
-					(type "power_in")
-				)
-				(pin
-					(num "6")
-					(name "GND")
-					(type "passive")
-				)
-				(pin
-					(num "7")
-					(name "GND")
-					(type "passive")
-				)
-				(pin
-					(num "8")
-					(name "GND")
-					(type "passive")
-				)
-			)
-		)
-		(libpart
 			(lib "Sensor_Motion")
 			(part "LSM6DS3")
 			(description "I2C/SPI, iNEMO inertial module: always-on 3D accelerometer and 3D gyroscope")
@@ -7932,10 +8409,6 @@
 			(uri "${KICAD10_SYMBOL_DIR}/Diode.kicad_sym")
 		)
 		(library
-			(logical "Interface_CAN_LIN")
-			(uri "${KICAD10_SYMBOL_DIR}/Interface_CAN_LIN.kicad_sym")
-		)
-		(library
 			(logical "Interface_UART")
 			(uri "${KICAD10_SYMBOL_DIR}/Interface_UART.kicad_sym")
 		)
@@ -7958,10 +8431,6 @@
 		(library
 			(logical "Regulator_Linear")
 			(uri "${KICAD10_SYMBOL_DIR}/Regulator_Linear.kicad_sym")
-		)
-		(library
-			(logical "Regulator_Switching")
-			(uri "${KICAD10_SYMBOL_DIR}/Regulator_Switching.kicad_sym")
 		)
 		(library
 			(logical "Sensor_Motion")
@@ -8268,14 +8737,98 @@
 				(pintype "passive")
 			)
 			(node
-				(ref "U6")
-				(pin "3")
-				(pinfunction "FB_3")
-				(pintype "input")
+				(ref "R25")
+				(pin "1")
+				(pintype "passive")
 			)
 		)
 		(net
 			(code "5")
+			(name "/ANT1_SMA")
+			(class "Default")
+			(node
+				(ref "J3")
+				(pin "1")
+				(pinfunction "In_1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R30")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "6")
+			(name "/ANT1_UFL")
+			(class "Default")
+			(node
+				(ref "J7")
+				(pin "1")
+				(pinfunction "In_1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R31")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "7")
+			(name "/ANT2_SMA")
+			(class "Default")
+			(node
+				(ref "J4")
+				(pin "1")
+				(pinfunction "In_1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R32")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "8")
+			(name "/ANT2_UFL")
+			(class "Default")
+			(node
+				(ref "J8")
+				(pin "1")
+				(pinfunction "In_1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R33")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "9")
+			(name "/BUCK_FB")
+			(class "Default")
+			(node
+				(ref "R25")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
+				(ref "R26")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "U6")
+				(pin "4")
+				(pinfunction "FB_4")
+				(pintype "input")
+			)
+		)
+		(net
+			(code "10")
 			(name "/BUCK_SW")
 			(class "Default")
 			(node
@@ -8293,12 +8846,12 @@
 			(node
 				(ref "U6")
 				(pin "2")
-				(pinfunction "OUT_2")
-				(pintype "power_out")
+				(pinfunction "SW_2")
+				(pintype "output")
 			)
 		)
 		(net
-			(code "6")
+			(code "11")
 			(name "/CAN_RX")
 			(class "Default")
 			(node
@@ -8315,7 +8868,7 @@
 			)
 		)
 		(net
-			(code "7")
+			(code "12")
 			(name "/CAN_TX")
 			(class "Default")
 			(node
@@ -8332,7 +8885,7 @@
 			)
 		)
 		(net
-			(code "8")
+			(code "13")
 			(name "/ESP_USBDM")
 			(class "Default")
 			(node
@@ -8348,7 +8901,7 @@
 			)
 		)
 		(net
-			(code "9")
+			(code "14")
 			(name "/ESP_USBDP")
 			(class "Default")
 			(node
@@ -8364,7 +8917,7 @@
 			)
 		)
 		(net
-			(code "10")
+			(code "15")
 			(name "/GND")
 			(class "Default")
 			(node
@@ -8626,6 +9179,11 @@
 				(pintype "passive")
 			)
 			(node
+				(ref "R26")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
 				(ref "R8")
 				(pin "2")
 				(pintype "passive")
@@ -8751,33 +9309,15 @@
 			)
 			(node
 				(ref "U6")
-				(pin "4")
-				(pinfunction "~{EN}_4")
-				(pintype "input")
-			)
-			(node
-				(ref "U6")
-				(pin "5")
-				(pinfunction "GND_5")
+				(pin "3")
+				(pinfunction "GND_3")
 				(pintype "power_in")
 			)
 			(node
 				(ref "U6")
-				(pin "6")
-				(pinfunction "GND_6")
-				(pintype "passive")
-			)
-			(node
-				(ref "U6")
-				(pin "7")
-				(pinfunction "GND_7")
-				(pintype "passive")
-			)
-			(node
-				(ref "U6")
-				(pin "8")
-				(pinfunction "GND_8")
-				(pintype "passive")
+				(pin "5")
+				(pinfunction "~{EN}_5")
+				(pintype "input")
 			)
 			(node
 				(ref "U7")
@@ -8799,7 +9339,7 @@
 			)
 		)
 		(net
-			(code "11")
+			(code "16")
 			(name "/GNSS1_BIAS")
 			(class "Default")
 			(node
@@ -8820,7 +9360,7 @@
 			)
 		)
 		(net
-			(code "12")
+			(code "17")
 			(name "/GNSS1_PPS")
 			(class "Default")
 			(node
@@ -8841,7 +9381,7 @@
 			)
 		)
 		(net
-			(code "13")
+			(code "18")
 			(name "/GNSS1_PPS_LC")
 			(class "Default")
 			(node
@@ -8857,7 +9397,7 @@
 			)
 		)
 		(net
-			(code "14")
+			(code "19")
 			(name "/GNSS1_PPS_TAU")
 			(class "Default")
 			(node
@@ -8873,21 +9413,9 @@
 			)
 		)
 		(net
-			(code "15")
+			(code "20")
 			(name "/GNSS1_RFIN")
 			(class "Default")
-			(node
-				(ref "J3")
-				(pin "1")
-				(pinfunction "In_1")
-				(pintype "passive")
-			)
-			(node
-				(ref "J7")
-				(pin "1")
-				(pinfunction "In_1")
-				(pintype "passive")
-			)
 			(node
 				(ref "L2")
 				(pin "2")
@@ -8895,14 +9423,24 @@
 				(pintype "passive")
 			)
 			(node
+				(ref "R30")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R31")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
 				(ref "U2")
 				(pin "11")
 				(pinfunction "RF_IN_11")
-				(pintype "input")
+				(pintype "passive")
 			)
 		)
 		(net
-			(code "16")
+			(code "21")
 			(name "/GNSS1_RX")
 			(class "Default")
 			(node
@@ -8919,23 +9457,7 @@
 			)
 		)
 		(net
-			(code "17")
-			(name "/GNSS1_RXD2")
-			(class "Default")
-			(node
-				(ref "R17")
-				(pin "2")
-				(pintype "passive")
-			)
-			(node
-				(ref "U2")
-				(pin "16")
-				(pinfunction "RXD2_MB_16")
-				(pintype "input")
-			)
-		)
-		(net
-			(code "18")
+			(code "22")
 			(name "/GNSS1_TX")
 			(class "Default")
 			(node
@@ -8952,23 +9474,7 @@
 			)
 		)
 		(net
-			(code "19")
-			(name "/GNSS1_TXD2")
-			(class "Default")
-			(node
-				(ref "R16")
-				(pin "1")
-				(pintype "passive")
-			)
-			(node
-				(ref "U2")
-				(pin "15")
-				(pinfunction "TXD2_MB_15")
-				(pintype "output")
-			)
-		)
-		(net
-			(code "20")
+			(code "23")
 			(name "/GNSS1_VDDRF")
 			(class "Default")
 			(node
@@ -8984,7 +9490,7 @@
 			)
 		)
 		(net
-			(code "21")
+			(code "24")
 			(name "/GNSS2_BIAS")
 			(class "Default")
 			(node
@@ -9005,7 +9511,49 @@
 			)
 		)
 		(net
-			(code "22")
+			(code "25")
+			(name "/GNSS2_MOD_RXD")
+			(class "Default")
+			(node
+				(ref "R16")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
+				(ref "R28")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
+				(ref "U3")
+				(pin "21")
+				(pinfunction "RXD1_21")
+				(pintype "input")
+			)
+		)
+		(net
+			(code "26")
+			(name "/GNSS2_MOD_TXD")
+			(class "Default")
+			(node
+				(ref "R17")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
+				(ref "R29")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
+				(ref "U3")
+				(pin "20")
+				(pinfunction "TXD1_20")
+				(pintype "output")
+			)
+		)
+		(net
+			(code "27")
 			(name "/GNSS2_PPS")
 			(class "Default")
 			(node
@@ -9026,7 +9574,7 @@
 			)
 		)
 		(net
-			(code "23")
+			(code "28")
 			(name "/GNSS2_PPS_LC")
 			(class "Default")
 			(node
@@ -9042,7 +9590,7 @@
 			)
 		)
 		(net
-			(code "24")
+			(code "29")
 			(name "/GNSS2_PPS_TAU")
 			(class "Default")
 			(node
@@ -9058,21 +9606,9 @@
 			)
 		)
 		(net
-			(code "25")
+			(code "30")
 			(name "/GNSS2_RFIN")
 			(class "Default")
-			(node
-				(ref "J4")
-				(pin "1")
-				(pinfunction "In_1")
-				(pintype "passive")
-			)
-			(node
-				(ref "J8")
-				(pin "1")
-				(pinfunction "In_1")
-				(pintype "passive")
-			)
 			(node
 				(ref "L3")
 				(pin "2")
@@ -9080,80 +9616,56 @@
 				(pintype "passive")
 			)
 			(node
+				(ref "R32")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R33")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
 				(ref "U3")
 				(pin "11")
 				(pinfunction "RF_IN_11")
-				(pintype "input")
+				(pintype "passive")
 			)
 		)
 		(net
-			(code "26")
+			(code "31")
 			(name "/GNSS2_RX")
 			(class "Default")
+			(node
+				(ref "R28")
+				(pin "1")
+				(pintype "passive")
+			)
 			(node
 				(ref "U1")
 				(pin "20")
 				(pinfunction "IO12_20")
 				(pintype "bidirectional")
 			)
-			(node
-				(ref "U3")
-				(pin "21")
-				(pinfunction "RXD1_21")
-				(pintype "input")
-			)
 		)
 		(net
-			(code "27")
-			(name "/GNSS2_RXD2")
-			(class "Default")
-			(node
-				(ref "R16")
-				(pin "2")
-				(pintype "passive")
-			)
-			(node
-				(ref "U3")
-				(pin "16")
-				(pinfunction "RXD2_MB_16")
-				(pintype "input")
-			)
-		)
-		(net
-			(code "28")
+			(code "32")
 			(name "/GNSS2_TX")
 			(class "Default")
+			(node
+				(ref "R29")
+				(pin "1")
+				(pintype "passive")
+			)
 			(node
 				(ref "U1")
 				(pin "21")
 				(pinfunction "IO13_21")
 				(pintype "bidirectional")
 			)
-			(node
-				(ref "U3")
-				(pin "20")
-				(pinfunction "TXD1_20")
-				(pintype "output")
-			)
 		)
 		(net
-			(code "29")
-			(name "/GNSS2_TXD2")
-			(class "Default")
-			(node
-				(ref "R17")
-				(pin "1")
-				(pintype "passive")
-			)
-			(node
-				(ref "U3")
-				(pin "15")
-				(pinfunction "TXD2_MB_15")
-				(pintype "output")
-			)
-		)
-		(net
-			(code "30")
+			(code "33")
 			(name "/GNSS2_VDDRF")
 			(class "Default")
 			(node
@@ -9169,7 +9681,7 @@
 			)
 		)
 		(net
-			(code "31")
+			(code "34")
 			(name "/I2C_SCL")
 			(class "Default")
 			(node
@@ -9203,7 +9715,7 @@
 			)
 		)
 		(net
-			(code "32")
+			(code "35")
 			(name "/I2C_SDA")
 			(class "Default")
 			(node
@@ -9237,7 +9749,7 @@
 			)
 		)
 		(net
-			(code "33")
+			(code "36")
 			(name "/IMU_INT1")
 			(class "Default")
 			(node
@@ -9260,7 +9772,7 @@
 			)
 		)
 		(net
-			(code "34")
+			(code "37")
 			(name "/IMU_SA0")
 			(class "Default")
 			(node
@@ -9282,7 +9794,7 @@
 			)
 		)
 		(net
-			(code "35")
+			(code "38")
 			(name "/ISO_5V")
 			(class "Default")
 			(node
@@ -9339,6 +9851,12 @@
 				(pintype "power_in")
 			)
 			(node
+				(ref "U11")
+				(pin "5")
+				(pinfunction "VIO/NC_5")
+				(pintype "power_in")
+			)
+			(node
 				(ref "U12")
 				(pin "1")
 				(pinfunction "VCC_1")
@@ -9352,7 +9870,7 @@
 			)
 		)
 		(net
-			(code "36")
+			(code "39")
 			(name "/ISO_422_RX")
 			(class "Default")
 			(node
@@ -9369,7 +9887,7 @@
 			)
 		)
 		(net
-			(code "37")
+			(code "40")
 			(name "/ISO_422_TX")
 			(class "Default")
 			(node
@@ -9386,7 +9904,7 @@
 			)
 		)
 		(net
-			(code "38")
+			(code "41")
 			(name "/ISO_CAN_RX")
 			(class "Default")
 			(node
@@ -9403,7 +9921,7 @@
 			)
 		)
 		(net
-			(code "39")
+			(code "42")
 			(name "/ISO_CAN_TX")
 			(class "Default")
 			(node
@@ -9420,7 +9938,7 @@
 			)
 		)
 		(net
-			(code "40")
+			(code "43")
 			(name "/ISO_GND")
 			(class "Default")
 			(node
@@ -9530,7 +10048,71 @@
 			)
 		)
 		(net
-			(code "41")
+			(code "44")
+			(name "/LC_MB_RST")
+			(class "Default")
+			(node
+				(ref "R27")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "U2")
+				(pin "17")
+				(pinfunction "MB_RST_CTL_17")
+				(pintype "bidirectional")
+			)
+		)
+		(net
+			(code "45")
+			(name "/LC_MB_RXD2")
+			(class "Default")
+			(node
+				(ref "R17")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "U2")
+				(pin "19")
+				(pinfunction "LC_RXD2_19")
+				(pintype "bidirectional")
+			)
+		)
+		(net
+			(code "46")
+			(name "/LC_MB_TXD2")
+			(class "Default")
+			(node
+				(ref "R16")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "U2")
+				(pin "18")
+				(pinfunction "LC_TXD2_18")
+				(pintype "bidirectional")
+			)
+		)
+		(net
+			(code "47")
+			(name "/LC_SLV_RST")
+			(class "Default")
+			(node
+				(ref "R27")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
+				(ref "U3")
+				(pin "8")
+				(pinfunction "~{RESET}_8")
+				(pintype "bidirectional")
+			)
+		)
+		(net
+			(code "48")
 			(name "/LED_HDG_A")
 			(class "Default")
 			(node
@@ -9546,7 +10128,7 @@
 			)
 		)
 		(net
-			(code "42")
+			(code "49")
 			(name "/LED_HDG_IO")
 			(class "Default")
 			(node
@@ -9562,7 +10144,7 @@
 			)
 		)
 		(net
-			(code "43")
+			(code "50")
 			(name "/LED_PWR_A")
 			(class "Default")
 			(node
@@ -9578,7 +10160,7 @@
 			)
 		)
 		(net
-			(code "44")
+			(code "51")
 			(name "/LED_RTK_A")
 			(class "Default")
 			(node
@@ -9594,7 +10176,7 @@
 			)
 		)
 		(net
-			(code "45")
+			(code "52")
 			(name "/LED_RTK_IO")
 			(class "Default")
 			(node
@@ -9610,7 +10192,7 @@
 			)
 		)
 		(net
-			(code "46")
+			(code "53")
 			(name "/MAG_CAP")
 			(class "Default")
 			(node
@@ -9626,7 +10208,7 @@
 			)
 		)
 		(net
-			(code "47")
+			(code "54")
 			(name "/MAG_INT")
 			(class "Default")
 			(node
@@ -9643,7 +10225,7 @@
 			)
 		)
 		(net
-			(code "48")
+			(code "55")
 			(name "/MCU_BOOT")
 			(class "Default")
 			(node
@@ -9665,7 +10247,7 @@
 			)
 		)
 		(net
-			(code "49")
+			(code "56")
 			(name "/MCU_EN")
 			(class "Default")
 			(node
@@ -9692,7 +10274,7 @@
 			)
 		)
 		(net
-			(code "50")
+			(code "57")
 			(name "/N2K_CANH")
 			(class "Default")
 			(node
@@ -9721,7 +10303,7 @@
 			)
 		)
 		(net
-			(code "51")
+			(code "58")
 			(name "/N2K_CANL")
 			(class "Default")
 			(node
@@ -9749,7 +10331,7 @@
 			)
 		)
 		(net
-			(code "52")
+			(code "59")
 			(name "/N2K_NET_S")
 			(class "Default")
 			(node
@@ -9765,7 +10347,7 @@
 			)
 		)
 		(net
-			(code "53")
+			(code "60")
 			(name "/N2K_SHIELD")
 			(class "Default")
 			(node
@@ -9781,7 +10363,7 @@
 			)
 		)
 		(net
-			(code "54")
+			(code "61")
 			(name "/N2K_TERM_MID")
 			(class "Default")
 			(node
@@ -9797,7 +10379,7 @@
 			)
 		)
 		(net
-			(code "55")
+			(code "62")
 			(name "/NMEA0183_RX")
 			(class "Default")
 			(node
@@ -9814,7 +10396,7 @@
 			)
 		)
 		(net
-			(code "56")
+			(code "63")
 			(name "/NMEA0183_TX")
 			(class "Default")
 			(node
@@ -9831,7 +10413,7 @@
 			)
 		)
 		(net
-			(code "57")
+			(code "64")
 			(name "/RS422_RXN")
 			(class "Default")
 			(node
@@ -9853,7 +10435,7 @@
 			)
 		)
 		(net
-			(code "58")
+			(code "65")
 			(name "/RS422_RXP")
 			(class "Default")
 			(node
@@ -9875,7 +10457,7 @@
 			)
 		)
 		(net
-			(code "59")
+			(code "66")
 			(name "/RS422_TXN")
 			(class "Default")
 			(node
@@ -9898,7 +10480,7 @@
 			)
 		)
 		(net
-			(code "60")
+			(code "67")
 			(name "/RS422_TXP")
 			(class "Default")
 			(node
@@ -9921,7 +10503,7 @@
 			)
 		)
 		(net
-			(code "61")
+			(code "68")
 			(name "/SENS_RST")
 			(class "Default")
 			(node
@@ -9938,7 +10520,7 @@
 			)
 		)
 		(net
-			(code "62")
+			(code "69")
 			(name "/UART0_RX")
 			(class "Default")
 			(node
@@ -9955,7 +10537,7 @@
 			)
 		)
 		(net
-			(code "63")
+			(code "70")
 			(name "/UART0_TX")
 			(class "Default")
 			(node
@@ -9972,7 +10554,7 @@
 			)
 		)
 		(net
-			(code "64")
+			(code "71")
 			(name "/USB_CC1")
 			(class "Default")
 			(node
@@ -9988,7 +10570,7 @@
 			)
 		)
 		(net
-			(code "65")
+			(code "72")
 			(name "/USB_CC2")
 			(class "Default")
 			(node
@@ -10004,7 +10586,7 @@
 			)
 		)
 		(net
-			(code "66")
+			(code "73")
 			(name "/USB_DM_CON")
 			(class "Default")
 			(node
@@ -10026,7 +10608,7 @@
 			)
 		)
 		(net
-			(code "67")
+			(code "74")
 			(name "/USB_DP_CON")
 			(class "Default")
 			(node
@@ -10048,7 +10630,7 @@
 			)
 		)
 		(net
-			(code "68")
+			(code "75")
 			(name "/VBUS_USB")
 			(class "Default")
 			(node
@@ -10088,7 +10670,7 @@
 			)
 		)
 		(net
-			(code "69")
+			(code "76")
 			(name "/VIN_ADC")
 			(class "Default")
 			(node
@@ -10108,13 +10690,13 @@
 			)
 			(node
 				(ref "U1")
-				(pin "31")
-				(pinfunction "IO38_31")
+				(pin "12")
+				(pinfunction "IO8_12")
 				(pintype "bidirectional")
 			)
 		)
 		(net
-			(code "70")
+			(code "77")
 			(name "/VIN_FUSED")
 			(class "Default")
 			(node
@@ -10136,7 +10718,7 @@
 			)
 		)
 		(net
-			(code "71")
+			(code "78")
 			(name "/VIN_PROT")
 			(class "Default")
 			(node
@@ -10168,7 +10750,7 @@
 			)
 		)
 		(net
-			(code "72")
+			(code "79")
 			(name "/VIN_RAW")
 			(class "Default")
 			(node
@@ -10184,7 +10766,7 @@
 			)
 		)
 		(net
-			(code "73")
+			(code "80")
 			(name "unconnected-(J2-SBU1-PadA8)")
 			(class "Default")
 			(node
@@ -10195,7 +10777,7 @@
 			)
 		)
 		(net
-			(code "74")
+			(code "81")
 			(name "unconnected-(J2-SBU2-PadB8)")
 			(class "Default")
 			(node
@@ -10206,7 +10788,7 @@
 			)
 		)
 		(net
-			(code "75")
+			(code "82")
 			(name "unconnected-(U1-IO3-Pad15)")
 			(class "Default")
 			(node
@@ -10217,18 +10799,7 @@
 			)
 		)
 		(net
-			(code "76")
-			(name "unconnected-(U1-IO8-Pad12)")
-			(class "Default")
-			(node
-				(ref "U1")
-				(pin "12")
-				(pinfunction "IO8_12")
-				(pintype "bidirectional+no_connect")
-			)
-		)
-		(net
-			(code "77")
+			(code "83")
 			(name "unconnected-(U1-IO16-Pad9)")
 			(class "Default")
 			(node
@@ -10239,7 +10810,7 @@
 			)
 		)
 		(net
-			(code "78")
+			(code "84")
 			(name "unconnected-(U1-IO17-Pad10)")
 			(class "Default")
 			(node
@@ -10250,7 +10821,7 @@
 			)
 		)
 		(net
-			(code "79")
+			(code "85")
 			(name "unconnected-(U1-IO18-Pad11)")
 			(class "Default")
 			(node
@@ -10261,7 +10832,7 @@
 			)
 		)
 		(net
-			(code "80")
+			(code "86")
 			(name "unconnected-(U1-IO21-Pad23)")
 			(class "Default")
 			(node
@@ -10272,7 +10843,7 @@
 			)
 		)
 		(net
-			(code "81")
+			(code "87")
 			(name "unconnected-(U1-IO35-Pad28)")
 			(class "Default")
 			(node
@@ -10283,7 +10854,7 @@
 			)
 		)
 		(net
-			(code "82")
+			(code "88")
 			(name "unconnected-(U1-IO36-Pad29)")
 			(class "Default")
 			(node
@@ -10294,7 +10865,7 @@
 			)
 		)
 		(net
-			(code "83")
+			(code "89")
 			(name "unconnected-(U1-IO37-Pad30)")
 			(class "Default")
 			(node
@@ -10305,7 +10876,18 @@
 			)
 		)
 		(net
-			(code "84")
+			(code "90")
+			(name "unconnected-(U1-IO38-Pad31)")
+			(class "Default")
+			(node
+				(ref "U1")
+				(pin "31")
+				(pinfunction "IO38_31")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "91")
 			(name "unconnected-(U1-IO45-Pad26)")
 			(class "Default")
 			(node
@@ -10316,7 +10898,7 @@
 			)
 		)
 		(net
-			(code "85")
+			(code "92")
 			(name "unconnected-(U1-IO46-Pad16)")
 			(class "Default")
 			(node
@@ -10327,7 +10909,7 @@
 			)
 		)
 		(net
-			(code "86")
+			(code "93")
 			(name "unconnected-(U1-IO47-Pad24)")
 			(class "Default")
 			(node
@@ -10338,7 +10920,7 @@
 			)
 		)
 		(net
-			(code "87")
+			(code "94")
 			(name "unconnected-(U1-IO48-Pad25)")
 			(class "Default")
 			(node
@@ -10349,7 +10931,7 @@
 			)
 		)
 		(net
-			(code "88")
+			(code "95")
 			(name "unconnected-(U2-D_SEL1-Pad5)")
 			(class "Default")
 			(node
@@ -10360,7 +10942,7 @@
 			)
 		)
 		(net
-			(code "89")
+			(code "96")
 			(name "unconnected-(U2-D_SEL2-Pad6)")
 			(class "Default")
 			(node
@@ -10371,7 +10953,7 @@
 			)
 		)
 		(net
-			(code "90")
+			(code "97")
 			(name "unconnected-(U2-EXTINT-Pad4)")
 			(class "Default")
 			(node
@@ -10382,7 +10964,7 @@
 			)
 		)
 		(net
-			(code "91")
+			(code "98")
 			(name "unconnected-(U2-FWD_RSV-Pad2)")
 			(class "Default")
 			(node
@@ -10393,7 +10975,7 @@
 			)
 		)
 		(net
-			(code "92")
+			(code "99")
 			(name "unconnected-(U2-LNA_EN-Pad14)")
 			(class "Default")
 			(node
@@ -10404,40 +10986,29 @@
 			)
 		)
 		(net
-			(code "93")
-			(name "unconnected-(U2-RSV17-Pad17)")
+			(code "100")
+			(name "unconnected-(U2-RSV15-Pad15)")
 			(class "Default")
 			(node
 				(ref "U2")
-				(pin "17")
-				(pinfunction "RSV17_17")
+				(pin "15")
+				(pinfunction "RSV15_15")
 				(pintype "bidirectional+no_connect")
 			)
 		)
 		(net
-			(code "94")
-			(name "unconnected-(U2-SCL_RSV-Pad19)")
+			(code "101")
+			(name "unconnected-(U2-RSV16-Pad16)")
 			(class "Default")
 			(node
 				(ref "U2")
-				(pin "19")
-				(pinfunction "SCL_RSV_19")
+				(pin "16")
+				(pinfunction "RSV16_16")
 				(pintype "bidirectional+no_connect")
 			)
 		)
 		(net
-			(code "95")
-			(name "unconnected-(U2-SDA_RSV-Pad18)")
-			(class "Default")
-			(node
-				(ref "U2")
-				(pin "18")
-				(pinfunction "SDA_RSV_18")
-				(pintype "bidirectional+no_connect")
-			)
-		)
-		(net
-			(code "96")
+			(code "102")
 			(name "unconnected-(U2-WAKEUP-Pad1)")
 			(class "Default")
 			(node
@@ -10448,18 +11019,18 @@
 			)
 		)
 		(net
-			(code "97")
+			(code "103")
 			(name "unconnected-(U2-~{RESET}-Pad8)")
 			(class "Default")
 			(node
 				(ref "U2")
 				(pin "8")
 				(pinfunction "~{RESET}_8")
-				(pintype "input+no_connect")
+				(pintype "bidirectional+no_connect")
 			)
 		)
 		(net
-			(code "98")
+			(code "104")
 			(name "unconnected-(U3-D_SEL1-Pad5)")
 			(class "Default")
 			(node
@@ -10470,7 +11041,7 @@
 			)
 		)
 		(net
-			(code "99")
+			(code "105")
 			(name "unconnected-(U3-D_SEL2-Pad6)")
 			(class "Default")
 			(node
@@ -10481,7 +11052,7 @@
 			)
 		)
 		(net
-			(code "100")
+			(code "106")
 			(name "unconnected-(U3-EXTINT-Pad4)")
 			(class "Default")
 			(node
@@ -10492,7 +11063,7 @@
 			)
 		)
 		(net
-			(code "101")
+			(code "107")
 			(name "unconnected-(U3-FWD_RSV-Pad2)")
 			(class "Default")
 			(node
@@ -10503,7 +11074,29 @@
 			)
 		)
 		(net
-			(code "102")
+			(code "108")
+			(name "unconnected-(U3-LC_RXD2-Pad19)")
+			(class "Default")
+			(node
+				(ref "U3")
+				(pin "19")
+				(pinfunction "LC_RXD2_19")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "109")
+			(name "unconnected-(U3-LC_TXD2-Pad18)")
+			(class "Default")
+			(node
+				(ref "U3")
+				(pin "18")
+				(pinfunction "LC_TXD2_18")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "110")
 			(name "unconnected-(U3-LNA_EN-Pad14)")
 			(class "Default")
 			(node
@@ -10514,40 +11107,40 @@
 			)
 		)
 		(net
-			(code "103")
-			(name "unconnected-(U3-RSV17-Pad17)")
+			(code "111")
+			(name "unconnected-(U3-MB_RST_CTL-Pad17)")
 			(class "Default")
 			(node
 				(ref "U3")
 				(pin "17")
-				(pinfunction "RSV17_17")
+				(pinfunction "MB_RST_CTL_17")
 				(pintype "bidirectional+no_connect")
 			)
 		)
 		(net
-			(code "104")
-			(name "unconnected-(U3-SCL_RSV-Pad19)")
+			(code "112")
+			(name "unconnected-(U3-RSV15-Pad15)")
 			(class "Default")
 			(node
 				(ref "U3")
-				(pin "19")
-				(pinfunction "SCL_RSV_19")
+				(pin "15")
+				(pinfunction "RSV15_15")
 				(pintype "bidirectional+no_connect")
 			)
 		)
 		(net
-			(code "105")
-			(name "unconnected-(U3-SDA_RSV-Pad18)")
+			(code "113")
+			(name "unconnected-(U3-RSV16-Pad16)")
 			(class "Default")
 			(node
 				(ref "U3")
-				(pin "18")
-				(pinfunction "SDA_RSV_18")
+				(pin "16")
+				(pinfunction "RSV16_16")
 				(pintype "bidirectional+no_connect")
 			)
 		)
 		(net
-			(code "106")
+			(code "114")
 			(name "unconnected-(U3-WAKEUP-Pad1)")
 			(class "Default")
 			(node
@@ -10558,18 +11151,7 @@
 			)
 		)
 		(net
-			(code "107")
-			(name "unconnected-(U3-~{RESET}-Pad8)")
-			(class "Default")
-			(node
-				(ref "U3")
-				(pin "8")
-				(pinfunction "~{RESET}_8")
-				(pintype "input+no_connect")
-			)
-		)
-		(net
-			(code "108")
+			(code "115")
 			(name "unconnected-(U4-INT2-Pad9)")
 			(class "Default")
 			(node
@@ -10580,7 +11162,7 @@
 			)
 		)
 		(net
-			(code "109")
+			(code "116")
 			(name "unconnected-(U4-NC-Pad10)")
 			(class "Default")
 			(node
@@ -10591,7 +11173,7 @@
 			)
 		)
 		(net
-			(code "110")
+			(code "117")
 			(name "unconnected-(U4-NC-Pad11)")
 			(class "Default")
 			(node
@@ -10602,7 +11184,7 @@
 			)
 		)
 		(net
-			(code "111")
+			(code "118")
 			(name "unconnected-(U5-NC3-Pad3)")
 			(class "Default")
 			(node
@@ -10613,7 +11195,7 @@
 			)
 		)
 		(net
-			(code "112")
+			(code "119")
 			(name "unconnected-(U5-NC6-Pad6)")
 			(class "Default")
 			(node
@@ -10624,7 +11206,7 @@
 			)
 		)
 		(net
-			(code "113")
+			(code "120")
 			(name "unconnected-(U5-NC7-Pad7)")
 			(class "Default")
 			(node
@@ -10635,7 +11217,7 @@
 			)
 		)
 		(net
-			(code "114")
+			(code "121")
 			(name "unconnected-(U5-NC8-Pad8)")
 			(class "Default")
 			(node
@@ -10646,7 +11228,7 @@
 			)
 		)
 		(net
-			(code "115")
+			(code "122")
 			(name "unconnected-(U5-NC12-Pad12)")
 			(class "Default")
 			(node
@@ -10657,7 +11239,7 @@
 			)
 		)
 		(net
-			(code "116")
+			(code "123")
 			(name "unconnected-(U5-NC14-Pad14)")
 			(class "Default")
 			(node
@@ -10668,7 +11250,7 @@
 			)
 		)
 		(net
-			(code "117")
+			(code "124")
 			(name "unconnected-(U5-SDO-Pad5)")
 			(class "Default")
 			(node
@@ -10679,24 +11261,13 @@
 			)
 		)
 		(net
-			(code "118")
+			(code "125")
 			(name "unconnected-(U8-NC-Pad4)")
 			(class "Default")
 			(node
 				(ref "U8")
 				(pin "4")
 				(pinfunction "NC_4")
-				(pintype "no_connect")
-			)
-		)
-		(net
-			(code "119")
-			(name "unconnected-(U11-NC-Pad5)")
-			(class "Default")
-			(node
-				(ref "U11")
-				(pin "5")
-				(pinfunction "NC_5")
 				(pintype "no_connect")
 			)
 		)

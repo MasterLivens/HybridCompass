@@ -1,0 +1,407 @@
+/**
+ * hd_proto.c — TAU1201 / HD8040D binary protocol codec.
+ * See hd_proto.h and FIRMWARE_SPEC.md §3 before changing anything here.
+ */
+#include <string.h>
+
+#include "hd_proto.h"
+#include "hc_types.h"
+#include "esp_timer.h"
+
+/* ---------------------------------------------------------------- little-endian load helpers
+ * Xtensa's FPU cannot do unaligned float/double loads, so every multi-byte
+ * field is copied through memcpy (the compiler folds it into byte loads). */
+static inline uint16_t ld_u16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
+static inline uint32_t ld_u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static inline int16_t  ld_i16(const uint8_t *p) { int16_t  v; memcpy(&v, p, 2); return v; }
+static inline int32_t  ld_i32(const uint8_t *p) { int32_t  v; memcpy(&v, p, 4); return v; }
+static inline float    ld_f32(const uint8_t *p) { float    v; memcpy(&v, p, 4); return v; }
+static inline double   ld_f64(const uint8_t *p) { double   v; memcpy(&v, p, 8); return v; }
+
+/* ------------------------------------------------------------------ checksum */
+void hd_fletcher8(const uint8_t *body, size_t n, uint8_t *cka, uint8_t *ckb)
+{
+    uint8_t a = 0, b = 0;
+    for (size_t i = 0; i < n; i++) {
+        a = (uint8_t)(a + body[i]);
+        b = (uint8_t)(b + a);
+    }
+    *cka = a;
+    *ckb = b;
+}
+
+/* ------------------------------------------------------------------ builders */
+size_t hd_build(uint8_t *out, size_t out_cap, uint8_t cls, uint8_t id,
+                const uint8_t *payload, size_t payload_len)
+{
+    const size_t total = 6u + payload_len + 2u;
+    if (!out || out_cap < total || payload_len > 0xFFFFu) {
+        return 0;
+    }
+    out[0] = HD_SYNC1;
+    out[1] = HD_SYNC2;
+    out[2] = cls;
+    out[3] = id;
+    out[4] = (uint8_t)(payload_len & 0xFF);
+    out[5] = (uint8_t)(payload_len >> 8);
+    if (payload_len && payload) {
+        memcpy(&out[6], payload, payload_len);
+    }
+    uint8_t a, b;
+    hd_fletcher8(&out[2], 4u + payload_len, &a, &b);
+    out[6 + payload_len] = a;
+    out[7 + payload_len] = b;
+    return total;
+}
+
+/* -------------------------------------------------------------------- parser */
+enum {
+    ST_SYNC1 = 0,
+    ST_SYNC2,
+    ST_CLS,
+    ST_ID,
+    ST_LEN_LO,
+    ST_LEN_HI,
+    ST_PAYLOAD,
+    ST_CKA,
+    ST_CKB,
+};
+
+void hd_rx_init(hd_rx_t *rx, uint8_t *payload_store, uint16_t store_cap)
+{
+    memset(rx, 0, sizeof(*rx));
+    rx->pay     = payload_store;
+    rx->pay_cap = store_cap;
+    rx->state   = ST_SYNC1;
+}
+
+bool hd_rx_byte(hd_rx_t *rx, uint8_t b, hd_msg_t *out)
+{
+    rx->n_bytes++;
+    switch (rx->state) {
+    case ST_SYNC1:
+        if (b == HD_SYNC1) { rx->state = ST_SYNC2; }
+        break;
+    case ST_SYNC2:
+        if (b == HD_SYNC2) { rx->state = ST_CLS; }
+        else if (b == HD_SYNC1) { /* stay: F1 F1 D9 resync */ }
+        else { rx->state = ST_SYNC1; }
+        break;
+    case ST_CLS:
+        rx->cls = b; rx->cka = b; rx->ckb = b; rx->state = ST_ID;
+        break;
+    case ST_ID:
+        rx->id = b; rx->cka = (uint8_t)(rx->cka + b); rx->ckb = (uint8_t)(rx->ckb + rx->cka);
+        rx->state = ST_LEN_LO;
+        break;
+    case ST_LEN_LO:
+        rx->len_lo = b;
+        rx->cka = (uint8_t)(rx->cka + b); rx->ckb = (uint8_t)(rx->ckb + rx->cka);
+        rx->state = ST_LEN_HI;
+        break;
+    case ST_LEN_HI:
+        rx->cka = (uint8_t)(rx->cka + b); rx->ckb = (uint8_t)(rx->ckb + rx->cka);
+        rx->len = (uint16_t)(rx->len_lo | ((uint16_t)b << 8));
+        if (rx->len > rx->pay_cap) {           /* implausible / corrupt length */
+            rx->n_lenerr++;
+            rx->state = ST_SYNC1;
+            break;
+        }
+        rx->idx = 0;
+        rx->state = (rx->len == 0) ? ST_CKA : ST_PAYLOAD;
+        break;
+    case ST_PAYLOAD:
+        rx->pay[rx->idx++] = b;
+        rx->cka = (uint8_t)(rx->cka + b); rx->ckb = (uint8_t)(rx->ckb + rx->cka);
+        if (rx->idx >= rx->len) { rx->state = ST_CKA; }
+        break;
+    case ST_CKA:
+        if (b != rx->cka) { rx->n_ckerr++; rx->state = ST_SYNC1; break; }
+        rx->state = ST_CKB;
+        break;
+    case ST_CKB:
+        rx->state = ST_SYNC1;
+        if (b != rx->ckb) { rx->n_ckerr++; break; }
+        rx->n_ok++;
+        rx->last_ok_us = esp_timer_get_time();
+        if (out) {
+            out->cls = rx->cls;
+            out->id  = rx->id;
+            out->len = rx->len;
+            out->pay = rx->pay;
+            return true;
+        }
+        break;
+    default:
+        rx->state = ST_SYNC1;
+        break;
+    }
+    return false;
+}
+
+/* ----------------------------------------------------------- message decoders */
+/**
+ * SPEC §3.3 says the raw block is 260 + N x 48 bytes, and the firmware used to
+ * assume exactly that.  Real HD8040D firmware disagrees: outdoors the payload
+ * came back as 2034 B (ANT1) and 2042 B (ANT2) - neither is 260 + k*48 (their
+ * difference, 8 B, is smaller than one record, so the *header itself* grows with
+ * the channel count).  Rather than lose the carrier-phase observables, the
+ * layout is fitted from the payload: candidate strides are tried, the header is
+ * the only offset that divides the frame exactly, and the winner is the one
+ * whose records actually look like tracking channels (PRN range, code/cycle
+ * fractions inside [0,1)) together with a whole-second t_epoch.
+ *
+ * The SPEC layout is preferred whenever it fits and the records look sane, so a
+ * TAU1201 with the documented 260 + N*48 framing is parsed unchanged.
+ */
+static const uint16_t s_rawx_strides[] = { 48, 40, 36, 32, 28, 24, 56, 64, 72, 80 };
+
+static bool rawx_epoch_ok(double t)
+{
+    /* Not an integer second on this firmware: observed epochs are 629.100 s and
+     * 636.100 s, i.e. a 0.1 s grid.  What matters is that both receivers print
+     * the identical value, which is what hc_gnss_pair() matches on. */
+    if (!(t > 0.0)) {
+        return false;
+    }
+    const bool range = (t < 604801.0) || (t > 1.0e9 && t < 2.0e9);
+    return range && fabs(t * 10.0 - floor(t * 10.0 + 0.5)) < 0.05;
+}
+
+/* One record slot, judged only on values that cannot be faked by noise. */
+static bool rawx_rec_ok(const uint8_t *r, uint16_t stride)
+{
+    (void)stride;
+    const uint16_t sv   = ld_u16(&r[0]);
+    const float cf      = ld_f32(&r[8]);
+    const float ph      = ld_f32(&r[12]);
+    if (sv == 0 || sv > 255) {
+        return false;
+    }
+    if (!(cf >= 0.0f && cf < 1.0f)) {
+        return false;
+    }
+    if (!(ph > -1.001f && ph < 1.001f)) {
+        return false;
+    }
+    return true;
+}
+
+/* SPEC §3.3 keeps a fixed-size channel array, so unused slots are all-zero. */
+static bool rawx_rec_zero(const uint8_t *r, uint16_t stride)
+{
+    for (uint16_t i = 0; i < stride; i++) {
+        if (r[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool hd_rawx_fit(const hd_msg_t *m, hd_rawx_layout_t *out)
+{
+    if (!m || !out || m->len < 24) {
+        if (out) { memset(out, 0, sizeof *out); }
+        return false;
+    }
+    hd_rawx_layout_t best;
+    memset(&best, 0, sizeof best);
+
+    for (unsigned s = 0; s < sizeof s_rawx_strides / sizeof s_rawx_strides[0]; s++) {
+        const uint16_t stride = s_rawx_strides[s];
+        for (int n = 1; n * stride + 24 <= (int)m->len; n++) {
+            const uint16_t hdr = (uint16_t)(m->len - n * stride);
+            if (hdr < HD_RAWX_HDR_MIN_BYTES || hdr > 600) {
+                continue;
+            }
+            /* Judge every slot: a plausible channel counts for, a zero-filled
+             * (unused) slot is neutral, an implausible one is a hard strike. */
+            int plaus = 0, bad = 0;
+            for (int i = 0; i < n; i++) {
+                const uint8_t *r = &m->pay[hdr + i * stride];
+                if (rawx_rec_ok(r, stride)) {
+                    plaus++;
+                } else if (!rawx_rec_zero(r, stride)) {
+                    bad++;
+                }
+            }
+            if (plaus == 0 || bad * 4 > n) {      /* need >= 1 real channel and <= 25 % junk */
+                continue;
+            }
+            hd_rawx_layout_t c = { hdr, stride, n, plaus, false };
+            c.spec = (hdr == HD_RAWX_HDR_BYTES && stride == HD_RAWX_REC_BYTES);
+            /* score: SPEC layout first, then more plausible channels, fewer junk
+             * slots, and a header closer to the documented 260 B. */
+            const int cs = (c.spec ? 1000000 : 0) + c.good * 1000 - bad * 4000 -
+                           (int)abs((int)c.hdr - HD_RAWX_HDR_BYTES);
+            const int bs = (best.spec ? 1000000 : 0) + best.good * 1000 -
+                           (best.n ? 4000 * (best.n - best.good) : 0) -
+                           (int)abs((int)best.hdr - HD_RAWX_HDR_BYTES);
+            if (best.n == 0 || cs > bs) {
+                best = c;
+            }
+        }
+    }
+
+    if (best.n == 0) {
+        /* No record layout fits.  A short frame is normal while the receiver
+         * tracks nothing, and its header fields are still readable. */
+        memset(out, 0, sizeof *out);
+        return rawx_epoch_ok(ld_f64(&m->pay[0]));
+    }
+    *out = best;
+    return true;
+}
+
+uint16_t hd_rawx_header_len(const hd_msg_t *m)
+{
+    hd_rawx_layout_t l;
+    if (!hd_rawx_fit(m, &l)) {
+        return 0;
+    }
+    return l.hdr;
+}
+
+bool hd_parse_rawx(const hd_msg_t *m, double *t_epoch, double *t_rx,
+                   hd_rawx_rec_t *recs, int max_recs, int *out_n)
+{
+    if (!m || m->len < 24 || !recs || max_recs <= 0) {
+        return false;
+    }
+    hd_rawx_layout_t lay;
+    const bool fitted = hd_rawx_fit(m, &lay);
+    if (!fitted || lay.n == 0) {
+        if (t_epoch) { *t_epoch = ld_f64(&m->pay[0]); }
+        if (t_rx)    { *t_rx    = ld_f64(&m->pay[16]); }
+        if (out_n)   { *out_n = 0; }
+        return fitted || m->len >= 24;
+    }
+    const int nn = (lay.n > max_recs) ? max_recs : lay.n;
+
+    if (t_epoch) { *t_epoch = ld_f64(&m->pay[0]); }
+    if (t_rx)    { *t_rx    = ld_f64(&m->pay[16]); }
+
+    for (int i = 0; i < nn; i++) {
+        /* Records shorter than 48 B cannot hold the two doubles; parse only the
+         * fields that exist and leave the rest at zero. */
+        const uint8_t *r = &m->pay[lay.hdr + i * lay.stride];
+        recs[i].sv        = ld_u16(&r[0]);
+        recs[i].sig       = ld_u16(&r[2]);
+        recs[i].code_frac = ld_f32(&r[8]);
+        recs[i].carr_frac = ld_f32(&r[12]);
+        recs[i].h4        = 0;
+        recs[i].bit_rate  = 0;
+        recs[i].nco_carr  = 0.0;
+        recs[i].nco_code  = 0.0;
+        recs[i].lock      = 0;
+        recs[i].snr       = 0;
+        if (lay.stride >= HD_RAWX_REC_BYTES) {
+            recs[i].h4        = ld_i16(&r[4]);
+            recs[i].bit_rate  = ld_i16(&r[6]);
+            recs[i].nco_carr  = ld_f64(&r[16]);
+            recs[i].nco_code  = ld_f64(&r[24]);
+            recs[i].lock      = r[45];
+            recs[i].snr       = (uint8_t)(ld_u16(&r[46]) & 0xFF);
+        }
+    }
+    if (out_n) { *out_n = nn; }
+    return true;
+}
+
+bool hd_parse_svinfo(const hd_msg_t *m, uint32_t *iTOW,
+                     hd_svinfo_rec_t *recs, int max_recs, int *out_n)
+{
+    if (!m || m->len < HD_SVINFO_HDR_BYTES || !recs || max_recs <= 0) {
+        return false;
+    }
+    const uint32_t nch = ld_u32(&m->pay[4]);
+    const int avail = (int)((m->len - HD_SVINFO_HDR_BYTES) / HD_SVINFO_REC_BYTES);
+    if (iTOW) { *iTOW = ld_u32(&m->pay[0]); }
+    if (nch == 0 || avail <= 0) {
+        /* Valid 1 Hz epoch with nothing tracked (antenna open / cold start). */
+        if (out_n) { *out_n = 0; }
+        return true;
+    }
+    const int n = ((int)nch > avail) ? avail : (int)nch;
+    const int nn = (n > max_recs) ? max_recs : n;
+
+    for (int i = 0; i < nn; i++) {
+        const uint8_t *r = &m->pay[HD_SVINFO_HDR_BYTES + i * HD_SVINFO_REC_BYTES];
+        recs[i].svid       = ld_u16(&r[0]);
+        recs[i].health     = r[2];
+        recs[i].usable     = r[3];
+        recs[i].cno        = r[4];
+        recs[i].elev       = (int8_t)r[5];
+        recs[i].azim       = ld_i16(&r[6]);
+        recs[i].prr_cm     = ld_i32(&r[8]);
+        recs[i].doppler    = ld_f32(&r[12]);
+        recs[i].pseudorange= ld_f64(&r[16]);
+    }
+    if (out_n) { *out_n = nn; }
+    return true;
+}
+
+/* -------------------------------------------------------------- signal table */
+bool hd_sig_is_l5(uint16_t sig) { return (sig & HD_SIG_L5_MASK) != 0; }
+bool hd_sig_is_bds(uint16_t sig) { return (sig & HD_SIG_CONS_MASK) == HD_SIG_BDS; }
+
+float hd_sig_wavelength(uint16_t sig)
+{
+    return hd_sig_is_l5(sig) ? HC_LAMBDA_L5 : HC_LAMBDA_L1;
+}
+
+uint16_t hd_sv_key(uint16_t sv, uint16_t sig)
+{
+    /* 0x01 0x30 reports BDS as 200+PRN while 0x02 0x57 reports raw PRN. */
+    return hd_sig_is_bds(sig) ? (uint16_t)(200u + sv) : sv;
+}
+
+const char *hd_sig_name(uint16_t sig)
+{
+    switch (sig) {
+    case 0x0002: return "GPS-L1CA";
+    case 0x0402: return "GPS-L5";
+    case 0x0004: return "QZS-L1CA";
+    case 0x0005: return "QZS-L1S";
+    case 0x0404: return "QZS-L5";
+    case 0x0405: return "QZS-L5S";
+    case 0x0009: return "SBAS-L1";
+    case 0x0010: return "GAL-E1";
+    case 0x0410: return "GAL-E5a";
+    case 0x0020: return "BDS-B1I";
+    case 0x0021: return "BDS-B1I(GEO)";
+    case 0x0420: return "BDS-B2a(L5)";
+    default:     return "other";
+    }
+}
+
+/* ---------------------------------------------------------------- self test */
+int hd_selftest(void)
+{
+    struct { const char *name; uint8_t cls, id; const uint8_t *pay; uint8_t paylen;
+             const uint8_t ref[16]; uint8_t reflen; } cases[] = {
+        { "MON-VER", HD_CLS_MON, HD_ID_MON_VER, NULL, 0,
+          {0xF1,0xD9,0x0A,0x04,0x00,0x00,0x0E,0x34}, 8 },
+        { "RAW on",  HD_CLS_RXM, HD_ID_CFG_RAW, (const uint8_t *)"\x01", 1,
+          {0xF1,0xD9,0x02,0x01,0x01,0x00,0x01,0x05,0x12}, 9 },
+        { "RAW off", HD_CLS_RXM, HD_ID_CFG_RAW, (const uint8_t *)"\x00", 1,
+          {0xF1,0xD9,0x02,0x01,0x01,0x00,0x00,0x04,0x11}, 9 },
+        { "SVINFO on", HD_CLS_CFG, HD_ID_CFG_MSG, (const uint8_t *)"\x01\x30\x01", 3,
+          {0xF1,0xD9,0x06,0x01,0x03,0x00,0x01,0x30,0x01,0x3C,0xA3}, 11 },
+        { "SVINFO off", HD_CLS_CFG, HD_ID_CFG_MSG, (const uint8_t *)"\x01\x30\x00", 3,
+          {0xF1,0xD9,0x06,0x01,0x03,0x00,0x01,0x30,0x00,0x3B,0xA2}, 11 },
+    };
+
+    int fails = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t buf[24];
+        const size_t n = hd_build(buf, sizeof(buf), cases[i].cls, cases[i].id,
+                                  cases[i].pay, cases[i].paylen);
+        if (n != cases[i].reflen || memcmp(buf, cases[i].ref, n) != 0) {
+            fails++;
+        }
+    }
+
+    /* Wrap maths self test lives in hc_types users; keep protocol here. */
+    return fails;
+}

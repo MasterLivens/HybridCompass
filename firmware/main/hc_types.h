@@ -1,0 +1,100 @@
+/**
+ * hc_types.h — shared navigation types + wrap-safe angle maths.
+ *
+ * SPEC §5.2 rule 3: every angle lives in [0,360) and every filter operates on
+ * (sin,cos) or on wrap180(a-b).  Plain float subtraction of 359.5 and 0.5 is a
+ * bug, so all helpers live here and are unit-tested by hc_angles_selftest().
+ */
+#pragma once
+
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#define HC_DEG2RAD (0.017453292519943295f)
+#define HC_RAD2DEG (57.29577951308232f)
+#define HC_PI      (3.14159265358979323846)
+#define HC_TWO_PI  (6.28318530717958647690)
+
+/* L1 / L5 wavelengths used by the baseline solver */
+#define HC_LAMBDA_L1  (0.1902929f)   /* 1575.42 MHz */
+#define HC_LAMBDA_L5  (0.1176747f)   /* 1176.45 MHz (BDS B2a, GAL E5a, QZS L5)  */
+
+/* ---------------------------------------------------------------- angle maths */
+static inline float hc_wrap360f(float a)
+{
+    a = fmodf(a, 360.0f);
+    if (a < 0.0f) {
+        a += 360.0f;
+    }
+    return a;
+}
+
+static inline float hc_wrap180f(float a)
+{
+    while (a > 180.0f)  { a -= 360.0f; }
+    while (a < -180.0f) { a += 360.0f; }
+    return a;
+}
+
+static inline float hc_wrap_pi(float a)
+{
+    while (a >  (float)HC_PI)  { a -= (float)HC_TWO_PI; }
+    while (a < -(float)HC_PI)  { a += (float)HC_TWO_PI; }
+    return a;
+}
+
+/** Shortest signed angular distance a-b, degrees, in [-180,180). */
+static inline float hc_ang_diff_deg(float a, float b)
+{
+    return hc_wrap180f(a - b);
+}
+
+/** Phase residual wrapped to [-0.5, 0.5) cycles. */
+static inline float hc_wrap_half(float x)
+{
+    return x - roundf(x);
+}
+
+static inline bool hc_is_finite2(float a, float b)
+{
+    return isfinite(a) && isfinite(b);
+}
+
+/* ------------------------------------------------------------------- nav out */
+typedef enum {
+    HC_SRC_NONE = 0,      /* nothing valid -> HDT/HDM must NOT be emitted      */
+    HC_SRC_GNSS,          /* validated dual-antenna carrier-phase baseline     */
+    HC_SRC_MAG,           /* magnetometer (only HDM unless declination is set) */
+    HC_SRC_EKF,           /* IMU dead-reckoning hold after a GNSS dropout      */
+} hc_src_t;
+
+/** Fused navigation solution consumed by NMEA0183 / NMEA2000 / Web UI. */
+typedef struct {
+    bool    valid;            /* any heading may be emitted at all              */
+    bool    gnss_fix;         /* carrier-phase baseline validated              */
+    bool    mag_valid;        /* magnetometer + calibration healthy            */
+    bool    declination_set;  /* user supplied a legal magnetic variation      */
+    float   heading_mag_deg;  /* 0..360, magnetic north                       */
+    float   heading_true_deg; /* 0..360, TRUE north — guarded by SPEC §5.2 #1  */
+    float   rot_rads;         /* yaw rate, rad/s (port = negative)             */
+    float   roll_deg, pitch_deg;
+    float   dd_rms_cycles;    /* baseline-solver residual, cycles              */
+    float   dd_sigma_cycles;  /* zero-baseline / epoch-to-epoch phase noise    */
+    uint8_t n_sv_used;
+    uint8_t n_sv_tracked;
+    hc_src_t src;
+    int64_t t_us;             /* esp_timer timestamp of last update            */
+    uint32_t seq;
+} hc_nav_t;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Sanity check of the wrap helpers; returns number of failures (0 = OK). */
+int hc_angles_selftest(void);
+
+#ifdef __cplusplus
+}
+#endif

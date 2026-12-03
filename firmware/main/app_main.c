@@ -1,0 +1,412 @@
+/**
+ * app_main.c — HybridCompass boot sequence, task topology and console report.
+ *
+ * Core 1 (SPEC §5.1): gnss1/gnss2 UART parsers, 100 Hz IMU/mag loop,
+ *                     baseline solver.
+ * Core 0:            NMEA2000 + NMEA0183 transmitters, status LEDs, console.
+ *
+ * Milestone coverage:
+ *   M1 self test    : pin audit, I2C scan, IMU/mag probe, 1PPS capture, LED walk
+ *   M2 collector    : dual 0x02 0x57 epoch pairing + double-difference noise
+ *   M3 solver       : baseline-constrained mod-1 search (heading + pitch)
+ *   M4 fusion       : EKF(heading, gyro bias) + magnetometer + hold + mag cal
+ *   M5 buses        : PGN 127250/127257/127251 + HDT/HDM/ROT (Wi-Fi/Web pending)
+ */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include <stdio.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "gnss_rx.h"
+#include "hc_board.h"
+#include "hc_bsp.h"
+#include "hc_cfg.h"
+#include "hc_pps.h"
+#include "hc_types.h"
+#include "hd_proto.h"
+#include "imu_mag.h"
+#include "nav_out.h"
+#include "solver.h"
+
+static const char *TAG = "app";
+
+static volatile bool s_sens_init_ok;   /* 9-axis chain answered at least once */
+static TaskHandle_t s_task_imu, s_task_solve, s_task_nav;
+
+#define MAG_SETRESET_PERIOD_US  300000000LL  /* manual degauss every 5 min; the part
+                                              * also does its own periodic SET (CTR2) */
+#define IMU_PERIOD_MS           10           /* 100 Hz */
+#define MAG_DECIMATION          5            /* 100 Hz / 5 = 20 Hz mag update */
+
+/* ------------------------------------------------- 100 Hz sensor task (core 1) */
+static void task_sensors(void *arg)
+{
+    (void)arg;
+    TickType_t last = xTaskGetTickCount();
+    const TickType_t period = pdMS_TO_TICKS(IMU_PERIOD_MS);
+    float acc[3], gyr[3], mag[3];
+    int64_t last_setreset = esp_timer_get_time();
+    int64_t last_sens_retry = esp_timer_get_time();
+    int div = 0;
+
+    for (;;) {
+        vTaskDelayUntil(&last, period);
+        const int64_t now = esp_timer_get_time();
+        const float dt = (float)IMU_PERIOD_MS * 0.001f;
+
+        /* Self-recovering bring-up: if the 9-axis rail/module was off at boot,
+         * re-probe every 5 s instead of staying disabled until the next reset.
+         * The same path is taken when a healthy chain starts failing: a bench
+         * module bumped/power-cycled mid-run keeps I2C ACKing but comes back with
+         * its registers reset to power-on defaults (MMC5983MA then reports an
+         * all-zero field and T_OUT = 0), so its configuration has to be re-pushed. */
+        const hc_sensor_stat_t *st = hc_sensors_status();
+        const uint32_t errsum = st->n_imu_read_err + st->n_mag_read_err;
+        static uint32_t s_last_errsum;
+        const float mag_sum = fabsf(st->mag_last[0]) + fabsf(st->mag_last[1]) +
+                              fabsf(st->mag_last[2]);
+        const bool mag_dead = st->mag_present && mag_sum < 5.0f;   /* |B| < 5 uT is impossible */
+        if (s_sens_init_ok && (errsum != s_last_errsum || mag_dead)) {
+            s_sens_init_ok = false;
+            ESP_LOGW(TAG, "9-axis chain degraded (%s, imu/mag read errors=%u) - re-probing "
+                          "and re-configuring in place", mag_dead ? "zero field output" : "read errors",
+                     (unsigned)errsum);
+        }
+        s_last_errsum = errsum;
+
+        if (!s_sens_init_ok && now - last_sens_retry > 5000000) {
+            last_sens_retry = now;
+            hc_sensor_stat_t fresh;
+            if (hc_sensors_init(&fresh) == ESP_OK) {
+                s_sens_init_ok = true;
+                ESP_LOGI(TAG, "9-axis chain came up on a later probe (%s) - magnetic "
+                              "fallback enabled", fresh.whoami_txt);
+            }
+        }
+
+        if (hc_imu_read(acc, gyr) == ESP_OK) {
+            hc_solver_imu(acc, gyr, dt, now);
+        } else {
+            hc_solver_invalidate_imu();      /* SPEC §5.2 #2 */
+        }
+
+        if (++div >= MAG_DECIMATION) {
+            div = 0;
+            if (hc_mag_read(mag) == ESP_OK) {
+                if (g_cfg.cal_running) {
+                    hc_magcal_extend(mag);
+                }
+                hc_solver_mag(mag, now);
+            }
+        }
+
+        if (now - last_setreset > MAG_SETRESET_PERIOD_US) {
+            last_setreset = now;
+            hc_mag_set_reset();
+        }
+
+        /* GPIO0 long press = start/finish the 3-D ellipsoid calibration */
+        if (hc_bsp_key_poll() == HC_KEY_LONG) {
+            if (!g_cfg.cal_running) {
+                hc_magcal_begin();
+            } else {
+                hc_magcal_finish();
+            }
+        }
+    }
+}
+
+/* --------------------------------------------------- baseline solver task (core 1) */
+static void task_solver(void *arg)
+{
+    (void)arg;
+    double solved_t = -1.0;
+
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        /* static, not on the stack: one hc_epoch_t is ~5 kB with 64 channels and
+         * 64 space vehicles, which overruns a task stack.  Single user per task,
+         * so static storage is safe here. */
+        static hc_epoch_t e1, e2;
+        double dt = 0.0;
+        if (!hc_gnss_pair(&e1, &e2, &dt, HC_GNSS_MAX_AGE_MS)) {
+            continue;
+        }
+        if (e1.t_epoch == solved_t) {
+            continue;                      /* already solved this epoch */
+        }
+        solved_t = e1.t_epoch;
+        hc_solver_gnss(&e1, &e2, (float)dt);
+    }
+}
+
+/* ------------------------------------------------------ output + status (core 0) */
+static void task_navout(void *arg)
+{
+    (void)arg;
+    TickType_t last = xTaskGetTickCount();
+    const TickType_t period = pdMS_TO_TICKS(1000 / CONFIG_HC_HDT_RATE_HZ);
+    int tick = 0;
+    int led_blink = 0;
+
+    for (;;) {
+        vTaskDelayUntil(&last, period);
+        tick++;
+        led_blink ^= 1;
+
+        const hc_nav_t nav = hc_solver_nav();
+
+        hc_nmea0183_tick(&nav);
+        hc_n2k_tick(&nav, (tick % CONFIG_HC_HDT_RATE_HZ) == 0);
+
+        /* status LEDs (SPEC §2.2: blue = RTK fix, amber = heading output live) */
+        if (nav.gnss_fix) {
+            hc_bsp_led_rtk(true);
+        } else {
+            hc_bsp_led_rtk(nav.src == HC_SRC_EKF && led_blink);
+        }
+        hc_bsp_led_hdg(nav.valid);
+
+        /* 1 Hz: pass the aft antenna's GGA straight through to the RS-422 port */
+        if ((tick % CONFIG_HC_HDT_RATE_HZ) == 0) {
+            char gga[HC_MAX_SENT_LEN];
+            if (hc_gnss_last_gga(0, gga, sizeof gga)) {
+                hc_nmea0183_set_gga(gga);
+            }
+        }
+    }
+}
+
+/* --------------------------------------------------------------- boot / report */
+static void print_status(void)
+{
+    const hc_nav_t n = hc_solver_nav();
+    const hc_solver_diag_t d = hc_solver_diag();
+    const hc_pps_stat_t *p1 = hc_pps_status(0);
+    const hc_pps_stat_t *p2 = hc_pps_status(1);
+    const hc_sensor_stat_t *s = hc_sensors_status();
+    float vin = 0.0f;
+    const bool have_vin = hc_bsp_read_vin(&vin);
+
+    ESP_LOGI(TAG, "PPS: a1 %s edges=%u jit=%ld ns | a2 %s edges=%u jit=%ld ns | skew=%ld ns",
+             p1->locked ? "LOCK" : "free", (unsigned)p1->n_edges,
+             (long)p1->jitter_ns, p2->locked ? "LOCK" : "free",
+             (unsigned)p2->n_edges, (long)p2->jitter_ns, (long)p1->skew_ns);
+    ESP_LOGI(TAG, "GNSS: a1 rx=%u B raw=%u geo=%u nmea=%u ckerr=%u drop=%u | a2 rx=%u B raw=%u geo=%u nmea=%u ckerr=%u drop=%u",
+             (unsigned)g_gnss[0].n_bytes, (unsigned)g_gnss[0].n_raw, (unsigned)g_gnss[0].n_geo,
+             (unsigned)g_gnss[0].n_nmea, (unsigned)g_gnss[0].n_ckerr,
+             (unsigned)(g_gnss[0].rx.n_lenerr + g_gnss[0].rx.n_over),
+             (unsigned)g_gnss[1].n_bytes, (unsigned)g_gnss[1].n_raw, (unsigned)g_gnss[1].n_geo,
+             (unsigned)g_gnss[1].n_nmea, (unsigned)g_gnss[1].n_ckerr,
+             (unsigned)(g_gnss[1].rx.n_lenerr + g_gnss[1].rx.n_over));
+    {
+        /* What the receivers are actually holding: raw channels, SVINFO space
+         * vehicles and the strongest C/N0.  0/0 with the antenna connected
+         * means RF, not the link. */
+        static hc_epoch_t se[2];          /* static: ~10 kB, see task_solver */
+        int ch[2] = { -1, -1 }, sv[2] = { -1, -1 };
+        unsigned snr[2] = { 0, 0 };
+        for (int a = 0; a < 2; a++) {
+            if (!hc_gnss_snapshot(a, &se[a])) {
+                continue;
+            }
+            ch[a] = se[a].nchan;
+            sv[a] = se[a].ngeo;
+            /* SNR fields use 255 (and friends) for "not measured"; ignoring the
+             * silly range keeps "best C/N0" meaningful. */
+            for (int i = 0; i < se[a].nchan; i++) {
+                const unsigned s = se[a].chan[i].snr;
+                if (s <= 63u && s > snr[a]) {
+                    snr[a] = s;
+                }
+            }
+            for (int i = 0; i < se[a].ngeo; i++) {
+                const unsigned s = se[a].geo[i].cno;
+                if (s <= 63u && s > snr[a]) {
+                    snr[a] = s;
+                }
+            }
+        }
+        ESP_LOGI(TAG, "TRACK: a1 %d raw-ch / %d sv | a2 %d raw-ch / %d sv | best C/N0 %u / %u dB-Hz",
+                 ch[0], sv[0], ch[1], sv[1], snr[0], snr[1]);
+    }
+    ESP_LOGI(TAG, "SOLVE: nsat=%d ndd=%d rms=%.4f cyc (2nd %.4f @ %.0f deg) -> %s | "
+                  "baseline search: hdg=%.2f pitch=%.2f (%d evals) | "
+                  "ch funnel: %d raw -> %d snr/lock -> %d paired -> %d look-angle -> %d above mask "
+                  "-> %d inlier(s) after residual rejection (%d dropped), worst residual %.3f cyc",
+             d.n_sat, d.n_dd, (double)d.rms_cycles, (double)d.second_rms_cycles,
+             (double)d.second_sep_deg, d.fix ? "FIX" : "float",
+             (double)d.best_heading_deg, (double)d.best_pitch_deg, d.n_eval,
+             d.n_chan_in, d.n_snr_ok, d.n_pair_ok, d.n_geo_ok, d.n_elev_ok,
+             d.n_inlier, d.n_outlier, (double)d.worst_res_cycles);
+    ESP_LOGI(TAG, "DD noise sigma = %.4f cycle (zero-baseline target < 0.020) over %lu samples",
+             (double)d.dd_sigma_cycles, (unsigned long)d.dd_sigma_n);
+    ESP_LOGI(TAG, "NAV: hdg_true=%7.2f hdg_mag=%7.2f rot=%+.3f deg/s roll=%+.1f pitch=%+.1f src=%s%s%s",
+             (double)n.heading_true_deg, (double)n.heading_mag_deg,
+             (double)(n.rot_rads * HC_RAD2DEG), (double)n.roll_deg, (double)n.pitch_deg,
+             (n.src == HC_SRC_GNSS) ? "GNSS" :
+             (n.src == HC_SRC_MAG)  ? "MAG"  :
+             (n.src == HC_SRC_EKF)  ? "HOLD" : "NONE",
+             n.valid ? "" : "  [OUTPUT SUPPRESSED]",
+             have_vin ? "" : "  [no VIN]");
+    /* Sensor health is printed whether or not the boat-supply tap exists: on the
+     * dev bench VIN is not wired at all, and this is the line that proves the
+     * 9-axis module is alive. */
+    ESP_LOGI(TAG, "SENS: IMU %s | MAG %s |B|=%.1f uT (%+.1f/%+.1f/%+.1f) T=%.1f C "
+                  "setreset=%lu | read errors imu=%lu mag=%lu",
+             s->whoami_txt[0] ? s->whoami_txt : "none",
+             s->mag_present ? "MMC5983MA" : "none",
+             (double)sqrtf(s->mag_last[0] * s->mag_last[0] +
+                           s->mag_last[1] * s->mag_last[1] +
+                           s->mag_last[2] * s->mag_last[2]),
+             (double)s->mag_last[0], (double)s->mag_last[1], (double)s->mag_last[2],
+             (double)s->mag_temp_c,
+             (unsigned long)s->n_setreset,
+             (unsigned long)s->n_imu_read_err, (unsigned long)s->n_mag_read_err);
+    /* What the magnetometer itself thinks, independent of whether the safety
+     * gates accept it. Uncalibrated or disturbed readings are printed anyway -
+     * labelled, never published. */
+    ESP_LOGI(TAG, "MAGHDG: raw tilt-compensated heading %6.2f deg (%s) - "
+                  "diagnostic only, output path decides separately",
+             (double)d.mag_heading_raw_deg,
+             d.mag_calibrated ? "calibrated" : "NOT CALIBRATED");
+    /* Bench alignment aid: carrier-phase heading and compass heading on one line,
+     * in the same (true) frame, with their difference. Rotate the 9-axis module
+     * until the difference shrinks; whatever is left is mounting error and goes
+     * into the config (yaw -> HC_HEADING_OFFSET_TENTHS, tilt ->
+     * HC_MOUNT_PITCH_TENTHS) or into the mechanical fix. */
+    {
+        const bool have_fix = isfinite(d.accepted_fix_deg);
+        const float g_hdg = have_fix ? d.accepted_fix_deg : d.best_heading_deg;
+        if (isfinite(g_hdg) && isfinite(d.mag_heading_raw_deg)) {
+            const float mag_true = hc_wrap360f(d.mag_heading_raw_deg + g_cfg.declination_deg);
+            const float diff = hc_wrap180f(g_hdg - mag_true);
+            ESP_LOGI(TAG, "ALIGN: GNSS baseline %7.2f deg true (%s) | compass %7.2f deg mag"
+                          " = %7.2f deg true (dec %+.1f) | GNSS - compass = %+.1f deg%s",
+                     (double)g_hdg, have_fix ? "accepted fix" : "best candidate",
+                     (double)d.mag_heading_raw_deg, (double)mag_true,
+                     (double)g_cfg.declination_deg, (double)diff,
+                     (have_fix && fabsf(diff) < 10.0f) ? "  <- close enough to align by" : "");
+            if (fabsf(diff) > 2.0f && have_fix) {
+                ESP_LOGW(TAG, "ALIGN: the compass X axis sits %+.1f deg off the reference direction:"
+                              " rotate the module, or set CONFIG_HC_MAG_YAW_TENTHS=%d (NVS 'myaw'=%+.1f)",
+                         (double)(-diff), (int)lroundf(-diff * 10.0f), (double)(-diff));
+            }
+        } else {
+            ESP_LOGI(TAG, "ALIGN: waiting for both headings (GNSS %s, compass %s)",
+                     isfinite(g_hdg) ? "ok" : "no usable carrier-phase heading yet",
+                     isfinite(d.mag_heading_raw_deg) ? "ok" : "no magnetometer data");
+        }
+    }
+    ESP_LOGI(TAG, "BUSY: N2K tx=%lu err=%lu | 0183 tx=%lu%s | stack free imu=%u solve=%u nav=%u words",
+             (unsigned long)hc_n2k_tx_frames(), (unsigned long)hc_n2k_tx_errors(),
+             (unsigned long)hc_nmea0183_tx_lines(),
+             have_vin ? "" : " | VIN telemetry disabled",
+             (unsigned)(s_task_imu ? uxTaskGetStackHighWaterMark(s_task_imu) : 0),
+             (unsigned)(s_task_solve ? uxTaskGetStackHighWaterMark(s_task_solve) : 0),
+             (unsigned)(s_task_nav ? uxTaskGetStackHighWaterMark(s_task_nav) : 0));
+    if (have_vin) {
+        ESP_LOGI(TAG, "SUPPLY: %.2f V", (double)vin);
+        static bool warned_low;
+        if (vin < 1.0f && !warned_low) {
+            warned_low = true;
+            ESP_LOGE(TAG, "VIN reads %.2f V (floating or absent): if +3V3_SENS is derived "
+                          "from VIN the IMU/magnetometer are browned out - connect boat "
+                          "power, or the I2C addresses will disappear/reappear randomly", (double)vin);
+        } else if (vin > 5.0f) {
+            warned_low = false;
+        }
+    }
+}
+
+void app_main(void)
+{
+    /* The console is the native USB-Serial-JTAG CDC: after a reset Windows needs
+     * a few seconds to re-attach the COM port, so a host-side capture otherwise
+     * loses the whole boot-time self-test.  Set HC_BOOT_LOG_DELAY_MS to 0 for a
+     * production build. */
+    if (CONFIG_HC_BOOT_LOG_DELAY_MS > 0) {
+        vTaskDelay(pdMS_TO_TICKS(CONFIG_HC_BOOT_LOG_DELAY_MS));
+    }
+
+    ESP_LOGI(TAG, "=========================================================");
+    ESP_LOGI(TAG, " HybridCompass firmware — ESP32-S3-WROOM-1-N16R8");
+    ESP_LOGI(TAG, " baseline=%d mm  N2K SA=%d  NMEA0183=%d baud",
+             CONFIG_HC_BASELINE_MM, CONFIG_HC_N2K_SRC_ADDR, CONFIG_HC_NMEA0183_BAUD);
+    ESP_LOGI(TAG, "=========================================================");
+
+    hc_bsp_log_system_info();
+
+    /* ---------------- M1 self test ---------------- */
+    const int pin_err = hc_bsp_pin_audit();
+    const int ang_err = hc_angles_selftest();
+    const int hd_err  = hd_selftest();
+    ESP_LOGI(TAG, "self test: pins=%d angle-math=%d HD-frames=%d (0 = PASS)",
+             pin_err, ang_err, hd_err);
+    if (hd_err) {
+        ESP_LOGE(TAG, "HD frame encoder does NOT reproduce SPEC §3.2 hex vectors — "
+                      "the receiver will not be configured!");
+    }
+    if (pin_err) {
+        ESP_LOGE(TAG, "GPIO map illegal — halting to protect PSRAM/boot strapping");
+        for (;;) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
+    hc_cfg_load();
+    hc_bsp_init();
+    hc_bsp_adc_init();
+
+    /* ---------------- sensors ---------------- */
+    ESP_ERROR_CHECK(hc_i2c_bus_init());
+    hc_sensor_stat_t sstat;
+    const esp_err_t sens_err = hc_sensors_init(&sstat);
+    if (sens_err == ESP_OK) {
+        s_sens_init_ok = true;
+    }
+    if (sens_err != ESP_OK) {
+        ESP_LOGW(TAG, "sensor bring-up incomplete (%s): magnetic fallback unavailable, "
+                      "carrier-phase path still runs", esp_err_to_name(sens_err));
+    }
+    hc_mag_reg_dump();
+
+    /* ---------------- time base ---------------- */
+    if (hc_pps_init() != ESP_OK) {
+        ESP_LOGE(TAG, "1PPS capture failed — epoch pairing falls back to t_epoch only");
+    }
+
+    /* ---------------- solvers + receivers ---------------- */
+    hc_solver_init();
+    ESP_ERROR_CHECK(hc_gnss_start(0));
+    ESP_ERROR_CHECK(hc_gnss_start(1));
+
+    if (hc_n2k_init() != ESP_OK) {
+        ESP_LOGE(TAG, "TWAI init failed — PGN output disabled");
+    }
+    if (hc_nmea0183_init(g_cfg.nmea0183_baud) != ESP_OK) {
+        ESP_LOGE(TAG, "NMEA0183 init failed");
+    }
+
+    xTaskCreatePinnedToCore(task_sensors, "imu100", 4096, NULL, 20, &s_task_imu, HC_CORE_SOLVER);
+    xTaskCreatePinnedToCore(task_solver,  "solve",  8192, NULL, 19, &s_task_solve, HC_CORE_SOLVER);
+    xTaskCreatePinnedToCore(task_navout,  "navout", 4096, NULL, 12, &s_task_nav, HC_CORE_COMMS);
+
+    /* console report on the main task (core 0), then park it */
+    for (int i = 0; i < 3600; i++) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        print_status();
+        if (!hc_pps_both_locked() && i < 5) {
+            ESP_LOGW(TAG, "1PPS not locked yet — check the 1PPS jumpers "
+                          "(R13/R15 for TAU1201, R12/R14 for LC29H)");
+        }
+    }
+    ESP_LOGW(TAG, "console report loop finished — buses keep running");
+}
