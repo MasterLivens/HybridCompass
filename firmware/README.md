@@ -392,6 +392,7 @@ IP                                                     # 角色、实际在跑�
 | 位置 | 默认 | 说明 |
 |---|---|---|
 | `CONFIG_HC_ENABLE_WIFI` | **y**（角色仍为 OFF） | 发射突发 480–560 mA（SPEC §2.3 功耗红线），所以默认不武装 |
+| 控制台 REPL | `CONFIG_HC_CMD_ENABLE_CONSOLE=y` | 在日志那个口（开发板上是 S3 原生 USB-Serial/JTAG，`COM6`）敲 `IP`/`WIFI MODE=…`，回复直接打回来；**不依赖网络**，设备卡在 AP 角色时这是唯一把手 |
 | UDP 遥测推送 | 端口 `18100`，5 Hz | `TLM ON` + 目标；AP 角色不设目标时自动推给第一个连入的站点 |
 | UDP 命令服务 | 端口 `18101` | 回复回发送方源端口；`SET/GET/CAL/SV/IMU/SENS/NET/IP/REINIT/TLM/WIFI` 全不用重烧 |
 | Web UI | 端口 `80` | `/` 单页（航向、解算质量、姿态、卫星表、命令框），`/status.json`，`/cmd?c=` |
@@ -406,6 +407,7 @@ python host_test/net_check.py <设备IP> 8      # 一次自检：命令服务/�
 python host_test/udp_tool.py listen            # 收遥测（校 XOR）
 python host_test/udp_tool.py cmd  <ip> STAT    # 发一条命令
 python host_test/udp_tool.py sky  <ip>         # 只看卫星几何 + 导航行
+python host_test/serial_cmd.py COM6 "IP" "NET"  # 不插网线也能配网络（控台 REPL）
 ./host_test/build/cmd_eval "WIFI MODE=AP ON"   # 不接设备也能试命令文法（run_host_tests.sh 会造）
 ```
 
@@ -415,8 +417,10 @@ AP（热点）模式在 `TXP=40`（10 dBm）下稳定；`TXP=60`（15 dBm）与 
 ~1 ms 内 brown-out 复位——连续 beacon 比突发式 STA 更吃电流，所以软 AP 默认只给 10 dBm。
 连续 3 次“射频武装却因 brown-out 复位”会自动不武装射频并存成 OFF，启动日志会写明原因与恢复方法。
 
-四个踩过的坑（已修，改动时不要退回去）：
+五个踩过的坑（已修，改动时不要退回去）：
 
+- **改了 `main/Kconfig.projbuild` 必须 reconfigure**：否则新宏不存在，`#if CONFIG_HC_NEW` 永远为 0，
+  功能默默从镜像里消失（不报错、主机钔扫也看不到）。现 `idf.ps1` 自己比较时间戳并自动 reconfigure。
 - **覆盖配置必须追加**：只传 `-D SDKCONFIG_DEFAULTS=sdkconfig.local.defaults` 会丢掉 16 MB flash
   与分区表（造出 2 MB 镜像）；PowerShell 传 `"a;b"` 还会被剔成语法错误。现方案：`idf.ps1` 把
   `sdkconfig.defaults;sdkconfig.local.defaults` 作为**单个** cmake 参数传入。

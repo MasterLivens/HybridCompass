@@ -11,15 +11,17 @@
 # generated file wins (SDKCONFIG_DEFAULTS only fills in what is missing).
 
 # ---- radio role -------------------------------------------------------------
-# OFF = compiled driver present but idle; switch at runtime with WIFI MODE=STA|AP|OFF.
-# AP is the bench default: the device is its own network, so a laptop joins HCbench and
-# opens http://192.168.4.1/ with no router, no pairing and no IP discovery.
-# NOTE: in AP mode the radio transmits beacons continuously (no modem sleep), so it is
-# harder on a USB-powered dev board than STA. 40 = 10 dBm is what survives here; 60
-# (15 dBm) and 84 (21 dBm) brown-out the board within ~1 ms of esp_wifi_start().
+# The driver is compiled in but the role is a boot default only: switch it at runtime
+# with 'WIFI MODE=STA|AP|OFF' (that lands in NVS and then wins over this file).
+# Exactly one of BOOT_MODE_{STA,AP,OFF} belongs here.
+# AP is handy on the bench: the device is its own network, a laptop joins it and opens
+# http://192.168.4.1/ with no router, no pairing and no IP discovery. But a soft-AP
+# transmits beacons continuously (no modem sleep), so it is harder on a USB-powered dev
+# board than a station: 40 = 10 dBm is what survives, while 60 (15 dBm) and 84 (21 dBm)
+# brown-out the board within ~1 ms of esp_wifi_start().
 CONFIG_HC_ENABLE_WIFI=y
-CONFIG_HC_WIFI_ROLE_OFF=y
-CONFIG_HC_WIFI_MAX_TX_POWER=40
+CONFIG_HC_WIFI_BOOT_MODE_STA=y
+CONFIG_HC_WIFI_MAX_TX_POWER=60
 
 # ---- station role -----------------------------------------------------------
 CONFIG_HC_WIFI_SSID=""
@@ -28,9 +30,9 @@ CONFIG_HC_WIFI_STATIC_IP=""        # empty = DHCP. A wrong gateway here means th
                                    # answers nothing on the LAN and looks "dead".
 
 # ---- soft-AP role -----------------------------------------------------------
-CONFIG_HC_WIFI_AP_SSID="HCbench"
-CONFIG_HC_WIFI_AP_PASSPHRASE="bench1234"      # "" = open network (bench only)
-CONFIG_HC_WIFI_AP_CHANNEL=6
+CONFIG_HC_AP_SSID="HCbench"
+CONFIG_HC_AP_PASSPHRASE="bench1234"      # "" = open network (bench only)
+CONFIG_HC_AP_CHANNEL=6
 
 # ---- bench geometry ---------------------------------------------------------
 # Measured antenna spacing on the bench jig, in millimetres.

@@ -35,6 +35,7 @@ Set-Location ..
 $defaults = 'sdkconfig.defaults'
 $cfgfile = 'sdkconfig'
 $bdir = 'build'
+$kfiles = @('Kconfig.projbuild', 'main/Kconfig.projbuild', 'sdkconfig.defaults')
 if ($Overlay -ne "") {
     $ofile = "sdkconfig.$Overlay.defaults"
     if (-not (Test-Path $ofile)) {
@@ -44,9 +45,26 @@ if ($Overlay -ne "") {
     $defaults = "sdkconfig.defaults;$ofile"
     $cfgfile = "sdkconfig.$Overlay"
     $bdir = "build_$Overlay"
+    $kfiles += $ofile
 }
 Write-Host "config: SDKCONFIG=$cfgfile  DEFAULTS=$defaults  build dir $bdir/"
 $idfArgs = @('-B', $bdir, '-D', "SDKCONFIG=$cfgfile", '-D', "SDKCONFIG_DEFAULTS=$defaults")
+
+# A changed Kconfig/defaults that is newer than the generated sdkconfig must be
+# re-configured, or idf.py compiles against the OLD symbol set: '#if CONFIG_HC_NEW'
+# silently evaluates to 0 and the feature is simply absent from the running image -
+# no error, no warning, and the host-side syntax sweep cannot see it either. This has
+# been hit repeatedly, so it is now automatic.
+if ($Action -notin @('clean', 'reconfigure')) {
+    $newest = (Get-ChildItem $kfiles -ErrorAction SilentlyContinue |
+               Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+    if ($newest -and ((-not (Test-Path $cfgfile)) -or
+                     $newest.LastWriteTime -gt (Get-Item $cfgfile).LastWriteTime)) {
+        Write-Host "$($newest.Name) is newer than $cfgfile - reconfiguring first"
+        idf.py @idfArgs reconfigure
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+}
 
 if ($Port -ne "") {
     $idfArgs += @('-p', $Port)

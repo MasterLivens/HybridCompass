@@ -15,6 +15,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>     /* read(STDIN_FILENO): the console REPL */
 
 #include "esp_check.h"
 #include "esp_heap_caps.h"
@@ -196,6 +197,69 @@ static const char *wmode_name(int m)
 {
     return (m == HC_WIFI_STA) ? "STA" : (m == HC_WIFI_AP) ? "AP" : "OFF";
 }
+
+#if CONFIG_HC_CMD_ENABLE_CONSOLE
+/* The command path that needs no network: a line typed into the same terminal that
+ * shows the logs, answered on it. The bench case it exists for is a stranded device -
+ * a soft-AP-role box is by definition not on the office LAN, so the UDP command port
+ * is unreachable and the only wire left is USB. Rebuilding to change a role is worse
+ * than that: the role lives in NVS, and NVS wins over sdkconfig defaults, so a new
+ * build would not even change it. Same interpreter as UDP/Web, so grammar, argument
+ * clamping and the safety gates cannot diverge per transport.
+ *
+ * The console VFS hands us raw characters with no echo, so the line is assembled here
+ * and echoed by hand. */
+static void task_cmd_console(void *arg)
+{
+    static char line[128];
+    static char rep[HC_CMD_REPLY_MAX];
+    size_t n = 0;
+    (void)arg;
+
+    fputs("\r\nHC console - type a command and press Enter (HELP lists them; "
+          "WIFI MODE=STA|AP|OFF, IP, NET, STAT, SET <K>=<V>, GET <K>)\r\nHC> ", stdout);
+    fflush(stdout);
+
+    for (;;) {
+        char c;
+        const ssize_t r = read(STDIN_FILENO, &c, 1);
+        if (r <= 0) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        if (c == '\r' || c == '\n') {
+            line[n] = '\0';
+            if (n > 0) {
+                const int w = hc_cmd_exec(line, rep, sizeof rep);
+                fwrite(rep, 1, (size_t)w, stdout);
+            }
+            n = 0;
+            fputs("\r\nHC> ", stdout);
+            fflush(stdout);
+            continue;
+        }
+        if (c == 0x08 || c == 0x7f) {              /* backspace, if the terminal sends it */
+            if (n > 0) {
+                n--;
+                fputs("\b \b", stdout);
+                fflush(stdout);
+            }
+            continue;
+        }
+        if (c == 0x03 || c == 0x1b) {              /* ^C / ESC: throw the line away */
+            n = 0;
+            fputs(" ^C\r\nHC> ", stdout);
+            fflush(stdout);
+            continue;
+        }
+        if (c >= 0x20 && c < 0x7f && n + 1u < sizeof line) {
+            line[n++] = c;
+            fputc(c, stdout);
+            fflush(stdout);
+        }
+    }
+}
+#endif
 
 static void print_status(void)
 {
@@ -484,6 +548,10 @@ void app_main(void)
     xTaskCreatePinnedToCore(task_sensors, "imu100", 4096, NULL, 20, &s_task_imu, HC_CORE_SOLVER);
     xTaskCreatePinnedToCore(task_solver,  "solve",  8192, NULL, 19, &s_task_solve, HC_CORE_SOLVER);
     xTaskCreatePinnedToCore(task_navout,  "navout", 4096, NULL, 12, &s_task_nav, HC_CORE_COMMS);
+#if CONFIG_HC_CMD_ENABLE_CONSOLE
+    /* lowest priority: it only ever runs when the wire has something typed on it */
+    xTaskCreatePinnedToCore(task_cmd_console, "cmdcon", 4096, NULL, 4, NULL, HC_CORE_COMMS);
+#endif
 
     /* console report on the main task (core 0), then park it */
     for (int i = 0; i < 3600; i++) {

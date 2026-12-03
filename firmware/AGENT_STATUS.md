@@ -36,6 +36,8 @@ python host_test/net_check.py <设备IP> 8    # 一次自检命令服务/遥测/
 python host_test/udp_tool.py listen         # PC 端收 $HC... 遥测（校 XOR）；另有 cmd / mon / sky
 ./host_test/build/cmd_eval "WIFI MODE=AP ON"  # 不接设备也能试命令文法
 # Wi-Fi 角色是运行时的，不必重编译：WIFI MODE=STA|AP|OFF、IP、SET UDPH/UDPR/TXP=...
+# …而且不必联网就能改：在日志那个口（开发板 COM6）上敲命令
+python host_test/serial_cmd.py COM6 "IP" "WIFI MODE=STA" "SET TXP=60" "IP"
 ```
 
 **改了 `main/Kconfig.projbuild` 之后必须 `idf.py reconfigure`**，否则新 `CONFIG_HC_*` 宏不存在，编译报
@@ -111,6 +113,14 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 20. **贴补丁时丢掉 `*/`**：一条没闭合的行尾注释把后面 100 行变注释，编译器只在远处报
     `unknown type name 'TaskHandle_t'`。⇒ `host_test/src_hygiene.py` 现在检查未闭合 `/*`、注释里套 `/*`、
     字符串里的真换行。
+21. **改了 Kconfig 必须 reconfigure**（同一个坑第 4 次）：新宏不存在时 `#if CONFIG_HC_CMD_ENABLE_CONSOLE`
+    呯呯地当 0，功能仍“干净地”不在镜像里，编译不报错、主机钔扫也拦不住。⇒ `host_test/idf.ps1` 现在
+    比较 `main/Kconfig.projbuild` / `sdkconfig*.defaults` 与生成的 `sdkconfig.<overlay>` 的时间戳，
+    自动先 `idf.py reconfigure`。验证办法：`strings build_local/*.bin | grep "HC console"`。
+22. **S3 原生 USB-Serial/JTAG 口（COM6，VID 303A:1001）只有一个数据通道**，但日志与命令共用它；
+    而固件不轮询 stdin 时，Windows 的 `WriteFile` 会直接超时（设备不收 OUT 端点）——这就是“没有 REPL
+    时这个口只能读不能写”。另：一个 COM 口同时只能一个进程占用；JTAG 与串口功能共享控制器，实际互斥。
+23. **`WIFI RECONNECT` 会在已经连上时把链路掉掉**（reason 8 = leave）：连好了就别发它，只用于卡死时。
 
 ## 3. 代码地图
 

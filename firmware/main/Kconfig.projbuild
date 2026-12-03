@@ -317,6 +317,18 @@ menu "HybridCompass application"
         default 18101
         range 0 65535
 
+    config HC_CMD_ENABLE_CONSOLE
+        bool "Type commands on the console (a REPL on the log port)"
+        default y
+        help
+            The one command path that needs no network and no free port: read a line
+            from stdin (the same USB-Serial/JTAG or UART0 the logs go to), run it
+            through the same interpreter as UDP/Web, print the reply. This is what
+            makes 'WIFI MODE=...' a runtime setting even when the box is stranded -
+            an AP-role device is by definition not on the LAN, so USB is the only
+            wire left, and reflashing to change a role would also mean trusting NVS
+            vs defaults precedence (NVS wins).
+
     config HC_CMD_ENABLE_UART
         bool "Accept command lines on the GNSS UART lines as well"
         default n

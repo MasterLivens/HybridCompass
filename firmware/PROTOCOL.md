@@ -13,15 +13,27 @@
 
 | 通道 | 方向 | 地址 | 启用条件 |
 |---|---|---|---|
+| **控制台 REPL** | 双向 | 日志那个口（默认是 S3 原生 USB-Serial/JTAG，`COM6`）敲一行 + 回车 | `CONFIG_HC_CMD_ENABLE_CONSOLE=y`（默认 y） |
 | UDP 遥测推送 | 设备 → PC | `CONFIG_HC_UDP_TLM_HOST:CONFIG_HC_UDP_TLM_PORT`（默认 `18100`） | `TLM ON` 且已配 host 且 Wi-Fi 已连上 |
 | UDP 命令服务 | PC → 设备 | `udp/CONFIG_HC_UDP_CMD_PORT`（默认 `18101`） | 端口 ≠ 0（`0` = 关闭） |
 | Web UI | 浏览器 → 设备 | `http://<设备IP>:CONFIG_HC_WEB_PORT/`（默认 `80`） | `CONFIG_HC_ENABLE_WIFI=y` 且已配 SSID |
 | GNSS UART 旁路 | 串口 → 设备 | 在 GNSS1/GNSS2 的 RX 线上发 `$<命令>` + CR | `CONFIG_HC_CMD_ENABLE_UART=y`（默认 n） |
 
+- **控制台是唯一不依赖网络的通道**，也就是“设备走投无路时的把手”：软 AP 角色下设备不在办公网里，
+  udp/18101 不可达，这时只有 USB 可谈。`WIFI MODE=STA|AP|OFF`、`SET TXP=`、`TLM HOST=` 全部能在
+  `HC>` 提示符下改（存 NVS），不必重编译。**为什么不能靠重编译改角色**：角色存在 NVS，而 NVS 的值
+  赢过 `sdkconfig.defaults`，新镜像并不会改回来（实测踩过）。
+- 上位机可用 `host_test/serial_cmd.py COM6 "IP" "NET"` 脚本化地敲命令（同一个口，日志与回复混在一起）。
+  注意一个现象：**固件不轮询 stdin 时，Windows 往该口 `write` 会超时**（设备不收 OUT 端点，主机会阻塞），
+  所以 REPL 关掉时这个口只能读不能写。
+- 一个 COM 口同时只能被一个进程占用（`idf.py monitor` / `board_monitor.py` / `serial_cmd.py` 互斥）；
+  JTAG（OpenOCD）与这个串口子功能共享同一个控制器，实际使用互斥。想要真正的第二串口：用板上专用 UART
+  （NMEA0183 `GPIO40/39`、N2K `GPIO42/41`、GNSS `9/10`、`12/13`）或把 USB↔TTL 接到 `U0TXD/U0RXD`（`GPIO43/44`）。
+
 - **命令的回复回到发送方源端口**，所以 PC 端只要绑定 `18100`，同一个 socket 既收遥测又收命令回复
   （`host_test/udp_tool.py` 就是这么做的）。
-- 默认构建 `CONFIG_HC_ENABLE_WIFI=n`：命令服务器仍会启动（lwIP 在，但没有 IP 通路），
-  遥测推送因链路不通而暂停，状态见日志 `NET:` 行。
+- 默认构建把射频驱动编入（`CONFIG_HC_ENABLE_WIFI=y`）但**角色默认 OFF**：命令服务器会启动（lwIP 在，
+  但没有 IP 通路），遥测推送因链路不通而暂停，状态见日志 `NET:` 行。
 - Wi-Fi 打开方式见 §6。
 
 ### 1.1 报文帧格式（设备 → PC）

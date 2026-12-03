@@ -101,7 +101,7 @@ if [ "${SKIP_SYNTAX:-0}" = 0 ]; then
     sed 's/#define CONFIG_HC_ENABLE_WIFI 1/#define CONFIG_HC_ENABLE_WIFI 0/' \
         "$here/esp_stub/sdkconfig.h" > "$off/sdkconfig.h"
     fails=0
-    for f in hc_cmd hc_tlm hc_udp hc_web hc_wifi; do
+    for f in app_main hc_cmd hc_tlm hc_udp hc_web hc_wifi; do
         if ! "$CC" -std=gnu11 -Wall -Wextra -Wno-unused-function \
                   -I "$off" -I "$main" -fsyntax-only "$main/$f.c" 2>"$here/build/no_wifi_$f.log"; then
             echo "SYNTAX FAIL (CONFIG_HC_ENABLE_WIFI=n): $f.c"
