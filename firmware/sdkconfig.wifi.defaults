@@ -1,0 +1,38 @@
+# Overlay for bench work: Wi-Fi + Web UI + UDP telemetry/command server.
+#
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wifi.defaults" build
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wifi.defaults" -p COM6 flash
+#
+# READ THE POWER BUDGET FIRST (SPEC §2.3): Wi-Fi TX bursts on this module reach
+# 480-560 mA. On the dev board, powered from the USB 500 mA budget, with two
+# GNSS modules and a 9-axis sensor already drawing ~120-150 mA, a strong
+# association (low RSSI, high rate) can brown out the regulator. If the board
+# starts resetting after the Wi-Fi association line, that is what happened -
+# power the board from a supply that can deliver >= 1 A, or move the access point
+# closer (a weak link costs more TX, not less).
+#
+# This is an OVERLAY, not a replacement: it is passed after sdkconfig.defaults
+# (see host_test/idf.ps1), so anything not listed here keeps the shipping value.
+# Passing it alone would silently drop the 16 MB flash size and the custom
+# partition table - idf.py would then produce an image for a 2 MB part.
+# SSID/passphrase are deliberately empty here: fill them in with menuconfig, or
+# set them at runtime without reflashing:
+#   echo 'WIFI SSID=myap PASS=secret ON' | nc -u -w1 192.168.1.55 18101
+# (they land in NVS and survive a reboot).
+CONFIG_HC_ENABLE_WIFI=y
+CONFIG_HC_WIFI_SSID=""
+CONFIG_HC_WIFI_PASSPHRASE=""
+CONFIG_HC_WIFI_STATIC_IP=""
+CONFIG_HC_WEB_ENABLE=y
+CONFIG_HC_WEB_PORT=80
+CONFIG_HC_UDP_TLM_ENABLE=y
+CONFIG_HC_UDP_TLM_HOST=""
+CONFIG_HC_UDP_TLM_PORT=18100
+CONFIG_HC_UDP_TLM_RATE_HZ=5
+CONFIG_HC_UDP_CMD_PORT=18101
+CONFIG_HC_CMD_ENABLE_UART=n
+
+# lwIP tuning for the telemetry push: the satellite table is ~1.1 kB split over
+# datagrams, and we would rather drop a debug packet than stall the nav tasks.
+CONFIG_LWIP_SO_REUSE=y
+CONFIG_LWIP_SO_REUSE_RXTOALL=y

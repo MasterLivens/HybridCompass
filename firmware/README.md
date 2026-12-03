@@ -3,6 +3,8 @@
 本目录存放 `ESP32-S3-WROOM-1-N16R8` 双天线 L1+L5 载波相位测向 + 九轴磁惯导融合 + 隔离 NMEA2000/NMEA0183 固件源码。
 
 - **完整软件配置、硬件接线图、`TAU1201` 实测二进制协议与开发路线图**：请先读 **[FIRMWARE_SPEC.md](FIRMWARE_SPEC.md)**（新开软件开发会话时直接让助手读该文件即可无缝衔接）。
+- **联网配置 / 调试通道（Web UI + UDP 命令 + `$HC...` 报文）规范**：**[PROTOCOL.md](PROTOCOL.md)**。
+- **当前进度快照 / 交接**：**[AGENT_STATUS.md](AGENT_STATUS.md)**。
 - **PC 端 `TAU1201` 实时相位验证脚本**：[`../hardware/scripts/tau1201_phase_monitor.py`](../hardware/scripts/tau1201_phase_monitor.py)
 - **本 README 说明**：源码结构、编译烧录、当前里程碑完成度、上位机单元测试、以及两处必须现场确认的硬件/驱动疑点。
 
@@ -17,6 +19,8 @@ firmware/
 ├── sdkconfig.defaults          16MB QIO + 8MB Octal PSRAM + USB-Serial/JTAG console
 ├── partitions.csv              16MB 分区（factory 2MB + logstore 4MB）
 ├── platformio.ini              可选 PlatformIO 入口（首推 idf.py）
+├── PROTOCOL.md                 UDP/Web/串口命令语法 + $HC... 报文字段表（改协议必读）
+├── sdkconfig.wifi.defaults     联网调试用的追加式配置（不影响默认关 Wi-Fi 构建）
 └── main/
     ├── hc_board.h              全部 GPIO 分配 + 编译期 PSRAM 引脚保护 + 双核任务编号
     ├── hc_types.h              归一化角度工具 (wrap360/wrap180/wrap_half) + hc_nav_t
@@ -28,7 +32,12 @@ firmware/
     ├── imu_mag.[ch]            I2C 扫描 + LSM6DS3TR-C/ISM330DHCX + MMC5983MA (SET/RESET) + BNO085 探测
     ├── solver.[ch]             单差→双差相位、基线约束 mod-1 网格搜索、EKF(航向+陀螺零偏)、噪声统计
     ├── nav_out.[ch]            NMEA2000 (TWAI, PGN 127250/127257/127251 + 地址声明) 与 NMEA0183 (HDT/HDM/ROT)
-    └── app_main.c              启动自检 + 任务拓扑 + 状态打印
+    ├── hc_cmd.[ch]             与传输无关的命令解释器（UDP / Web / GNSS UART 旁路共用）
+    ├── hc_tlm.[ch]             $HCLP1 / $HCLPI / $HCLS / $HCLXB 报文构造（纯函数，可上位机测）
+    ├── hc_wifi.[ch]            Wi-Fi STA：事件组 + 定时器退避重连 + 运行时改凭据（默认编译剔除）
+    ├── hc_udp.[ch]             UDP 遥测推送 + UDP 命令服务器（只做载体，语法在 hc_cmd）
+    ├── hc_web.[ch]             Web UI：/ /status.json /cmd?c=（同一个解释器，不能绕过安全门）
+    └── app_main.c              启动自检 + 任务拓扑 + 状态打印 + 任务栈高水位
 ```
 
 任务拓扑（SPEC §5.1）：Core 1 = `gnss1`/`gnss2`(优先级 22) → `imu100`(20) → `solve`(19)；Core 0 = `navout`(12) + 主任务状态打印。
@@ -87,13 +96,17 @@ idf.py -p COM6 flash
 
 ## 4. 上位机（PC）单元测试：已跑通
 
-不烧板子也能验证最核心的算法与协议层，`gcc` 直接编译 `hd_proto.c` + `solver.c`（桩化 ESP 头文件）：
+不烧板子也能验证最核心的算法、协议层、报文与命令语法，`gcc` 直接编译被测 `.c`（桩化 ESP 头文件）。
 
 ```bash
 host_test/run_host_tests.sh          # 需要任意 gcc / clang（无需 ESP-IDF）
-#   hd_selftest = 0，SPEC §3.2 五条 HEX 指令逐字节比对 OK，SVINFO/rawx 往返 OK，
-#   故意破坏校验位 -> n_ckerr=1 且能重同步
-#   随后自动对全 9 个固件 .c 做 gcc -fsyntax-only 类型扇扫（SKIP_SYNTAX=1 可跳过）
+#   1) hd_proto_test   hd_selftest = 0，SPEC §3.2 五条 HEX 指令逐字节比对 OK，SVINFO/rawx 往返 OK，
+#                      故意破坏校验位 -> n_ckerr=1 且能重同步；rawx 自动拟合表头长度
+#   2) solver_test     4 个真值航向 + 跨 0° + 3 星拒绝 + AR 确认门 + 离群剔除 + EKF + 失效静音
+#   3) hc_tlm_test     $HC... 报文：XOR 校验、字段序、被抑制航向必须是 nan、整句丢弃不截断
+#   4) hc_cmd_test     命令语法、参数夹取、REINIT 语义（不重启就能重配传感器流）、
+#                      回复不越缓冲区、REBOOT 先回 OK 再重启
+#   最后自动对全部 14 个固件 .c 做 gcc -fsyntax-only 类型扇扫（SKIP_SYNTAX=1 可跳过）
 #   （host_test/esp_stub/ 是极简桩头，不参与固件构建）
 ```
 
@@ -344,6 +357,36 @@ W solver: board/baseline misalignment: phase pitch +1.3 deg vs IMU board pitch +
   `N unstable ACKs suppressed - the bus edges are marginal`；此时建议 `CONFIG_HC_I2C_KHZ=100`。
 - **开机没找到**：传感器任务每 5 s 自动重新探测，模块后上电/重新插好会自动上线
   （日志 `9-axis chain came up on a later probe (...) - magnetic fallback enabled`）。
+
+## 6.6 联网配置 / 调试通道（Web UI + UDP，默认编译剔除）
+
+完整语法与报文字段表在 **[PROTOCOL.md](PROTOCOL.md)**；这里只记开发板上的用法与陷阱。
+
+| 位置 | 默认 | 说明 |
+|---|---|---|
+| `CONFIG_HC_ENABLE_WIFI` | **n** | 发射突发 480–560 mA（SPEC §2.3 功耗红线），发布版不开 |
+| UDP 遥测推送 | 端口 `18100`，5 Hz | 需 `TLM ON` + 目标 IP + Wi-Fi 已连；链路不通时自动暂停不刷日志 |
+| UDP 命令服务 | 端口 `18101` | 回复回发送方源端口；`SET/GET/CAL/SV/IMU/SENS/NET/REINIT/TLM/WIFI` 全不用重烧 |
+| Web UI | 端口 `80` | `/` 单页（航向、解算质量、姿态、卫星表、命令框），`/status.json`，`/cmd?c=` |
+| GNSS UART 命令旁路 | 默认 n | 在 GNSS1/2 的 RX 线上发 `$STAT\r` 即可（先要求首字符 `$`，故不会误触接收机配置） |
+
+```bash
+# 编译/烧录联网版（独立的 sdkconfig.wifi + build_wifi/，不会污染默认构建）
+powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action flash -Port COM6 -Overlay wifi
+# PC 端
+python host_test/udp_tool.py listen                 # 收遥测（校 XOR）
+python host_test/udp_tool.py cmd  <ip> STAT          # 发一条命令
+python host_test/udp_tool.py sky  <ip>               # 只看卫星几何 + 导航行
+python host_test/udp_tool.py mon  <ip>               # 边收边发
+```
+
+两个踩过的坑（已修，改动时不要退回去）：
+
+- **覆盖配置必须追加**：只传 `-D SDKCONFIG_DEFAULTS=sdkconfig.wifi.defaults` 会丢掉
+  16 MB flash 与分区表（造出 2 MB 镜像）；而 PowerShell 传 `"a;b"` 会被剔成语法错误。
+  现方案：`idf.ps1` 把 `sdkconfig.defaults;sdkconfig.wifi.defaults` 作为**单个** cmake 参数传入。
+- **`hc_cmd.c` 里不能用 C 注释举例子**：写 `/* SET L=730 */` 会提前终止（`*/`）。
+
 ## 7. M2/M3 现场流程速查
 
 1. **零基线噪声自检（SPEC §6 M2）**：两块 `TAU1201` 接同一根有源天线（一分二功分器，注意 `DC PASS→UM982 / DC BLOCK→TAU1201`），上电后看日志行

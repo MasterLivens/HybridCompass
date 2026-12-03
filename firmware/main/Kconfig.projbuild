@@ -200,10 +200,77 @@ menu "HybridCompass application"
             Wuhan is about -3.0 deg -> -30; check the current IGRF value for the site.
 
     config HC_ENABLE_WIFI
-        bool "Start Wi-Fi (Web config / TCP broadcast) — M5 milestone"
+        bool "Start Wi-Fi STA (Web UI, UDP telemetry, command server)"
         default n
         help
             Keep OFF on bench power: TX bursts reach 480-560 mA and can brown-out
-            the dev-board LDO (SPEC §2.3).
+            the dev-board LDO (SPEC §2.3). Everything that talks to the network
+            (Web UI, UDP telemetry push, UDP command server) depends on this.
+
+    # These options always exist (hc_cfg.c reads them unconditionally),
+    # even when the radio is compiled out - only the radio is optional.
+
+        config HC_WIFI_SSID
+            string "Wi-Fi SSID"
+            default ""
+            help
+                Empty SSID = Wi-Fi starts but never connects (useful to test the
+                build without an access point). Can also be set with the command
+                'SET SSID=...' (NVS 'ssid').
+
+        config HC_WIFI_PASSPHRASE
+            string "Wi-Fi passphrase"
+            default ""
+
+        config HC_WIFI_STATIC_IP
+            string "Static IPv4 (empty = DHCP)"
+            default ""
+            help
+                Only four dotted-quad forms are accepted; anything else falls back
+                to DHCP.
+
+        config HC_WEB_ENABLE
+            bool "Serve the Web UI (esp_http_server)"
+            default y
+
+        config HC_WEB_PORT
+            int "Web UI TCP port"
+            default 80
+            range 1 65535
+
+        config HC_UDP_TLM_ENABLE
+            bool "Push telemetry over UDP"
+            default y
+
+        config HC_UDP_TLM_HOST
+            string "Telemetry destination IPv4 (unicast; empty = no destination)"
+            default ""
+            help
+                Set at runtime with 'TLM HOST=192.168.1.20' (NVS 'udph').
+
+        config HC_UDP_TLM_PORT
+            int "Telemetry destination UDP port"
+            default 18100
+
+        config HC_UDP_TLM_RATE_HZ
+            int "Telemetry push rate (Hz, 0 = paused)"
+            default 5
+            range 0 20
+
+        config HC_UDP_CMD_PORT
+            int "UDP command server port (0 = disabled)"
+            default 18101
+            range 0 65535
+
+    config HC_CMD_ENABLE_UART
+        bool "Accept command lines on the GNSS UART lines as well"
+        default n
+        help
+            Bench fallback for when there is no network and no free serial port:
+            a line addressed as '$STAT' + CR on a GNSS RX pin is answered on that
+            port's TX pin. Only lines that start with a known verb are consumed,
+            so the receiver's own NMEA traffic is untouched. Off by default
+            because it puts a second consumer on the receiver's wire.
 
 endmenu
+

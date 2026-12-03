@@ -9,7 +9,28 @@
 
 #include "esp_err.h"
 
+#define HC_CFG_HOST_MAX 40      /* IPv4 dotted quad or hostname            */
+#define HC_CFG_SSID_MAX  33
+#define HC_CFG_PASS_MAX  64
+
 typedef struct {
+    /* ---- network (M5): UDP telemetry push, command server, Web UI ----
+     * The fields always exist (so the command interpreter behaves identically in
+     * every build), but the radio itself is behind CONFIG_HC_ENABLE_WIFI: TX
+     * bursts reach 480-560 mA and the bench supply has a 500 mA red line
+     * (SPEC §2.3). Everything here is runtime-settable over PROTOCOL.md. */
+    bool     wifi_enable;           /* WIFI ON/OFF; join at boot if SSID set */
+    char     wifi_ssid[HC_CFG_SSID_MAX];
+    char     wifi_pass[HC_CFG_PASS_MAX];
+    char     static_ip[16];         /* empty = DHCP                          */
+    char     tlm_host[HC_CFG_HOST_MAX];
+    uint16_t tlm_port;
+    uint16_t cmd_port;
+    uint16_t web_port;
+    uint8_t  tlm_rate_hz;           /* 0 = paused (destination kept)         */
+    bool     tlm_enabled;
+    bool     web_enabled;
+
     /* geometry / installation */
     float baseline_m;         /* rigid antenna baseline, metres          */
     float heading_offset_deg; /* bow arrow offset of the baseline (deg)  */
@@ -50,6 +71,9 @@ extern "C" {
 
 void hc_cfg_set_defaults(void);
 esp_err_t hc_cfg_load(void);     /* NVS init + load, defaults on first run */
+/** Clamp/validate every value after an external (socket-driven) change. */
+void hc_cfg_sanitize(void);
+
 esp_err_t hc_cfg_save(void);
 
 /** Toggle/advance the min/max magnetometer calibration capture. */

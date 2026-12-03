@@ -9,6 +9,7 @@
 
 #include <math.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define HC_DEG2RAD (0.017453292519943295f)
@@ -87,6 +88,23 @@ typedef struct {
     int64_t t_us;             /* esp_timer timestamp of last update            */
     uint32_t seq;
 } hc_nav_t;
+
+/** Bounded string copy. Always NUL-terminates. snprintf(dst, cap, "%s")
+ *  of a longer field into a shorter one is a warning (-Wformat-truncation)
+ *  and a truncated SSID or passphrase is a field-service bug, so the copy is
+ *  done once, here, with the truncation visible in the caller's name. */
+static inline void hc_copy_str(char *dst, size_t cap, const char *src)
+{
+    size_t i = 0;
+    if (cap == 0) {
+        return;
+    }
+    while (i + 1 < cap && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
 
 #ifdef __cplusplus
 extern "C" {

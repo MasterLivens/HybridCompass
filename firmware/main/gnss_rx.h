@@ -84,6 +84,11 @@ typedef struct {
     volatile uint16_t rawx_stride;  /* record stride it uses (bytes)            */
     volatile uint8_t  rawx_logged;  /* how often the layout has been logged     */
     volatile uint32_t n_bytes;      /* raw UART bytes received (bring-up)     */
+    /* Optional text-command tap on the same lines (CONFIG_HC_CMD_ENABLE_UART):
+     * '$STAT' (plus CR) typed into the GNSS RX pin answers on its TX pin. */
+    bool     cmd_active;
+    uint16_t cmd_n;
+    char     cmd[96];
     uint8_t           peek[32];     /* first bytes seen on the wire, for debug */
     volatile uint32_t n_peek;
     volatile int64_t  last_raw_us;

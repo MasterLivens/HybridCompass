@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <stdio.h>
@@ -28,9 +29,13 @@
 #include "hc_board.h"
 #include "hc_bsp.h"
 #include "hc_cfg.h"
+#include "hc_cmd.h"
 #include "hc_pps.h"
 #include "hc_types.h"
 #include "hd_proto.h"
+#include "hc_udp.h"
+#include "hc_web.h"
+#include "hc_wifi.h"
 #include "imu_mag.h"
 #include "nav_out.h"
 #include "solver.h"
@@ -305,13 +310,33 @@ static void print_status(void)
                      isfinite(d.mag_heading_raw_deg) ? "ok" : "no magnetometer data");
         }
     }
+    const uint32_t w_imu = (uint32_t)(s_task_imu  ? uxTaskGetStackHighWaterMark(s_task_imu)  : 0);
+    const uint32_t w_sol = (uint32_t)(s_task_solve ? uxTaskGetStackHighWaterMark(s_task_solve) : 0);
+    const uint32_t w_nav = (uint32_t)(s_task_nav   ? uxTaskGetStackHighWaterMark(s_task_nav)   : 0);
+    uint32_t wmin = w_imu ? w_imu : 0xFFFFFFFFu;
+    if (w_sol && w_sol < wmin) {
+        wmin = w_sol;
+    }
+    if (w_nav && w_nav < wmin) {
+        wmin = w_nav;
+    }
+    hc_udp_report_stacks(wmin == 0xFFFFFFFFu ? 0u : wmin);
+
+    const uint32_t nfree = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    ESP_LOGI(TAG, "NET: wifi %s rssi=%d | udp push %s -> %s:%u @%u Hz (%lu pkts, %lu B) "
+                  "| cmd udp/%u (%lu) | web %s:%u | internal heap %u kB",
+             hc_wifi_connected() ? "up" : "down", hc_wifi_rssi(),
+             hc_udp_tlm_running() ? "on" : "off",
+             g_cfg.tlm_host[0] ? g_cfg.tlm_host : "-", (unsigned)g_cfg.tlm_port,
+             (unsigned)g_cfg.tlm_rate_hz, (unsigned long)hc_udp_tx_packets(),
+             (unsigned long)hc_udp_tx_bytes(), (unsigned)g_cfg.cmd_port,
+             (unsigned long)hc_udp_cmd_count(), hc_web_running() ? "on" : "off",
+             (unsigned)g_cfg.web_port, (unsigned)(nfree / 1024u));
     ESP_LOGI(TAG, "BUSY: N2K tx=%lu err=%lu | 0183 tx=%lu%s | stack free imu=%u solve=%u nav=%u words",
              (unsigned long)hc_n2k_tx_frames(), (unsigned long)hc_n2k_tx_errors(),
              (unsigned long)hc_nmea0183_tx_lines(),
              have_vin ? "" : " | VIN telemetry disabled",
-             (unsigned)(s_task_imu ? uxTaskGetStackHighWaterMark(s_task_imu) : 0),
-             (unsigned)(s_task_solve ? uxTaskGetStackHighWaterMark(s_task_solve) : 0),
-             (unsigned)(s_task_nav ? uxTaskGetStackHighWaterMark(s_task_nav) : 0));
+             (unsigned)w_imu, (unsigned)w_sol, (unsigned)w_nav);
     if (have_vin) {
         ESP_LOGI(TAG, "SUPPLY: %.2f V", (double)vin);
         static bool warned_low;
@@ -394,6 +419,28 @@ void app_main(void)
     if (hc_nmea0183_init(g_cfg.nmea0183_baud) != ESP_OK) {
         ESP_LOGE(TAG, "NMEA0183 init failed");
     }
+
+    /* ---------------- network (optional, off by default) ----------------
+     * Wi-Fi is the one feature that can push this board over the 500 mA power
+     * budget, so it stays behind CONFIG_HC_ENABLE_WIFI and the SSID has to be
+     * filled in deliberately. Nothing in the navigation path depends on it. */
+#if CONFIG_HC_ENABLE_WIFI
+    if (g_cfg.wifi_enable && g_cfg.wifi_ssid[0]) {
+        hc_wifi_start();
+        if (g_cfg.web_enabled) {
+            hc_web_start();
+        }
+    } else {
+        ESP_LOGW(TAG, "Wi-Fi compiled in but not armed (enable=%d ssid='%s') - "
+                      "set CONFIG_HC_WIFI_SSID or send 'WIFI SSID=... PASS=... ON' to udp/%u",
+                 (int)g_cfg.wifi_enable, g_cfg.wifi_ssid, (unsigned)g_cfg.cmd_port);
+    }
+#else
+    ESP_LOGI(TAG, "Wi-Fi disabled (CONFIG_HC_ENABLE_WIFI=n): the 500 mA bench budget and the "
+                  "RF environment both prefer it that way. UDP commands/telemetry still run if "
+                  "some other IP path exists.");
+#endif
+    hc_udp_start();
 
     xTaskCreatePinnedToCore(task_sensors, "imu100", 4096, NULL, 20, &s_task_imu, HC_CORE_SOLVER);
     xTaskCreatePinnedToCore(task_solver,  "solve",  8192, NULL, 19, &s_task_solve, HC_CORE_SOLVER);

@@ -52,6 +52,20 @@ void hc_cfg_set_defaults(void)
     g_cfg.mag_scale[0] = g_cfg.mag_scale[1] = g_cfg.mag_scale[2] = 1.0f;
     g_cfg.mag_calibrated = false;
     g_cfg.mag_field_nominal_uT = 45.0f;
+    g_cfg.tlm_port    = CONFIG_HC_UDP_TLM_PORT;
+    g_cfg.cmd_port    = CONFIG_HC_UDP_CMD_PORT;
+    g_cfg.web_port    = CONFIG_HC_WEB_PORT;
+    g_cfg.tlm_rate_hz = CONFIG_HC_UDP_TLM_RATE_HZ;
+    g_cfg.wifi_enable = false;
+#ifdef CONFIG_HC_ENABLE_WIFI
+    g_cfg.wifi_enable = true;
+    strncpy(g_cfg.wifi_ssid, CONFIG_HC_WIFI_SSID,     sizeof g_cfg.wifi_ssid - 1);
+    strncpy(g_cfg.wifi_pass, CONFIG_HC_WIFI_PASSPHRASE, sizeof g_cfg.wifi_pass - 1);
+    strncpy(g_cfg.static_ip, CONFIG_HC_WIFI_STATIC_IP,  sizeof g_cfg.static_ip - 1);
+    strncpy(g_cfg.tlm_host,  CONFIG_HC_UDP_TLM_HOST,    sizeof g_cfg.tlm_host - 1);
+    g_cfg.tlm_enabled = CONFIG_HC_UDP_TLM_ENABLE;
+    g_cfg.web_enabled = CONFIG_HC_WEB_ENABLE;
+#endif
     g_cfg.n2k_src_addr = CONFIG_HC_N2K_SRC_ADDR;
     g_cfg.nmea0183_baud = CONFIG_HC_NMEA0183_BAUD;
     g_cfg.cal_running = false;
@@ -80,6 +94,28 @@ esp_err_t hc_cfg_load(void)
         return ESP_OK;
     }
 
+    /* Network settings only exist once somebody used the command interface, so
+     * every read here is optional and leaves the compile-time default alone. */
+    {
+        size_t n;
+        n = sizeof g_cfg.wifi_ssid;  nvs_get_str(h, "ssid",  g_cfg.wifi_ssid, &n);
+        n = sizeof g_cfg.wifi_pass;  nvs_get_str(h, "wpass", g_cfg.wifi_pass, &n);
+        n = sizeof g_cfg.static_ip;  nvs_get_str(h, "sip",   g_cfg.static_ip, &n);
+        n = sizeof g_cfg.tlm_host;   nvs_get_str(h, "udph",  g_cfg.tlm_host,  &n);
+        uint32_t v = 0;
+        if (nvs_get_u32(h, "udpp", &v) == ESP_OK) { g_cfg.tlm_port = (uint16_t)v; }
+        v = 0;
+        if (nvs_get_u32(h, "cmdp", &v) == ESP_OK) { g_cfg.cmd_port = (uint16_t)v; }
+        v = 0;
+        if (nvs_get_u32(h, "webp", &v) == ESP_OK) { g_cfg.web_port = (uint16_t)v; }
+        v = 0;
+        if (nvs_get_u32(h, "udpr", &v) == ESP_OK) { g_cfg.tlm_rate_hz = (uint8_t)v; }
+        v = 0;
+        if (nvs_get_u32(h, "udpe", &v) == ESP_OK) { g_cfg.tlm_enabled = (v != 0); }
+        v = 0;
+        if (nvs_get_u32(h, "wfe", &v) == ESP_OK) { g_cfg.wifi_enable = (v != 0); }
+    }
+
     uint32_t u;
     get_f32(h, "bl",  &g_cfg.baseline_m);
     get_f32(h, "hofs", &g_cfg.heading_offset_deg);
@@ -106,23 +142,9 @@ esp_err_t hc_cfg_load(void)
     }
     nvs_close(h);
 
-    if (!isfinite(g_cfg.baseline_m) || g_cfg.baseline_m < 0.05f) {
-        g_cfg.baseline_m = (float)CONFIG_HC_BASELINE_MM / 1000.0f;
-    }
+    hc_cfg_sanitize();
     /* A mount offset beyond +-30 deg means somebody typed the wrong sign or the
      * board is not bolted down at all; better to ignore it than to trust it. */
-    if (!isfinite(g_cfg.mount_roll_deg)  || fabsf(g_cfg.mount_roll_deg)  > 30.0f) {
-        g_cfg.mount_roll_deg = 0.0f;
-    }
-    if (!isfinite(g_cfg.heading_offset_deg) || fabsf(g_cfg.heading_offset_deg) > 360.0f) {
-        g_cfg.heading_offset_deg = 0.0f;
-    }
-    if (!isfinite(g_cfg.mag_yaw_deg) || fabsf(g_cfg.mag_yaw_deg) > 360.0f) {
-        g_cfg.mag_yaw_deg = 0.0f;
-    }
-    if (!isfinite(g_cfg.mount_pitch_deg) || fabsf(g_cfg.mount_pitch_deg) > 30.0f) {
-        g_cfg.mount_pitch_deg = 0.0f;
-    }
     ESP_LOGI(TAG, "cfg: L=%.3f m  h_offset=%.2f deg  mag_yaw=%.1f deg  "
                   "mount roll/pitch=%+.1f/%+.1f deg  dec=%.2f deg (%s)  magcal=%s",
              (double)g_cfg.baseline_m, (double)g_cfg.heading_offset_deg,
@@ -152,6 +174,16 @@ esp_err_t hc_cfg_save(void)
     put_f32(h, "mpoff", g_cfg.mount_pitch_deg);
     put_f32(h, "myaw",  g_cfg.mag_yaw_deg);
     put_f32(h, "dec",  g_cfg.declination_deg);
+    nvs_set_str(h, "ssid",  g_cfg.wifi_ssid);
+    nvs_set_str(h, "wpass", g_cfg.wifi_pass);
+    nvs_set_str(h, "sip",   g_cfg.static_ip);
+    nvs_set_str(h, "udph",  g_cfg.tlm_host);
+    nvs_set_u32(h, "udpp",  g_cfg.tlm_port);
+    nvs_set_u32(h, "cmdp",  g_cfg.cmd_port);
+    nvs_set_u32(h, "webp",  g_cfg.web_port);
+    nvs_set_u32(h, "udpr",  g_cfg.tlm_rate_hz);
+    nvs_set_u32(h, "udpe",  g_cfg.tlm_enabled ? 1u : 0u);
+    nvs_set_u32(h, "wfe",   g_cfg.wifi_enable ? 1u : 0u);
     put_f32(h, "mogx", g_cfg.mag_offset[0]);
     put_f32(h, "mogy", g_cfg.mag_offset[1]);
     put_f32(h, "mogz", g_cfg.mag_offset[2]);
@@ -241,4 +273,48 @@ bool hc_magcal_finish(void)
              (double)g_cfg.mag_scale[1], (double)g_cfg.mag_scale[2],
              (double)g_cfg.mag_field_nominal_uT);
     return true;
+}
+
+/* Every value that can arrive from a socket must be clamped: a typo in
+ * 'SET L=730000' would otherwise hand a 730 km baseline to the mod-1 search. */
+void hc_cfg_sanitize(void)
+{
+    if (!isfinite(g_cfg.baseline_m) || g_cfg.baseline_m < 0.02f || g_cfg.baseline_m > 2.0f) {
+        g_cfg.baseline_m = (float)CONFIG_HC_BASELINE_MM / 1000.0f;
+    }
+    if (!isfinite(g_cfg.heading_offset_deg)) {
+        g_cfg.heading_offset_deg = 0.0f;
+    } else {
+        g_cfg.heading_offset_deg = hc_wrap360f(g_cfg.heading_offset_deg);
+    }
+    if (!isfinite(g_cfg.mag_yaw_deg)) {
+        g_cfg.mag_yaw_deg = 0.0f;
+    } else {
+        g_cfg.mag_yaw_deg = hc_wrap360f(g_cfg.mag_yaw_deg);
+    }
+    if (!isfinite(g_cfg.mount_roll_deg)  || fabsf(g_cfg.mount_roll_deg)  > 30.0f) {
+        g_cfg.mount_roll_deg = 0.0f;
+    }
+    if (!isfinite(g_cfg.mount_pitch_deg) || fabsf(g_cfg.mount_pitch_deg) > 30.0f) {
+        g_cfg.mount_pitch_deg = 0.0f;
+    }
+    if (!isfinite(g_cfg.declination_deg) || fabsf(g_cfg.declination_deg) > 180.0f) {
+        g_cfg.declination_deg = 0.0f;
+        g_cfg.declination_set = false;
+    }
+    if (g_cfg.tlm_port == 0) { g_cfg.tlm_port = CONFIG_HC_UDP_TLM_PORT; }
+    if (g_cfg.web_port == 0) { g_cfg.web_port = CONFIG_HC_WEB_PORT; }
+    if (g_cfg.tlm_rate_hz > 20) { g_cfg.tlm_rate_hz = 20; }
+    /* strncpy does not guarantee termination when the source is exactly the field
+     * length; close the strings before anything prints or compares them. */
+    g_cfg.wifi_ssid[sizeof g_cfg.wifi_ssid - 1] = '\0';
+    if (g_cfg.web_port == g_cfg.cmd_port) {
+        /* One port cannot be both an HTTP listener and a UDP command socket -
+         * the collision is always a typo, and fixing it silently beats a socket
+         * that fails to bind at boot. */
+        g_cfg.cmd_port = (uint16_t)(g_cfg.web_port + 1u);
+    }
+    g_cfg.wifi_pass[sizeof g_cfg.wifi_pass - 1] = '\0';
+    g_cfg.tlm_host[sizeof g_cfg.tlm_host - 1]   = '\0';
+    g_cfg.static_ip[sizeof g_cfg.static_ip - 1] = '\0';
 }

@@ -78,3 +78,19 @@ CONFIG_HC_USE_SENSOR_INT_PINS=n
 CONFIG_HC_I2C_KHZ=400
 CONFIG_HC_ENABLE_VIN_ADC=n
 CONFIG_HC_MAG_DECLINATION_TENTHS=-30
+
+# --------------------------------------------------------------------------
+# Network / debug (PROTOCOL.md). Off by default: Wi-Fi TX bursts reach
+# 480-560 mA and the bench supply has a 500 mA red line (SPEC 2.3), and an extra
+# 2.4 GHz transmitter 30 cm from a GNSS LNA is not something to add silently
+# during RTK bring-up. Turn it on deliberately:
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wifi.defaults" ...
+# or flip CONFIG_HC_ENABLE_WIFI=y and set the SSID.
+CONFIG_HC_ENABLE_WIFI=n
+CONFIG_HC_WEB_ENABLE=y
+CONFIG_HC_WEB_PORT=80
+CONFIG_HC_UDP_TLM_ENABLE=y
+CONFIG_HC_UDP_TLM_PORT=18100
+CONFIG_HC_UDP_TLM_RATE_HZ=5
+CONFIG_HC_UDP_CMD_PORT=18101
+CONFIG_HC_CMD_ENABLE_UART=n

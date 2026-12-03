@@ -1,0 +1,308 @@
+/**
+ * hc_web.c — the browser view of a HybridCompass on the bench.
+ *
+ * Deliberately small: one HTML page, one JSON endpoint, one command endpoint.
+ * The page polls /status.json once a second, which keeps the rendering honest
+ * (no server push, no websockets, no extra RAM).
+ *
+ * Safety: the page can only call the same command interpreter as UDP, and that
+ * interpreter never republishes a heading by itself - so opening the page cannot
+ * make the device emit a heading it would otherwise suppress.
+ */
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_heap_caps.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "sdkconfig.h"
+
+#include "gnss_rx.h"
+#include "hc_cfg.h"
+#include "hc_cmd.h"
+#include "hc_pps.h"
+#include "hc_types.h"
+#include "hc_web.h"
+#include "hc_wifi.h"
+#include "imu_mag.h"
+#include "nav_out.h"
+#include "solver.h"
+
+static const char *TAG = "web";
+static httpd_handle_t s_srv;
+static int s_hits;
+static bool s_udp_running;
+static int s_udp_port;
+
+void hc_web_report_udp(bool running, int port)
+{
+    s_udp_running = running;
+    s_udp_port = port;
+}
+
+bool hc_web_running(void)      { return s_srv != NULL; }
+int  hc_web_client_count(void) { return s_hits; }
+
+/* ------------------------------------------------------------------- page */
+static const char PAGE[] =
+    "<!doctype html><html><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>HybridCompass</title><style>"
+    "body{font:14px/1.5 system-ui,sans-serif;margin:1.2em;background:#101418;color:#dde}"
+    "h1{font-size:1.15em;margin:0 0 .3em}h2{font-size:1em;margin:1.1em 0 .3em;color:#8fc}"
+    "table{border-collapse:collapse;width:100%;max-width:940px}"
+    "td,th{padding:.16em .5em;border-bottom:1px solid #2a3138;text-align:right}"
+    "th{color:#9ab;font-weight:600}td.l,th.l{text-align:left}"
+    ".ok{color:#5d5}.bad{color:#f66}.dim{color:#789}"
+    "pre{background:#0a0e12;padding:.5em;white-space:pre-wrap;border:1px solid #2a3138}"
+    "input{width:72%;padding:.3em}</style></head><body>"
+    "<h1>HybridCompass <span class=dim id=id></span></h1>"
+    "<div id=hdg style='font-size:1.7em'></div><div class=dim id=why>connecting...</div>"
+    "<h2>Solution quality</h2><table id=sol></table>"
+    "<h2>Attitude and sensors</h2><table id=att></table>"
+    "<h2>Satellites - elevation / azimuth in the antenna body frame</h2><table id=sv></table>"
+    "<h2>Command</h2><form onsubmit='return go()'>"
+    "<input id=c placeholder='STAT | CFG | SV | SET L=730 | TLM HOST=192.168.1.20 PORT=18100 RATE=5 ON'>"
+    "<button>send</button></form><pre id=o>ready</pre><script>"
+    "function f(v,n){if(v===null||v===undefined||!isFinite(v)){return 'nan'}return Number(v).toFixed(n)}"
+    "function yn(v){return v?'<span class=ok>yes</span>':'<span class=bad>no</span>'}"
+    "function row(a){var s='<tr>',i;for(i=0;i<a.length;i++){s+=(i%2?'<td>':'<td class=l>')+a[i]+'</td>'}return s+'</tr>'}"
+    "function head(a){var s='<tr>',i;for(i=0;i<a.length;i++){s+=(i%2?'<th>':'<th class=l>')+a[i]+'</th>'}return s+'</tr>'}"
+    "async function go(){var q=await fetch('/cmd?c='+encodeURIComponent(document.getElementById('c').value));document.getElementById('o').textContent=await q.text();return false}"
+    "async function tick(){var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){document.getElementById('why').innerHTML='<span class=bad>no data from the device</span>';return}"
+    "document.getElementById('id').textContent=d.id+' at '+d.ip+', up '+d.up+'s';"
+    "document.getElementById('hdg').innerHTML='HDG '+f(d.hdg_true,2)+'&#176; true <span class=dim>/</span> '+f(d.hdg_mag,2)+'&#176; mag';"
+    "document.getElementById('why').innerHTML=(d.valid?'<span class=ok>heading published</span>':'<span class=bad>OUTPUT SUPPRESSED</span>')+' &nbsp; src='+d.src+' &nbsp; rms='+f(d.rms,4)+' cyc';"
+    "document.getElementById('sol').innerHTML=row(['fix',yn(d.fix),'published',yn(d.valid),'nsat/ndd',d.nsat+'/'+d.ndd])+row(['rms [cyc]',f(d.rms,4),'dd sigma [cyc]',f(d.dds,4),'worst resid [cyc]',f(d.worst,4)])+row(['channel funnel',d.funnel.join(' > '),'inliers',d.nin,'rejected',d.nout]);"
+    "document.getElementById('att').innerHTML=row(['roll',f(d.roll,2),'pitch',f(d.pitch,2),'yaw rate',f(d.rot,3),'compass heading',f(d.maghdg,2)])+row(['|B| [uT]',f(d.B,1),'mag temp [C]',f(d.magT,1),'mag cal',d.magcal,'imu/mag errors',d.imuerr+'/'+d.magerr])+row(['PPS ant1',d.pps1,'PPS ant2',d.pps2,'skew [ns]',d.skew,'wifi',d.wifi+' '+d.rssi+' dBm','udp',d.udp]);"
+    "var t=head(['SV','El','Az','C/N0','SNR','lock','signal','carr frac']),i;"
+    "for(i=0;i<d.svs.length;i++){var v=d.svs[i];t+=row([v[0],v[1],v[2],v[3],v[4],v[5],v[6],f(v[7],4)])}"
+    "document.getElementById('sv').innerHTML=t}"
+    "setInterval(tick,1000);tick()"
+    "</script></body></html>";
+
+/* -------------------------------------------------------------- JSON output */
+typedef struct { char *p; size_t n, cap; } jb_t;
+
+static void jb(jb_t *b, const char *fmt, ...)
+{
+    const size_t room = (b->cap > b->n) ? b->cap - b->n : 0;
+    va_list ap;
+    va_start(ap, fmt);
+    const int w = vsnprintf(b->p ? b->p + b->n : NULL, room, fmt, ap);
+    va_end(ap);
+    if (w > 0 && (size_t)w < room) {
+        b->n += (size_t)w;
+    }
+}
+
+/** A suppressed heading must arrive as null, never as a plausible 0.0. */
+static void jb_num(jb_t *b, const char *key, float v, int digits)
+{
+    if (key) {
+        jb(b, ",\"%s\":", key);
+    }
+    if (isfinite(v)) {
+        jb(b, "%.*f", digits, (double)v);
+    } else {
+        jb(b, "null");
+    }
+}
+
+static esp_err_t handler_status_json(httpd_req_t *req)
+{
+    size_t cap = 4096;
+    char *buf = NULL;
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > (16u << 10)) {
+        buf = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (buf) {
+            cap = 8192;
+        }
+    }
+    if (!buf) {
+        buf = malloc(cap);
+    }
+    if (!buf) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+        return ESP_FAIL;
+    }
+
+    const hc_nav_t n = hc_solver_nav();
+    const hc_solver_diag_t d = hc_solver_diag();
+    const hc_sensor_stat_t *s = hc_sensors_status();
+    const hc_pps_stat_t *p1 = hc_pps_status(0), *p2 = hc_pps_status(1);
+    jb_t b = { buf, 0, cap };
+
+    jb(&b, "{\"id\":\"%s\",\"ip\":\"%s\",\"up\":%lld",
+       hc_cmd_version_string(), hc_wifi_ip(),
+       (long long)(esp_timer_get_time() / 1000000LL));
+    jb(&b, ",\"src\":\"%s\"",
+       n.src == HC_SRC_GNSS ? "GNSS" : (n.src == HC_SRC_MAG ? "MAG" :
+       (n.src == HC_SRC_EKF ? "EKF-hold" : "none")));
+    jb(&b, ",\"valid\":%s,\"fix\":%s,\"magvalid\":%s,\"decset\":%s",
+       n.valid ? "true" : "false", d.fix ? "true" : "false",
+       n.mag_valid ? "true" : "false", n.declination_set ? "true" : "false");
+    jb_num(&b, "hdg_true", n.heading_true_deg, 2);
+    jb_num(&b, "hdg_mag", n.heading_mag_deg, 2);
+    jb_num(&b, "roll", n.roll_deg, 2);
+    jb_num(&b, "pitch", n.pitch_deg, 2);
+    jb_num(&b, "rot", n.rot_rads * HC_RAD2DEG, 3);
+    jb_num(&b, "rms", d.rms_cycles, 4);
+    jb_num(&b, "dds", d.dd_sigma_cycles, 4);
+    jb_num(&b, "worst", d.worst_res_cycles, 4);
+    jb(&b, ",\"nsat\":%d,\"ndd\":%d,\"nchan\":%d,\"nin\":%d,\"nout\":%d",
+       d.n_sat, d.n_dd, d.n_chan_in, d.n_inlier, d.n_outlier);
+    jb(&b, ",\"funnel\":[%d,%d,%d,%d,%d]",
+       d.n_chan_in, d.n_snr_ok, d.n_pair_ok, d.n_geo_ok, d.n_elev_ok);
+    jb_num(&b, "maghdg", d.mag_heading_raw_deg, 2);
+    jb_num(&b, "B", sqrtf(s->mag_last[0] * s->mag_last[0] +
+                          s->mag_last[1] * s->mag_last[1] +
+                          s->mag_last[2] * s->mag_last[2]), 1);
+    jb_num(&b, "magT", s->mag_temp_c, 1);
+    jb(&b, ",\"magcal\":\"%s\",\"imuerr\":%lu,\"magerr\":%lu",
+       g_cfg.mag_calibrated ? "stored" : (g_cfg.cal_running ? "RUNNING" : "none"),
+       (unsigned long)s->n_imu_read_err, (unsigned long)s->n_mag_read_err);
+    jb(&b, ",\"pps1\":\"%lu edges / %ld ns\",\"pps2\":\"%lu edges / %ld ns\",\"skew\":%ld",
+       (unsigned long)p1->n_edges, (long)p1->jitter_ns,
+       (unsigned long)p2->n_edges, (long)p2->jitter_ns, (long)p1->skew_ns);
+    jb(&b, ",\"rssi\":%d,\"wifi\":\"%s\",\"udp\":\"%s (%u)\"", hc_wifi_rssi(), hc_wifi_connected() ? "connected" : "down",
+       s_udp_running ? "pushing" : "off", (unsigned)s_udp_port);
+
+    /* Satellite rows straight out of the last paired epoch of antenna 0. A static
+     * hc_epoch_t is ~5 kB and must not sit on the httpd task stack. */
+    static hc_epoch_t ep;
+    jb(&b, ",\"svs\":[");
+    if (hc_gnss_snapshot(0, &ep)) {
+        for (int i = 0; i < ep.ngeo; i++) {
+            int snr = 0, lock = 0;
+            unsigned sig = 0;
+            float carr = NAN;
+            for (int j = 0; j < ep.nchan; j++) {
+                if (ep.chan[j].key == ep.geo[i].key) {
+                    snr = ep.chan[j].snr;
+                    lock = ep.chan[j].lock;
+                    sig = ep.chan[j].sig;
+                    carr = ep.chan[j].carr_frac;
+                    break;
+                }
+            }
+            jb(&b, "%s[%u,%d,%d,%u,%u,%u,\"%04X\",", i ? "," : "",
+               ep.geo[i].key, ep.geo[i].elev, ep.geo[i].azim, ep.geo[i].cno,
+               snr, lock, sig);
+            jb_num(&b, NULL, carr, 5);
+            jb(&b, "]");
+        }
+    }
+    jb(&b, "]}");
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_send(req, buf, (long)b.n);
+    free(buf);
+    s_hits++;
+    return ESP_OK;
+}
+
+/* --------------------------------------------------------------------- /cmd */
+static void url_decode(const char *src, char *dst, size_t cap)
+{
+    size_t i = 0;
+    while (*src && i + 1 < cap) {
+        if (*src == '%' && src[1] && src[2]) {
+            char hex[3] = { src[1], src[2], 0 };
+            dst[i++] = (char)strtol(hex, NULL, 16);
+            src += 3;
+        } else if (*src == '+') {
+            dst[i++] = ' ';
+            src++;
+        } else {
+            dst[i++] = *src++;
+        }
+    }
+    dst[i] = '\0';
+}
+
+static esp_err_t handler_cmd(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    const size_t need = httpd_req_get_url_query_len(req);
+    if (need == 0 || need > 512) {
+        httpd_resp_sendstr(req, "ERR no command (use /cmd?c=STAT)\r\n");
+        return ESP_OK;
+    }
+    char q[520];
+    httpd_req_get_url_query_str(req, q, sizeof q);
+    const char *c = strstr(q, "c=");
+    if (!c) {
+        httpd_resp_sendstr(req, "ERR missing c= parameter\r\n");
+        return ESP_OK;
+    }
+    char line[256];
+    url_decode(c + 2, line, sizeof line);
+
+    char *rep = malloc(HC_CMD_REPLY_MAX);
+    if (!rep) {
+        rep = heap_caps_malloc(HC_CMD_REPLY_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (!rep) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+        return ESP_FAIL;
+    }
+    const int w = hc_cmd_exec(line, rep, HC_CMD_REPLY_MAX);
+    httpd_resp_send(req, rep, w);
+    free(rep);
+    ESP_LOGI(TAG, "web command: %.64s", line);
+    s_hits++;
+    return ESP_OK;
+}
+
+static esp_err_t handler_page(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+esp_err_t hc_web_start(void)
+{
+    if (s_srv) {
+        return ESP_OK;
+    }
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.server_port = (uint16_t)(g_cfg.web_port ? g_cfg.web_port : 80);
+    cfg.max_uri_handlers = 4;
+    cfg.stack_size = 6144;
+
+    const esp_err_t e = httpd_start(&s_srv, &cfg);
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "httpd_start on port %u failed (%s)",
+                 (unsigned)cfg.server_port, esp_err_to_name(e));
+        s_srv = NULL;
+        return e;
+    }
+    static const httpd_uri_t uris[] = {
+        { .uri = "/",            .method = HTTP_GET, .handler = handler_page },
+        { .uri = "/status.json", .method = HTTP_GET, .handler = handler_status_json },
+        { .uri = "/cmd",         .method = HTTP_GET, .handler = handler_cmd },
+    };
+    for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) {
+        httpd_register_uri_handler(s_srv, &uris[i]);
+    }
+    ESP_LOGI(TAG, "Web UI: http://%s:%u/   (Wi-Fi SSID '%s')",
+             hc_wifi_ip(), (unsigned)cfg.server_port, g_cfg.wifi_ssid);
+    return ESP_OK;
+}
+
+void hc_web_stop(void)
+{
+    if (s_srv) {
+        httpd_stop(s_srv);
+        s_srv = NULL;
+    }
+}

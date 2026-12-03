@@ -26,13 +26,29 @@
 #define CONFIG_HC_SENS_RST_GPIO 15
 #define CONFIG_HC_USE_SENSOR_INT_PINS 1
 #define CONFIG_HC_I2C_KHZ 400
+#define CONFIG_HC_WIFI_SSID ""
+#define CONFIG_HC_WIFI_PASSPHRASE ""
+#define CONFIG_HC_WIFI_STATIC_IP ""
+#define CONFIG_HC_UDP_TLM_HOST ""
+#define CONFIG_HC_UDP_TLM_PORT 18100
+#define CONFIG_HC_UDP_CMD_PORT 18101
+#define CONFIG_HC_WEB_PORT 80
+#define CONFIG_HC_UDP_TLM_RATE_HZ 5
+#define CONFIG_HC_UDP_TLM_ENABLE 1
+#define CONFIG_HC_WEB_ENABLE 1
+#define CONFIG_HC_CMD_ENABLE_UART 0
 #define CONFIG_HC_MAG_DECLINATION_TENTHS 0
 #define CONFIG_HC_HEADING_OFFSET_TENTHS 0
 #define CONFIG_HC_MAG_YAW_TENTHS 0
 #define CONFIG_HC_MOUNT_ROLL_TENTHS 0
 #define CONFIG_HC_MOUNT_PITCH_TENTHS 0
 #define CONFIG_HC_BOOT_LOG_DELAY_MS 0
-#define CONFIG_HC_ENABLE_WIFI 0
+/* The host sweep mirrors a Wi-Fi-ENABLED build so that the network branches
+ * of hc_cmd/hc_cfg/app_main are type-checked as well. IDF only defines the
+ * macro when the option is y, and the firmware tests it with #ifdef, so this
+ * stub must not define it at all for a Wi-Fi-less configuration.
+ */
+#define CONFIG_HC_ENABLE_WIFI 1
 
 /* --- SoC / toolchain bits the firmware touches --- */
 #define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 240

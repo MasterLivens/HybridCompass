@@ -15,6 +15,7 @@
 
 #include "gnss_rx.h"
 #include "hc_board.h"
+#include "hc_cmd.h"
 #include "hc_types.h"
 
 static const char *TAG = "gnss";
@@ -401,6 +402,45 @@ static void gnss_handle_msg(hc_gnss_t *g, const hd_msg_t *m)
     }
 }
 
+#if CONFIG_HC_CMD_ENABLE_UART
+/* Commands addressed as '$CFG' + CR on the GNSS RX pin answer on the same port. It
+ * exists because the bench often has only those two wires convenient; the
+ * receiver itself ignores the reply lines (unknown NMEA verbs). */
+void hc_gnss_cmd_tap(hc_gnss_t *g, uint8_t b)
+{
+    if (!g->cmd_active) {
+        if (b != '$') {
+            return;
+        }
+        g->cmd_active = true;
+        g->cmd_n = 0;
+        return;
+    }
+    if (b == '\r' || b == '\n') {
+        g->cmd_active = false;
+        g->cmd[g->cmd_n] = '\0';
+        if (g->cmd_n == 0 || !hc_cmd_looks_like_command(g->cmd)) {
+            return;                      /* the receiver's own NMEA, not for us */
+        }
+        char *rep = malloc(HC_CMD_REPLY_MAX);
+        if (!rep) {
+            return;
+        }
+        const int w = hc_cmd_exec(g->cmd, rep, HC_CMD_REPLY_MAX);
+        uart_write_bytes(g->port, rep, (size_t)w);
+        uart_flush(g->port);
+        free(rep);
+        ESP_LOGI(TAG, "ANT%d: command over the GNSS UART: %.48s", g->ant, g->cmd);
+        return;
+    }
+    if (g->cmd_n + 1u < sizeof g->cmd) {
+        g->cmd[g->cmd_n++] = (char)b;
+    } else {
+        g->cmd_active = false;           /* over-long line: drop it */
+    }
+}
+#endif
+
 /* ------------------------------------------------------------------ UART task */
 static void gnss_rx_task(void *arg)
 {
@@ -455,6 +495,9 @@ static void gnss_rx_task(void *arg)
                 gnss_handle_msg(g, &msg);
             }
             nmea_feed(g, buf[i]);
+#if CONFIG_HC_CMD_ENABLE_UART
+            hc_gnss_cmd_tap(g, buf[i]);
+#endif
         }
     }
 }

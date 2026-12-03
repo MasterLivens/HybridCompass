@@ -1,0 +1,205 @@
+/**
+ * cmd_stubs.c — fakes for everything hc_cmd.c calls outside the config layer.
+ *
+ * The command interpreter is deliberately testable: hc_cmd.c + the real hc_cfg.c
+ * link against these stubs on the host, so PROTOCOL.md's grammar, clamping and
+ * "answer first, act second" behaviour are pinned by tests rather than by a
+ * serial console. Every counter here is asserted in hc_cmd_test.c.
+ */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_err.h"
+
+#include "gnss_rx.h"
+#include "hc_cfg.h"
+#include "hc_cmd.h"
+#include "hc_pps.h"
+#include "hc_tlm.h"
+#include "hc_types.h"
+#include "hc_udp.h"
+#include "hc_web.h"
+#include "hc_wifi.h"
+#include "imu_mag.h"
+#include "nav_out.h"
+#include "solver.h"
+
+/* hc_cmd.c reads the receiver counters straight out of this array. */
+hc_gnss_t g_gnss[2];
+
+/* ------------------------------------------------------- what the test watches */
+int t_cfg_save, t_udp_notify, t_gnss_rearm, t_gnss_ant = -1;
+int t_wifi_start, t_wifi_disconnect, t_wifi_creds;
+int t_restart, t_sensors_init, t_nvs_commit;
+char t_last_ssid[64];
+
+/* --------------------------------------------------------------- ESP-IDF bits */
+int64_t esp_timer_get_time(void) { return 1234567890LL; }
+const char *esp_err_to_name(esp_err_t e) { (void)e; return "STUB"; }
+unsigned long heap_caps_get_free_size(unsigned caps) { (void)caps; return 102400; }
+unsigned long heap_caps_get_total_size(unsigned caps) { (void)caps; return 204800; }
+void *heap_caps_calloc(size_t n, size_t d, unsigned caps) { (void)caps; return calloc(n, d); }
+int esp_reset_reason(void) { return 1; }
+const char *esp_get_idf_version(void) { return "5.4.0-host"; }
+void esp_restart(void) { t_restart++; }
+void vTaskDelay(TickType_t t) { (void)t; }
+
+/* NVS: every read misses, so hc_cfg_load() leaves the Kconfig defaults alone. */
+esp_err_t nvs_flash_init(void) { return ESP_OK; }
+esp_err_t nvs_flash_erase(void) { return ESP_OK; }
+esp_err_t nvs_open(const char *ns, int mode, unsigned *out)
+{
+    (void)ns; (void)mode;
+    *out = 1;
+    return ESP_OK;
+}
+void nvs_close(unsigned h) { (void)h; }
+esp_err_t nvs_get_u32(unsigned h, const char *k, uint32_t *v) { (void)h; (void)k; (void)v; return 0x1102; }
+esp_err_t nvs_get_str(unsigned h, const char *k, char *v, size_t *n) { (void)h; (void)k; (void)v; (void)n; return 0x1102; }
+esp_err_t nvs_set_u32(unsigned h, const char *k, uint32_t v) { (void)h; (void)k; (void)v; return ESP_OK; }
+esp_err_t nvs_set_str(unsigned h, const char *k, const char *v) { (void)h; (void)k; (void)v; return ESP_OK; }
+esp_err_t nvs_commit(unsigned h) { (void)h; t_nvs_commit++; return ESP_OK; }
+
+/* ------------------------------------------------------------------ modules */
+hc_nav_t hc_solver_nav(void)
+{
+    hc_nav_t n;
+    memset(&n, 0, sizeof n);
+    n.heading_true_deg = 211.20f;
+    n.heading_mag_deg  = 283.76f;
+    n.roll_deg = -1.2f;
+    n.pitch_deg = 2.3f;
+    n.rot_rads = 0.0175f;                    /* ~1 deg/s */
+    n.src = HC_SRC_GNSS;
+    n.valid = true;
+    n.mag_valid = false;
+    n.declination_set = true;
+    return n;
+}
+
+hc_solver_diag_t hc_solver_diag(void)
+{
+    hc_solver_diag_t d;
+    memset(&d, 0, sizeof d);
+    d.fix = true;
+    d.n_sat = 12;
+    d.n_dd = 11;
+    d.rms_cycles = 0.0421f;
+    d.second_rms_cycles = 0.19f;
+    d.second_sep_deg = 155.0f;
+    d.dd_sigma_cycles = 0.208f;
+    d.dd_sigma_n = 1234;
+    d.best_heading_deg = 211.2f;
+    d.best_pitch_deg = 1.3f;
+    d.accepted_fix_deg = 211.2f;
+    d.mag_heading_raw_deg = 283.76f;
+    d.mag_calibrated = false;
+    d.n_chan_in = 42;
+    d.n_snr_ok = 30;
+    d.n_pair_ok = 20;
+    d.n_geo_ok = 13;
+    d.n_elev_ok = 13;
+    d.n_inlier = 10;
+    d.n_outlier = 1;
+    d.worst_res_cycles = 0.148f;
+    return d;
+}
+
+static hc_sensor_stat_t s_stat;
+const hc_sensor_stat_t *hc_sensors_status(void)
+{
+    s_stat.mag_present = true;
+    s_stat.mag_last[0] = 5.0f;
+    s_stat.mag_last[1] = 22.0f;
+    s_stat.mag_last[2] = -30.0f;
+    s_stat.mag_temp_c = 31.4f;
+    snprintf(s_stat.whoami_txt, sizeof s_stat.whoami_txt, "ISM330DHCX @0x6B who=0x6B");
+    return &s_stat;
+}
+
+esp_err_t hc_sensors_init(hc_sensor_stat_t *out)
+{
+    t_sensors_init++;
+    if (out) {
+        memset(out, 0, sizeof *out);
+    }
+    return ESP_OK;
+}
+
+static hc_pps_stat_t s_pps[2];
+const hc_pps_stat_t *hc_pps_status(int ant)
+{
+    s_pps[ant].n_edges = 100;
+    s_pps[ant].jitter_ns = 12;
+    s_pps[ant].locked = true;
+    s_pps[ant].skew_ns = 3;
+    return &s_pps[ant];
+}
+
+uint32_t hc_n2k_tx_frames(void) { return 1000; }
+uint32_t hc_n2k_tx_errors(void) { return 0; }
+uint32_t hc_nmea0183_tx_lines(void) { return 500; }
+uint32_t hc_nmea0183_rx_bytes(void) { return 0; }
+
+bool hc_gnss_snapshot(int ant, hc_epoch_t *out)
+{
+    (void)ant;
+    memset(out, 0, sizeof *out);
+    out->have_raw = true;
+    out->have_geo = true;
+    out->nchan = 3;
+    out->ngeo = 3;
+    /* A tiny but plausible sky: two GEO-ish high satellites and one low. */
+    static const struct { uint16_t key; int8_t el; int16_t az; uint8_t cno; uint8_t snr; } sky[] = {
+        { 1, 67, 60, 32, 43 }, { 10, 21, -140, 26, 34 }, { 205, 55, 120, 45, 51 },
+    };
+    for (int i = 0; i < 3; i++) {
+        out->geo[i].key = sky[i].key;
+        out->geo[i].elev = sky[i].el;
+        out->geo[i].azim = sky[i].az;
+        out->geo[i].cno = sky[i].cno;
+        out->geo[i].pseudorange = 20316600.0;
+        out->chan[i].key = sky[i].key;
+        out->chan[i].snr = sky[i].snr;
+        out->chan[i].lock = 11;
+        out->chan[i].sig = 0x0002;
+        out->chan[i].carr_frac = 0.84f + (float)i * 0.05f;
+    }
+    return true;
+}
+
+esp_err_t hc_gnss_enable_stream(int ant, bool on)
+{
+    (void)on;
+    t_gnss_rearm++;
+    t_gnss_ant = ant;
+    return ESP_OK;
+}
+
+uint32_t hc_udp_tx_packets(void) { return 42; }
+uint32_t hc_udp_tx_bytes(void) { return 12000; }
+uint32_t hc_udp_cmd_count(void) { return 7; }
+bool hc_udp_tlm_running(void) { return g_cfg.tlm_enabled; }
+void hc_udp_notify_config_changed(void) { t_udp_notify++; }
+void hc_udp_report_stacks(uint32_t w) { (void)w; }
+esp_err_t hc_udp_start(void) { return ESP_OK; }
+
+bool hc_web_running(void) { return false; }
+void hc_web_report_udp(bool r, int p) { (void)r; (void)p; }
+
+bool hc_wifi_connected(void) { return false; }
+const char *hc_wifi_ip(void) { return "192.168.1.55"; }
+int hc_wifi_rssi(void) { return -57; }
+void hc_wifi_reconnect(void) { }
+void hc_wifi_disconnect(void) { t_wifi_disconnect++; }
+void hc_wifi_set_credentials(const char *ssid, const char *pass)
+{
+    (void)pass;
+    t_wifi_creds++;
+    if (ssid) {
+        snprintf(t_last_ssid, sizeof t_last_ssid, "%s", ssid);
+    }
+}
+esp_err_t hc_wifi_start(void) { t_wifi_start++; return ESP_OK; }
