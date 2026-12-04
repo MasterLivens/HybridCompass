@@ -194,6 +194,12 @@ int main(void)
     run("TLM FOO=1");
     CHECK(out[0] == 'E');
 
+    /* ---------------- the time base that decides whether a GNSS angle exists */
+    run("STAT");
+    CHECK(has("STAT time pair=ok key=1PPS dt_1pps=+0.007 ms edge_diff=0"));
+    CHECK(has("epoch-base a1 follows its 1PPS (400 ok / 0 bad, resid +0.4 ms,"));
+    CHECK(has("a2 follows its 1PPS (398 ok / 1 bad, resid -0.3 ms,"));
+
     /* ------------------------------- the NMEA0183 line rate is a live setting */
     run("SET BAUD0183=115200");
     CHECK(out[0] == 'O');                                   /* OK */

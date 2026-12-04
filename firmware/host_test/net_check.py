@@ -193,7 +193,9 @@ def main(argv):
         # what the output gate decided.
         rawk = ("gnsshd", "gnsspt", "gnss2rms", "gnss2sep", "gnssar", "gnssage",
                 "maghdg", "magdec", "maghdgtrue", "magage", "hdgdiff", "imuage",
-                "pairwhy", "pairdt", "pairch", "paircnt", "itowdiff")
+                "pairwhy", "pairdt", "pairch", "paircnt", "itowdiff",
+                "pairkey", "pairpps", "pairedge", "pairlock", "pairlok",
+                "pairlbad", "pairresid", "pairemit")
         missing = [k for k in rawk if k not in js]
         check(not missing, "JSON carries the raw per-sensor angles",
               "missing: " + ",".join(missing) if missing else "ok")
@@ -212,6 +214,10 @@ def main(argv):
               % (js.get("gnsskbps"), js.get("gnssbus"),
                  (js.get("gnsskbps") or [0, 0])[1], (js.get("gnssbus") or [0, 0])[1],
                  js.get("gnssbaud")))
+        print("  time base: key=%s 1PPS edge offset %s ms | epoch-base locks %s "
+              "(ok %s, bad %s)"
+              % (js.get("pairkey"), js.get("pairpps"), js.get("pairlock"),
+                 js.get("pairlok"), js.get("pairlbad")))
         print("  raw angles: GNSS %s deg | compass %s mag = %s true | GNSS-compass %s"
               " | pairing %s (%s ms) | nav-time diff %s s"
               % (js.get("gnsshd"), js.get("maghdg"), js.get("maghdgtrue"),

@@ -47,7 +47,14 @@ typedef struct {
 typedef struct {
     bool     have_raw;
     bool     have_geo;
-    double   t_epoch;       /* exact 1 Hz epoch stamp (s) — pairing key */
+    double   t_epoch;       /* receiver's own 1 Hz epoch stamp (s); NOT the
+                             * pairing key on its own - see pps_* below      */
+    /* Which locally captured 1PPS edge this block belongs to. That edge, not the
+     * receiver's private epoch counter, is what proves two blocks are the same
+     * physical instant (hc_timebase.h). Zero when the pulse is not wired. */
+    uint32_t pps_edges;     /* 1PPS edges counted for this antenna           */
+    int64_t  pps_edge_us;   /* esp_timer time of the edge this block follows */
+    bool     pps_locked;    /* that pulse stream is locked (hc_pps)          */
     double   t_rx;          /* local hardware latch time (s)            */
     uint32_t iTOW;          /* ms, from 0x01 0x30                       */
     int64_t  stamp_us;      /* esp_timer time of arrival                */
@@ -133,8 +140,10 @@ esp_err_t hc_gnss_start(int ant);
 bool hc_gnss_snapshot(int ant, hc_epoch_t *out);
 
 /**
- * Fetch both receivers only when their epoch stamps agree (|dt| < tol_s) and
- * both are younger than age_tol_ms.  SPEC §3.3: t_epoch pairs the two boards.
+ * Fetch both receivers only when they are provably the same physical instant:
+ * both younger than age_tol_ms, both tied to the SAME locally captured 1PPS edge,
+ * and each receiver's rawx epoch base proven to follow its own pulse.
+ * hc_timebase.h explains why the receivers' own epoch counters are not enough.
  */
 bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_ms);
 
@@ -148,7 +157,18 @@ typedef struct {
     int      age1_ms, age2_ms;  /* age of each receiver's newest epoch          */
     int      n_chan1, n_chan2;  /* raw channels in each of those epochs         */
     uint32_t n_ok, n_fail;
-    const char *why;            /* ok | no snapshot | no rawx | stale | epoch offset */
+    const char *why;            /* see hc_timebase.h for the reasons */
+    /* The 1PPS view of the same decision: what the pulse difference was, whether
+     * each receiver's epoch base was proven to follow its own pulse, and how many
+     * of those checks passed. This is what tells you WHY there is no GNSS angle. */
+    bool      used_pps;         /* false = pulses unusable, nothing paired */
+    double    dt_pps_ms;        /* a1 edge minus a2 edge                   */
+    long      edge_diff;        /* whole seconds between the two pulses    */
+    uint32_t  pps_edges1, pps_edges2;   /* which pulse each block followed    */
+    bool      lock1, lock2;     /* rawx epoch tracks own 1PPS              */
+    uint32_t  lock_ok1, lock_bad1, lock_ok2, lock_bad2;
+    double    resid1_ms, resid2_ms;   /* last epoch-step vs pulse-step residual */
+    double    emit1_ms, emit2_ms;     /* block arrival after its own pulse      */
 } hc_pair_diag_t;
 void hc_gnss_pair_diag(hc_pair_diag_t *out);
 

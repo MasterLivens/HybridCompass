@@ -204,6 +204,29 @@ esp_err_t hc_gnss_send_raw(int ant, uint8_t cls, uint8_t id, const uint8_t *pay,
     memcpy(t_hdsend_pay, pay, pay_len);
     return ESP_OK;
 }
+/* Time-base state of a healthy, 1PPS-paired bench. hc_cmd_test.c asserts the STAT
+ * lines quote it, so the diagnostics that explain a missing GNSS angle cannot
+ * silently disappear. Note the deliberate mismatch: the receivers' own epoch
+ * counters differ by 2.2 s while the pulses agree to 7 us - exactly what the bench
+ * measures, and exactly why the pulse is the pairing key. */
+void hc_gnss_pair_diag(hc_pair_diag_t *out)
+{
+    static hc_pair_diag_t d;
+    d.t1 = 12345.1;   d.t2 = 12342.9;   d.dt_s = 2.2;
+    d.age1_ms = 120;  d.age2_ms = 135;
+    d.n_chan1 = 31;   d.n_chan2 = 30;
+    d.n_ok = 41;      d.n_fail = 7;
+    d.why = "ok";
+    d.used_pps = true;  d.dt_pps_ms = 0.007;  d.edge_diff = 0;
+    d.pps_edges1 = 410; d.pps_edges2 = 410;
+    d.lock1 = true;     d.lock2 = true;
+    d.lock_ok1 = 400;   d.lock_bad1 = 0;
+    d.lock_ok2 = 398;   d.lock_bad2 = 1;
+    d.resid1_ms = 0.4;  d.resid2_ms = -0.3;
+    d.emit1_ms = 21.0;  d.emit2_ms = 24.0;
+    if (out) *out = d;
+}
+
 bool hc_gnss_position(int ant, hd_pos_t *out, int max_age_ms, int *age_ms)
 {
     (void)ant; (void)max_age_ms;

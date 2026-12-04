@@ -16,6 +16,8 @@
 #include "gnss_rx.h"
 #include "hc_board.h"
 #include "hc_cmd.h"
+#include "hc_pps.h"
+#include "hc_timebase.h"
 #include "hc_types.h"
 
 static const char *TAG = "gnss";
@@ -326,8 +328,37 @@ static void gnss_handle_msg(hc_gnss_t *g, const hd_msg_t *m)
         g->n_raw++;
         g->last_raw_us = esp_timer_get_time();
 
+        /* Tie this block to the receiver's own 1PPS edge - that is the pairing
+         * key. A pulse captured after the block was read belongs to the NEXT
+         * second, so the edge count goes back one and the time is unknown. */
+        const hc_pps_stat_t *ps = hc_pps_status(g->ant);
+        uint32_t pps_edges = 0;
+        int64_t  pps_edge_us = 0;
+        bool     pps_locked = false;
+        if (ps) {
+            pps_edges   = ps->n_edges;
+            pps_edge_us = ps->last_edge_us;
+            pps_locked  = ps->locked;
+            if (pps_edge_us > g->last_raw_us) {
+                pps_edges = (pps_edges > 0u) ? (pps_edges - 1u) : 0u;
+                pps_edge_us = 0;
+            }
+        }
+        const hc_tb_obs_t tb_in = {
+            .have_raw    = true,
+            .t_epoch     = t_epoch,
+            .arrive_us   = g->last_raw_us,
+            .pps_edges   = pps_edges,
+            .pps_edge_us = pps_edge_us,
+            .pps_locked  = pps_locked,
+        };
+        hc_tb_note_block(g->ant, &tb_in, NULL);   /* epoch base vs own pulse */
+
         xSemaphoreTake(g->lock, portMAX_DELAY);
         hc_epoch_t *ep = &g->ep;
+        ep->pps_edges   = pps_edges;
+        ep->pps_edge_us = pps_edge_us;
+        ep->pps_locked  = pps_locked;
         ep->t_epoch = t_epoch;
         ep->t_rx    = t_rx;
         ep->stamp_us = g->last_raw_us;
@@ -831,16 +862,48 @@ bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_
         s_pair.n_fail++;
         return false;
     }
-    const double dt = e1->t_epoch - e2->t_epoch;
-    if (dt < -1e-3 || dt > 1e-3) {
-        s_pair.why = "receivers on different epochs";
+    /* The decision itself is pure and host-tested (hc_timebase.c): both blocks
+     * must sit on the same locally captured 1PPS edge, and each receiver's rawx
+     * epoch base must have been shown to follow its own pulse. */
+    const hc_tb_obs_t o1 = {
+        .have_raw = e1->have_raw, .t_epoch = e1->t_epoch, .arrive_us = e1->stamp_us,
+        .pps_edges = e1->pps_edges, .pps_edge_us = e1->pps_edge_us,
+        .pps_locked = e1->pps_locked,
+    };
+    const hc_tb_obs_t o2 = {
+        .have_raw = e2->have_raw, .t_epoch = e2->t_epoch, .arrive_us = e2->stamp_us,
+        .pps_edges = e2->pps_edges, .pps_edge_us = e2->pps_edge_us,
+        .pps_locked = e2->pps_locked,
+    };
+    hc_tb_diag_t tb;
+    const bool ok = hc_tb_pair(&o1, &o2, now, age_tol_ms, &tb);
+
+    s_pair.used_pps   = tb.used_pps;
+    s_pair.pps_edges1 = o1.pps_edges;
+    s_pair.pps_edges2 = o2.pps_edges;
+    s_pair.dt_pps_ms  = tb.dt_pps_ms;
+    s_pair.edge_diff  = tb.edge_diff;
+    s_pair.lock1      = tb.lock1;
+    s_pair.lock2      = tb.lock2;
+    s_pair.lock_ok1   = tb.lock_ok[0];
+    s_pair.lock_bad1  = tb.lock_bad[0];
+    s_pair.lock_ok2   = tb.lock_ok[1];
+    s_pair.lock_bad2  = tb.lock_bad[1];
+    s_pair.resid1_ms  = tb.resid1_ms;
+    s_pair.resid2_ms  = tb.resid2_ms;
+    s_pair.emit1_ms   = tb.emit1_ms;
+    s_pair.emit2_ms   = tb.emit2_ms;
+    s_pair.why        = tb.why;
+
+    if (!ok) {
         s_pair.n_fail++;
-        return false;   /* different 1 Hz epochs: wait for the next pair */
+        return false;
     }
     if (dt_epoch) {
-        *dt_epoch = dt;
+        /* Report the pulse difference: it is the timing error that actually
+         * enters the double difference, not the counter mismatch. */
+        *dt_epoch = tb.used_pps ? tb.dt_pps_ms / 1000.0 : tb.dt_epoch_s;
     }
-    s_pair.why = "ok";
     s_pair.n_ok++;
     return true;
 }

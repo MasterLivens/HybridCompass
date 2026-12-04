@@ -138,6 +138,25 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 26. **4800 bit/s 会饱和**（不是抱怨，是算术）：≈480 B/s，HDT/HDM/ROT@10 Hz + GGA@1 Hz 已经接近上限，
     700 B 的 `STAT` 回复要 1.5–2 s 才排完。⇒ `SET BAUD0183=`（现在 `uart_set_baudrate()` 立即生效，
     不用重启；测试阶段设 115200）。别按 baud 当字节率算：8N1 是 baud/10。
+40. **两台接收机的 rawx 历元计数不能用来配对，1PPS 的边沿“计数”也不能跨机比较**。
+    接上秒脉冲之后第一次跑，`PPS: a1 edges=45 | a2 edges=149`：a1 的飞线晚接了好几分钟，
+    计数器天然落后 ~100。如果配对规则写成 “两台边沿计数相等”，就会永远拒配。
+    ⇒ `hc_timebase.c` 用**捕获时刻**（`pps_edge_us`，绝对时间）判定同一秒，`edge_diff` 只当诊断量。
+    回归测试专门有一条 “计数差 104 但脉冲只差 7 µs ⇒ 必须配对”。
+41. **“历元配对成功”不等于“接收机的历元跟着自己的秒脉冲走”**。若某个模块的 rawx 时间基与它的
+    1PPS 之间有漂移/跳变，那么“同一秒”就只是巧合。⇒ `hc_tb_note_block()` 每台独立检查
+    `Δt_epoch == Δ(1PPS 边沿数)`（±5 ms），累计 ok/bad，连续合格（≥8 次且最近一次合格）才算锁上；
+    没锁上就拒绝配对。实测 `epoch base a1 follows 1PPS 21 ok / 0 bad (resid +0.0 ms)`。
+42. **配对容差是算出来的，不是拍的**：20 ms 采样差 → 最快卫星 ~800 m/s → 16 mm 路程 → 0.084 L1 周期，
+    在 0.73 m 基线上远小于噪声底；而隔壁那一秒差 1000 ms，超容差 50 倍，不可能误配。
+43. **接上秒脉冲后才会看到的那类电源问题**：射频一 arm 就 `E BOD: Brownout detector was triggered`，
+    连累日志里只有 6–8 s 的开机片段，`PPS` 要 8 个周期才 LOCK，于是永远看不到 `PAIR: ok`。
+    brown-out 保护在第 3 次连续 brown-out 后**只在这一轮不开射频**（角色仍存 NVS）；
+    调试相位/载波时直接把角色设 OFF（`WIFI MODE=OFF`）既稳又干净，用 0183 或控制台读数据。
+44. **飞线过程中会把 9 轴模块弄丢**：`sens: I2C bus empty (0 unstable ACKs)` + `bus idles high`，
+    `sensor bring-up incomplete (ESP_ERR_NOT_FOUND)`。这不是代码问题（总线是高阻态），
+    但会连带 `ALIGN: ... compass no magnetometer data`，看起来像算法问题。
+
 37. **`SET BAUD0183=115200` 当场有效，重启后变成 49664**：`hc_cfg_t.nmea0183_baud` 是 `uint16_t`，
     115200 > 65535，写 NVS 前被截成 `115200 - 65536 = 49664`，而 49664 又落在 1200–115200 的合法区间里，
     所以没有任何一层报警。⇒ 字段改 `uint32_t`，命令层 `(uint32_t)v`，`hc_cfg_sanitize()` 补上**上下界**
@@ -303,6 +322,39 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 - **网页显示两台模块各自的定位**（`posa`/`posb`：lat、lon、hMSL、hEll、hAcc、vAcc、age）+ `f2f`
   两个 fix 之间的距离/方位，页面上明写它是「两次独立 code 级定位的差，不是基线」：0.73 m 基线上
   两个 fix 差 2–5 m，这正是必须用载波相位的原因。`net_check.py` 断言这些键存在。
+## 秒脉冲接上之后：载波相位历元配对打通（实测）
+
+飞线把两台模块的 1PPS 接到 `GPIO11` / `GPIO14`。新增 `main/hc_timebase.c/.h`（纯 C、可主机测）
+把“这两块观测是不是同一个物理瞬间”这个问题单独拎出来，判据有两条，缺一不可：
+
+1. 两块观测必须挂在**同一次本地捕获的 1PPS 边沿**上（按捕获时刻比，容差 20 ms）；
+2. 每台接收机的 rawx 时间基必须被证明跟着**自己的**秒脉冲走（`Δt_epoch == Δ边沿数`，±5 ms）。
+
+实测（日志）：
+
+```text
+PPS:  a1 LOCK edges=12 jit=595 ns | a2 LOCK edges=12 jit=396 ns | skew=4000 ns
+TB:   key=1PPS | a1 pulse #22 (block +248 ms after it) | a2 pulse #22 (+200 ms) | dpps=+0.005 ms edge_diff=0
+TB:   epoch base a1 follows 1PPS 21 ok / 0 bad (resid +0.0 ms) | a2 follows 1PPS 21 ok / 0 bad (resid +0.0 ms)
+PAIR: a1 t=68999.100 ch=36 | a2 t=68998.400 ch=35 | dt_epoch=+700.0 ms -> ok (638 paired / 432 refused)
+SOLVE: nsat=20 ndd=19 rms=0.1354 cyc (2nd 0.1625 @ 124 deg) -> float
+       baseline search: hdg=229.20 pitch=3.00 (1992 evals)
+       funnel: 36 raw -> 27 snr/lock -> 24 paired -> 20 look-angle -> 20 above mask -> 20 inlier (0 dropped), worst residual 0.435 cyc
+DD noise sigma = 0.2057 cycle (zero-baseline target < 0.020) over 264 samples
+NAV:   hdg_true=nan src=NONE  [OUTPUT SUPPRESSED]
+ALIGN: waiting for both headings (GNSS ok, compass no magnetometer data)
+```
+
+要点：`dt_epoch=+700 ms` 依然在（每台自己的计数上电点不同），但**它不再挡路**——配对用的是脉冲捕获
+时刻 `dpps=+0.005 ms`。漏斗终于过了 `paired` 这一格（24 paired → 20 进解算 → 19 个双差），
+GNSS 原始角有了（`hdg=229.20 deg`）。仍不发布航向是对的：解算还只是 float（最优 0.135 cyc 与次优
+0.163 cyc 只差 20%，且次优在 124 deg 之外），模糊度没固定。
+
+新的可观测面：`TB:` 日志两行、`STAT time`（走 0183 也能读）、`status.json` 的
+`pairkey/pairpps/pairedge/pairlock/pairlok/pairlbad/pairresid/pairemit`，网页原始角度面板
+多了“pairing key / 1PPS edge offset / epoch base follows its 1PPS”两行。
+主机测试新增 `host_test/hc_timebase_test.c`（5 个测试二进制，语法扫描 15 个源文件）。
+
 - 顺带修：`STAT bus` 里 `cmd=` 少 1（计数器在生成回复之后才加，于是每条回复都少报一条命令）；
   `hc_cfg_t.nmea0183_baud` 由 `uint16_t` 改 `uint32_t`（见坑 37，115200 会被截成 49664）；
   启动横幅与 `config from NVS:` 分开（见坑 38）。

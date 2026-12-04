@@ -31,6 +31,9 @@ const status = {
   gnssbaud: 115200, gnsskbps: [3.9, 3.4], gnssbus: [34, 30],
   pairwhy: 'ok', pairdt: 0, pairage1: 210, pairage2: 215, pairch: [33, 37],
   paircnt: [120, 3], itowdiff: 0.0,
+  pairkey: '1PPS', pairpps: 0.007, pairedge: 0, pairlock: [1, 1],
+  pairlok: [402, 401], pairlbad: [0, 0], pairresid: [0.4, -0.3],
+  pairemit: [21, 24],
   lat: 22.709612, lon: 114.389179, alt: 130.7, acc: 4.9, posage: 480,
   posa: [22.7096340, 114.3891550, 127.2, 131.9, 4.7, 6.0, 483],
   posb: [22.7096180, 114.3891350, 128.4, 133.1, 7.7, 9.4, 492],
@@ -89,6 +92,11 @@ setTimeout(function () {
         /0.6796/.test(els.sv.innerHTML));
   check('heading panel shows the published heading',
         els.hdg.innerHTML.indexOf('211.55') >= 0);
+  check('raw panel states the 1PPS pairing key and the epoch-base proof',
+        els.raw.innerHTML.indexOf('pairing key</td><td>1PPS<') >= 0 &&
+        els.raw.innerHTML.indexOf('1PPS edge offset [ms]</td><td>0.007<') >= 0 &&
+        els.raw.innerHTML.indexOf('a1 epoch base follows its 1PPS</td><td>yes<') >= 0 &&
+        els.raw.innerHTML.indexOf('402/401 ok, 0/0 bad') >= 0);
   check('position panel shows both receivers own fixes',
         els.pos.innerHTML.indexOf('antenna 1 (aft/stern) 22.709634, 114.389155') >= 0 &&
         els.pos.innerHTML.indexOf('antenna 2 (bow) 22.709618, 114.389135') >= 0);

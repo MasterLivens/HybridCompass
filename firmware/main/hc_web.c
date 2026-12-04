@@ -92,6 +92,8 @@ static const char PAGE[] =
     "+row(['  last accepted AR fix',f(d.gnssar,2)+'&#176;','sample age',d.gnssage+' ms','sats used',d.nsat])"
     "+row(['  pairing',d.pairwhy,'epoch offset [ms]',f(d.pairdt,1),'channels a1/a2',(d.pairch||[]).join(' / '),'paired/refused',(d.paircnt||[]).join(' / ')])"
     "+row(['  NAV time of the two receivers differs by',f(d.itowdiff,3)+' s','rawx epochs differ by',f(d.pairdt,1)+' ms','if NAV agrees but rawx does not, the fix is the 1PPS wires','',''])"
+    "+row(['  pairing key',d.pairkey,'1PPS edge offset [ms]',f(d.pairpps,3),'1PPS second diff',(d.pairedge===undefined?'':d.pairedge)])"
+    "+row(['  a1 epoch base follows its 1PPS',(d.pairlock||[])[0]?'yes':'NO','a2',(d.pairlock||[])[1]?'yes':'NO','ok/bad checks a1',(d.pairlok||[]).join('/')+' ok, '+(d.pairlbad||[]).join('/')+' bad','residual a1/a2 [ms]',(d.pairresid||[]).map(function(v){return f(v,1)}).join(' / ')])"
     "+row(['  receiver UART load a1/a2',(d.gnsskbps||[]).join(' / ')+' kB/s','share of the line',(d.gnssbus||[]).join(' / ')+' %','line rate',d.gnssbaud+' bps','',''])"
     "+row(['Magnetometer',f(d.maghdg,2)+'&#176; MAGNETIC','declination',f(d.magdec,1)+'&#176;','= true',f(d.maghdgtrue,2)+'&#176;'])"
     "+row(['  |B|',f(d.B,1)+' uT','cal',d.magcal,'sample age',d.magage+' ms'])"
@@ -216,6 +218,16 @@ static esp_err_t handler_status_json(httpd_req_t *req)
         hc_pair_diag_t pd;
         hc_gnss_pair_diag(&pd);
         jb(&b, ",\"pairwhy\":\"%s\"", pd.why);
+        jb(&b, ",\"pairkey\":\"%s\",\"pairpps\":%.3f,\"pairedge\":%ld,"
+               "\"pairlock\":[%d,%d],\"pairlok\":[%lu,%lu],\"pairlbad\":[%lu,%lu],"
+               "\"pairresid\":[%.1f,%.1f],\"pairemit\":[%.0f,%.0f]",
+           pd.used_pps ? "1PPS" : "none",
+           (double)pd.dt_pps_ms, pd.edge_diff,
+           pd.lock1 ? 1 : 0, pd.lock2 ? 1 : 0,
+           (unsigned long)pd.lock_ok1, (unsigned long)pd.lock_ok2,
+           (unsigned long)pd.lock_bad1, (unsigned long)pd.lock_bad2,
+           (double)pd.resid1_ms, (double)pd.resid2_ms,
+           (double)pd.emit1_ms, (double)pd.emit2_ms);
         jb(&b, ",\"pairdt\":%d,\"pairage1\":%d,\"pairage2\":%d,\"pairch\":[%d,%d],\"paircnt\":[%lu,%lu]"
            , (int)(pd.dt_s * 1000.0), pd.age1_ms, pd.age2_ms,
            pd.n_chan1, pd.n_chan2,

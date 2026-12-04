@@ -8,6 +8,7 @@ idf_component_register(SRCS "app_main.c"
                             "hd_proto.c"
                             "gnss_rx.c"
                             "imu_mag.c"
+                            "hc_timebase.c"
                             "solver.c"
                             "nav_out.c"
                             # Configuration / debug protocol layer (PROTOCOL.md).

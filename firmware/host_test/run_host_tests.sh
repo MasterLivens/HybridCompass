@@ -39,6 +39,15 @@ echo
 "$here/build/hc_tlm_test"
 echo
 
+# ---- 3b. simultaneity decision (hc_timebase: the 1PPS pairing rule) ---------
+# The bench proved both modules' NAV time can agree to 0.000 s while their rawx
+# epoch counters sit 2.200 s apart, so this decides whether two blocks may be
+# double-differenced at all. Pure code: no stubs needed.
+"$CC" -std=gnu11 -Wall -Wextra -I "$main" \
+-o "$here/build/hc_timebase_test" "$here/hc_timebase_test.c" "$main/hc_timebase.c"
+"$here/build/hc_timebase_test"
+echo
+
 # ---- 4. command interface (PROTOCOL.md §2) ----------------------------------
 # Real hc_cfg.c (so the clamps under test are the shipping ones) plus fakes for
 # every module the interpreter can touch.
@@ -88,8 +97,9 @@ fi
 if [ "${SKIP_SYNTAX:-0}" = 0 ]; then
     echo
     fails=0
-    for f in app_main gnss_rx hc_bsp hc_cfg hc_pps hd_proto imu_mag nav_out solver \
-             hc_cmd hc_tlm hc_udp hc_web hc_wifi; do
+    srcs="app_main gnss_rx hc_bsp hc_cfg hc_pps hd_proto imu_mag nav_out solver \
+             hc_cmd hc_tlm hc_udp hc_web hc_wifi hc_timebase"
+    for f in $srcs; do
         if ! "$CC" -std=gnu11 -Wall -Wextra -Wno-unused-function \
                   -I "$here/esp_stub" -I "$main" -fsyntax-only "$main/$f.c" 2>"$here/build/syntax_$f.log"; then
             echo "SYNTAX FAIL: $f.c"
@@ -97,7 +107,9 @@ if [ "${SKIP_SYNTAX:-0}" = 0 ]; then
             fails=$((fails + 1))
         fi
     done
-    n=14
+    # counted, never hard-coded: a list that grows must not quietly stay at 14
+    n=$(printf '%s
+' $srcs | wc -l | tr -d ' ')
     if [ "$fails" = 0 ]; then
         echo "syntax sweep over $n firmware sources: clean"
     else

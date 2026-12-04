@@ -179,6 +179,12 @@ flowchart LR
 >   + SVINFO + 导航报文下各跑 3.6–4.3 kB/s，**~3 倍余量**，`drop=0 ckerr=0`；
 > - 紧的是 **NMEA0183 输出侧**：4800 bit/s = 480 B/s，比 GNSS 入口小 24 倍；它的波特率有运行时
 >   旋钮 `SET BAUD0183=`（NVS `nmbd`，立即生效，测试阶段设 115200，出厂 4800）；
+
+> **状态更新（秒脉冲已接）**：两台模块 1PPS → `GPIO11`/`GPIO14`，`hc_pps` 双路捕获
+> `skew=4000 ns`、`jit≈0.3-0.7 µs`。§5.2 #2 里“必须接 1PPS”这一条已满足：配对改判
+> **1PPS 捕获时刻同一秒 + 每台历元跟着自己脉冲走**（`main/hc_timebase.c`），
+> 实测 `dpps=+0.005 ms`、`epoch base ... 21 ok / 0 bad`，漏斗 `24 paired → 20 进解算 → 19 DD`，
+> `nsat=20 ndd=19 rms=0.135 cyc`、GNSS 原始角 `229.20 deg`。仍是 float，所以航向仍不输出。
 > - 这台接收机**不响应 CFG-UART**：`HDSEND ANT=1 CLS=06 ID=00`（CFG-UART 查询）没有任何回复
 >   （既无 ACK-OK 也无 ACK-NAK），同理 `CFG-MSG` 的 `0x0E` 目标全部 ACK-NAK、`01/07`、`01/09` 直接 NAK。
 >   所以它的波特率**不能从固件改**；`CONFIG_HC_GNSS_BAUD`（默认 115200）只用于匹配已用 PC 工具

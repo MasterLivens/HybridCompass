@@ -389,10 +389,28 @@ static void print_status(void)
         hc_pair_diag_t pd;
         hc_gnss_pair_diag(&pd);
         ESP_LOGI(TAG, "PAIR: a1 t=%.3f ch=%d age=%d ms | a2 t=%.3f ch=%d age=%d ms"
-                      " | dt=%+.1f ms -> %s (%lu paired / %lu refused)",
+                      " | dt_epoch=%+.1f ms -> %s (%lu paired / %lu refused)",
                  pd.t1, pd.n_chan1, pd.age1_ms, pd.t2, pd.n_chan2, pd.age2_ms,
                  (double)(pd.dt_s * 1000.0), pd.why,
                  (unsigned long)pd.n_ok, (unsigned long)pd.n_fail);
+        /* The same decision seen through the 1PPS, which is the only evidence
+         * that counts: which pulse each block followed, how far apart those
+         * pulses were, and whether each receiver's epoch base has been shown to
+         * walk with its own pulse. */
+        ESP_LOGI(TAG, "TB:   key=%s | a1 pulse #%lu (block %+.0f ms after it)"
+                      " | a2 pulse #%lu (%+.0f ms) | dpps=%+.3f ms edge_diff=%ld",
+                 pd.used_pps ? "1PPS" : "none (refused)",
+                 (unsigned long)pd.pps_edges1, (double)pd.emit1_ms,
+                 (unsigned long)pd.pps_edges2, (double)pd.emit2_ms,
+                 (double)pd.dt_pps_ms, pd.edge_diff);
+        ESP_LOGI(TAG, "TB:   epoch base a1 %s %lu ok / %lu bad (resid %+.1f ms)"
+                      " | a2 %s %lu ok / %lu bad (resid %+.1f ms)",
+                 pd.lock1 ? "follows 1PPS" : "NOT locked",
+                 (unsigned long)pd.lock_ok1, (unsigned long)pd.lock_bad1,
+                 (double)pd.resid1_ms,
+                 pd.lock1 ? "follows 1PPS" : "NOT locked",
+                 (unsigned long)pd.lock_ok2, (unsigned long)pd.lock_bad2,
+                 (double)pd.resid2_ms);
     }
     ESP_LOGI(TAG, "SOLVE: nsat=%d ndd=%d rms=%.4f cyc (2nd %.4f @ %.0f deg) -> %s | "
                   "baseline search: hdg=%.2f pitch=%.2f (%d evals) | "

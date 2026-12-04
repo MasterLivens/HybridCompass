@@ -307,6 +307,28 @@ code 级定位差 1.9–5 m（实测 `1.9 m @ 229.1 deg`），这正是航向必
 - `status.json` 里与位置相关的字段：`lat`、`lon`、`alt`(MSL)、`acc`(水平)、`posage`(ms，`-1`=无)。
   注意卫星表里的方位角是**天线体系（body frame）**的，不是真北方位角。
 
+### 4.1.1 历元配对的判据：1PPS，而不是接收机自己的历元计数
+
+两台模块的 1PPS 已飞线到 `GPIO11` / `GPIO14`。配对判据在 `main/hc_timebase.c`（纯 C，主机可测），
+两条都必须成立：
+
+1. 两块 raw 观测挂在**同一次本地捕获的 1PPS 边沿**上：按**捕获时刻**比，容差 20 ms
+   （800 m/s 的最快卫星 × 20 ms = 16 mm = 0.084 L1 周期；隔壁那一秒差 1000 ms，超容差 50 倍）；
+2. 每台的 rawx 时间基被证明跟着**自己的**秒脉冲走：`Δt_epoch == Δ(边沿数)`，容差 5 ms，
+   累计 ok/bad，≥8 次且最近一次合格才算锁上。
+
+`STAT` 里新增两行（0183 口也能读，控制台不在时就用它）：
+
+```text
+STAT time pair=ok key=1PPS dt_1pps=+0.005 ms edge_diff=0 dt_epoch=+700.0 ms (638 paired / 432 refused)
+STAT time epoch-base a1 follows its 1PPS (21 ok / 0 bad, resid +0.0 ms, block +248 ms after pulse)
+              a2 follows its 1PPS (21 ok / 0 bad, resid +0.0 ms, block +200 ms after pulse)
+```
+
+`status.json` 相应键：`pairkey`、`pairpps`、`pairedge`、`pairlock[]`、`pairlok[]`、`pairlbad[]`、
+`pairresid[]`、`pairemit[]`。`edge_diff` 是诊断量：两台的上电时刻不同，计数差 100 完全正常
+（实测过 a1 45 vs a2 149），**不能**用它判同一秒。
+
 ### 4.2 原始角度面板（调试用，每个传感器一行）
 
 页面上半部是**发布结果**（`HDG`，经过 §2.1 安全门），紧接着是 **Raw angles** 表：

@@ -247,6 +247,27 @@ static void cmd_stat(out_t *o)
         p1->locked ? "LOCK" : "free", (unsigned)p1->n_edges, (long)p1->jitter_ns,
         p2->locked ? "LOCK" : "free", (unsigned)p2->n_edges, (long)p2->jitter_ns,
         (long)p1->skew_ns);
+    {   /* Can these two receivers' carrier phases be differenced at all?  The
+         * pairing key is the locally captured 1PPS edge, not each receiver's
+         * private epoch counter (hc_timebase.h).  Reachable over the 0183 port,
+         * which is how this is read when the console USB is not plugged in. */
+        hc_pair_diag_t pd;
+        hc_gnss_pair_diag(&pd);
+        app(o, "STAT time pair=%s key=%s dt_1pps=%+.3f ms edge_diff=%ld"
+              " dt_epoch=%+.1f ms (%lu paired / %lu refused)\r\n",
+            pd.why, pd.used_pps ? "1PPS" : "none", (double)pd.dt_pps_ms, pd.edge_diff,
+            (double)(pd.dt_s * 1000.0), (unsigned long)pd.n_ok, (unsigned long)pd.n_fail);
+        app(o, "STAT time epoch-base a1 %s (%lu ok / %lu bad, resid %+.1f ms,"
+              " block %+.0f ms after pulse)\r\n"
+              "              a2 %s (%lu ok / %lu bad, resid %+.1f ms,"
+              " block %+.0f ms after pulse)\r\n",
+            pd.lock1 ? "follows its 1PPS" : "NOT locked to its 1PPS",
+            (unsigned long)pd.lock_ok1, (unsigned long)pd.lock_bad1,
+            (double)pd.resid1_ms, (double)pd.emit1_ms,
+            pd.lock2 ? "follows its 1PPS" : "NOT locked to its 1PPS",
+            (unsigned long)pd.lock_ok2, (unsigned long)pd.lock_bad2,
+            (double)pd.resid2_ms, (double)pd.emit2_ms);
+    }
     for (int a = 0; a < 2; a++) {
         hd_pos_t p;
         int age = 0;
