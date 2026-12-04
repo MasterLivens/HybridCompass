@@ -58,6 +58,11 @@ static int hasnt(const char *needle)
     return 1;
 }
 
+/* from cmd_stubs.c: did the command layer arm/close the Web server? */
+int web_stub_starts(void);
+int web_stub_stops(void);
+void web_stub_reset(void);
+
 int main(void)
 {
     hc_cfg_load();                      /* NVS stub misses -> Kconfig defaults */
@@ -368,6 +373,17 @@ int main(void)
     CHECK(hc_cmd_looks_like_command("HDSEND CLS=06 ID=01"));
     CHECK(!hc_cmd_looks_like_command("$GPGGA,123519,4807.038,N"));
 
+    /* Arming the radio by command must also arm the services that live behind it.
+     * Boot with the role OFF (power guard, fresh board), then 'WIFI MODE=STA ON':
+     * the station comes up and so must the Web UI - and OFF must close port 80.
+     * Missed on the bench: link up, IP valid, page refused, NET said web=down. */
+    web_stub_reset();
+    g_cfg.web_enabled = true;
+    run("WIFI MODE=STA SSID=bench PASS=secret123 ON");
+    CHECK(g_cfg.wifi_mode == HC_WIFI_STA);
+    CHECK(web_stub_starts() == 1);
+    run("WIFI MODE=OFF");
+    CHECK(web_stub_stops() == 1);
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }

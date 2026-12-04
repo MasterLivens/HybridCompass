@@ -33,8 +33,10 @@
 
 - **命令的回复回到发送方源端口**，所以 PC 端只要绑定 `18100`，同一个 socket 既收遥测又收命令回复
   （`host_test/udp_tool.py` 就是这么做的）。
-- 默认构建把射频驱动编入（`CONFIG_HC_ENABLE_WIFI=y`）但**角色默认 OFF**：命令服务器会启动（lwIP 在，
-  但没有 IP 通路），遥测推送因链路不通而暂停，状态见日志 `NET:` 行。
+- 默认构建把射频驱动编入（`CONFIG_HC_ENABLE_WIFI=y`）且**角色默认 STA**（开机就加入站点网络，
+  这样 IP / Web / UDP 这三条调试路径才存在）；若 `CONFIG_HC_WIFI_SSID=""` 则没得加入，
+  `NET:` 行显示 `role=STA running=down` 并退避重试。命令服务器总会启动（lwIP 在）。
+  需要 RF 干净 / 严格限流的场合用 `CONFIG_HC_WIFI_BOOT_MODE_OFF`（或 `WIFI MODE=OFF`）。
 - Wi-Fi 打开方式见 §6。
 
 ### 1.1 报文帧格式（设备 → PC）
@@ -307,8 +309,9 @@ TWAI（NMEA2000）与 1PPS 捕获**故意不提供运行时 reinit**：它们的
 
 ## 六、Wi-Fi 角色：运行时切换（STA / 软 AP / 关闭），不必重编译
 
-编译期只需要 `CONFIG_HC_ENABLE_WIFI=y`（默认构建已经编入射频驱动，但**角色默认 OFF**，
-不碰功耗红线）；角色、SSID、AP 名/密码/信道、发射功率全部是运行时参数，改完存 NVS：
+编译期只需要 `CONFIG_HC_ENABLE_WIFI=y`（默认构建已经编入射频驱动，且**角色默认 STA**；
+RF 干净 / 功耗严格时用 `CONFIG_HC_WIFI_BOOT_MODE_OFF`）；角色、SSID、AP 名/密码/信道、发射功率
+全部是运行时参数，改完存 NVS：
 
 ```text
 WIFI MODE=STA SSID=LivensOffice2 PASS=xxxx        # 加入路由器，IP 交给 DHCP
@@ -339,11 +342,21 @@ IP                                              # 角色 + 实际在跑的角色
 | `TXP=60`（15 dBm）软 AP | 同样 brown-out：AP 是连续 beacon 且无 modem sleep，平均电流比突发式 STA 高 |
 | `TXP=40`（10 dBm）软 AP | 稳定：`NET: role=AP running=AP ip=192.168.4.1 ch=6` 持续无复位 |
 
-- **brown-out 自动保护**：连续 3 次“射频已武装却因 brown-out 复位”→ 本次启动跳过射频并把角色存成 OFF，
-  日志写清原因与恢复办法。判据是启动日志里的 `reset reason: BROWN-OUT: the supply sagged (9)`，
-  不是“普通重启”——空闲的热点/没人连的 AP 不会被计成失败。
+- **brown-out 自动保护**：连续 3 次“射频已武装却因 brown-out 复位”→ 本次启动**不武装射频**，
+  日志写清原因与恢复办法。**角色不会被清空**（早期版本会存成 OFF，结果一次瞬时供电问题
+  就变成了“设备把网络忘掉了”，而 STA 本应是常配置）——保护靠的是连续复位的计数，不是角色。
+  计数器留在 1，下一次启动会自动再试一次；`WIFI ON` 当场就能重新武装。
+  判据是启动日志里的 `reset reason: BROWN-OUT: the supply sagged (9)`，不是“普通重启”——
+  空闲的热点/没人连的 AP 不会被计成失败。
+- **运行时改角色会把背下的 IP 服务一起带上/带下**：`WIFI MODE=STA … ON` 会顺带
+  `hc_web_start()`（回 `web server started on port 80`），`WIFI MODE=OFF` 会 `hc_web_stop()`。
+  早期版本只在启动路径里拉起 httpd，于是“开机角色 OFF → 事后用命令武装”的设备有 IP、有链路，
+  但 `http://…` 连不上，`NET` 里只是 `web=down port=80`，看起来像服务器坏了而不是没起。
+  现在两条都实测过：`OFF` 后 `curl` 连不上、`STA ON` 后 HTTP 200。
 - **台架网络自检**：`python host_test/net_check.py <设备IP> 8` 一次跑完命令服务、遥测（校验和+字段布局）、
-  卫星分组重组、Web `/status.json`、`/cmd`、404，并核对 Web 与 UDP 的航向一致。
+  卫星分组重组、Web `/status.json`、`/cmd`、404，并核对 Web 与 UDP 的航向一致——而且要求两边
+  **要么同时发布、同时抑制**（JSON `null` / UDP `nan`），一边有数一边没数算 FAIL；
+  原始角度那组键（`gnsshd maghdg maghdgtrue hdgdiff pairwhy pairdt itowdiff …`）必须始终存在。
 - **仍未确认**：笔记本 `netsh wlan show networks` 里看不到 `HCbench`，而设备侧确认 AP 已 up、ch=6、SSID 正确、
   无复位。下一步用手机的热点列表做第三方验证：手机也看不到 → 设备侧发射问题；手机看得到 → 该网卡/驱动过滤。
 

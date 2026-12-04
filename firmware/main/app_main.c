@@ -591,15 +591,19 @@ void app_main(void)
                                ? (uint8_t)(g_cfg.radio_boot_tries + 1u) : 0u;
         hc_cfg_save();
         if (g_cfg.radio_boot_tries >= 3u) {
-            ESP_LOGE(TAG, "%u boots in a row ended in a brown-out with the radio armed - "
-                          "skipping the radio now. The supply cannot cover RF bring-up: give "
-                          "the board >= 1 A at 5 V (USB3 port, short cable, and make sure a "
+            ESP_LOGE(TAG, "%u boots in a row ended in a brown-out with the radio armed - the "
+                          "supply cannot cover RF bring-up, so the radio stays down THIS boot. "
+                          "Give the board >= 1 A at 5 V (USB3 port, short cable, and make sure a "
                           "second supply really reaches the board's 5 V rather than only the "
-                          "GNSS modules). Wi-Fi role is OFF and stored; re-arm with "
-                          "'WIFI MODE=STA SSID=... PASS=...' or 'WIFI MODE=AP'.",
-                     (unsigned)g_cfg.radio_boot_tries);
-            g_cfg.wifi_mode = HC_WIFI_OFF;
-            g_cfg.radio_boot_tries = 0;
+                          "GNSS modules). Stored role is KEPT as %s: 'WIFI ON' arms it right "
+                          "now, and the next boot tries once again.",
+                     (unsigned)g_cfg.radio_boot_tries, wmode_name((int)g_cfg.wifi_mode));
+            /* Do NOT throw the role away. An earlier revision stored OFF here, which
+             * turned a transient power problem into "the device forgot its network":
+             * station is the standing configuration, and the streak counter - not the
+             * role - is what protects the supply. Leaving the counter at 1 keeps a
+             * retry on the next boot instead of latching the radio off forever. */
+            g_cfg.radio_boot_tries = 1u;
             hc_cfg_save();
         } else {
             ESP_LOGI(TAG, "arming the radio (role=%s, brown-out streak %u/3)",

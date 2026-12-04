@@ -66,7 +66,9 @@ python host_test/serial_cmd.py COM6 "IP" "WIFI MODE=STA" "SET TXP=60" "IP"
 | 命令/遥测层（传输无关） | ✅ 代码 + 主机测试 | `hc_cmd`（语法/夹取/REINIT 语义）、`hc_tlm`（`$HCLP1/PI/LS/XB`）各有独立测试 |
 | Wi-Fi STA | ✅ **上机实测通过** | 关联 `LivensOffice2` → `192.168.6.164`（DHCP）、RSSI ≈ −70 dBm；首次关联 reason 201 后 15 s 退避重试成功；`net_check.py` 全项 PASS（命令服务、SET/GET、遥测 121 句全过 XOR+布局、卫星分组重组、`/status.json` 与 UDP 航向一致） |
 | Wi-Fi 软 AP（热点） | 🟡 代码完成、AP 已 up，**待笔记本连入验证** | `soft-AP up: ssid 'HCbench' ch 6, WPA2`、`NET: role=AP running=AP ip=192.168.4.1 ch=6`；但 `TXP=60/84` 会在射频启动后 ~1 ms brown-out 复位，`TXP=40`（10 dBm）才稳定；笔记本 `netsh` 扫描里还看不到该 SSID |
-| 射频电源保护 | ✅ | 启动日志 `reset reason: BROWN-OUT: the supply sagged (9)`；连续 3 次“武装却 brown-out”自动不武装射频并存 OFF，日志写恢复方法 |
+| 射频电源保护 | ✅ | 启动日志 `reset reason: BROWN-OUT: the supply sagged (9)`；连续 3 次“武装却 brown-out”只让**本次启动不武装射频**，角色留在 NVS（不再被写死成 OFF），计数器留 1、下次启动重试，`WIFI ON` 当场恢复 |
+| 默认角色 = STA | ✅ **上机实测** | `sdkconfig.defaults` 与 Kconfig 都是 `HC_WIFI_BOOT_MODE_STA`；开机直接关联 → `NET: role=STA running=STA ip=192.168.6.164`，`net_check.py` 全项 PASS |
+| 运行时改角色带动服务 | ✅ **上机实测** | `WIFI MODE=OFF` → `web server stopped`、`curl` 连不上；`WIFI MODE=STA ON` → `web server started on port 80`、HTTP 200；不必重启 |
 
 **当前实测几何**：两天线实测 **730 mm**（`CONFIG_HC_BASELINE_MM=730`），开发板 + 阳台半遮挡。
 GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8°真 ⇒ 差 **−69°**（= 模块 X 轴安装艏向误差）。
@@ -155,6 +157,19 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 32. **`hc_web.c` 编译不进主机测试**（依赖 `esp_http_server`），所以页面 JS 以往只能上机用肉眼验。
     ⇒ `web_page_check.py` 把 `PAGE[]` 原样抽出（并拒 C 字面量里有真换行），`web_dom_check.js` 用假 DOM
     在 node 里渲染，断言每个面板真被填上：JSON 改键名、面板 id 打错、某行默默消失都会在此失败。
+33. **`esp_event_loop_create_default()` 不幂等**：`hc_udp_start()` 开机就建了默认事件循环（没无线电
+    也要跑 lwIP），之后 `ensure_driver()` 再调一次拿到 `ESP_ERR_INVALID_STATE`，当成致命错误就把
+    整个 `WIFI MODE=STA ON` 带死——偏偏只有“开机时角色 OFF”的设备才走这条路，而那正是电源保护
+    之后唯一的恢复手段。⇒ `ESP_ERR_INVALID_STATE` 当 OK 处理；实测 `auth -> assoc -> run` 不再重启。
+34. **只有一条路径拉起 httpd，服务就会与无线电脱同**：开机角色 OFF、事后用命令武装的设备
+    有 IP、有链路，但 `http://…` 连不上，`NET` 里只是 `web=down port=80`——看起来像服务器坏了。
+    ⇒ `WIFI MODE=` 成功之后同步 `hc_web_start()`/`hc_web_stop()`；`hc_cmd_test.c` 用带计数器的
+    web 桩断言“ON 起、OFF 关”（主机测试看不到 socket，但能看到这笔账有没有算）。
+35. **`heading_mag_deg` 是派生量，不是磁传感器读数**：它等于融合航向去掉磁偏角，不受门限时会把
+    自由积分的陀螺状态（本次上电 `28.8°`）当成“磁航向”发到诊断里，而同一时刻原始倾角补偿磁角是
+    `277.9°`——差 249° 没人看得懂。⇒ 与 `heading_true_deg` 同受 `true_ok` 门限（抑制时 NaN），
+    诊断页上只留 `maghdg`（原始带龄期）；`net_check.py` 现在要求 Web 与 UDP **要么同时发布、
+    要么同时抑制**，一边有数一边没数算 FAIL。
 
 ## 3. 代码地图
 

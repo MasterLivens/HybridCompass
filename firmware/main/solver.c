@@ -113,9 +113,18 @@ static void nav_publish(void)
     s_nav.declination_set = g_cfg.declination_set;
     s_nav.src   = gnss_ok ? HC_SRC_GNSS : (mag_ok ? HC_SRC_MAG : (held ? HC_SRC_EKF : HC_SRC_NONE));
     s_nav.heading_true_deg = true_ok ? h_true : NAN;
-    s_nav.heading_mag_deg  = g_cfg.declination_set
-                             ? hc_wrap360f(h_true - g_cfg.declination_deg)
-                             : h_true;   /* no variation => the value IS magnetic */
+    /* heading_mag_deg is not an independent measurement: it is the fused heading
+     * with the variation taken back out, so it inherits the same legality gate.
+     * Left ungated it published the raw EKF state - which, with an uncalibrated
+     * magnetometer, is a free gyro integration from whatever it started at. On the
+     * bench that showed up as "hdg_mag 28.8 deg" next to a raw compass reading of
+     * 277.9 deg: a number nothing measured. The ungated compass angle belongs to
+     * diagnostics (hc_solver_diag_t.mag_heading_raw_deg), not to the nav record. */
+    s_nav.heading_mag_deg  = true_ok
+                             ? (g_cfg.declination_set
+                                ? hc_wrap360f(h_true - g_cfg.declination_deg)
+                                : h_true)   /* no variation => the value IS magnetic */
+                             : NAN;
     s_nav.rot_rads  = s_rot_rads;
     s_nav.roll_deg  = veh_roll_rad()  * HC_RAD2DEG;
     s_nav.pitch_deg = veh_pitch_rad() * HC_RAD2DEG;

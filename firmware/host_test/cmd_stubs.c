@@ -244,8 +244,17 @@ void hc_udp_notify_config_changed(void) { t_udp_notify++; }
 void hc_udp_report_stacks(uint32_t w) { (void)w; }
 esp_err_t hc_udp_start(void) { return ESP_OK; }
 
-bool hc_web_running(void) { return false; }
-void hc_web_report_udp(bool r, int p) { (void)r; (void)p; }
+/* The Web server hangs off the radio, so hc_cmd has to start/stop it when a role
+ * is armed or dropped by command. The stub counts the calls; a test cannot see a
+ * listening socket, but it can see that the bookkeeping was done. */
+static int s_web_starts, s_web_stops;
+bool hc_web_running(void) { return s_web_starts > s_web_stops; }
+esp_err_t hc_web_start(void) { s_web_starts++; return ESP_OK; }
+void      hc_web_stop(void)  { if (hc_web_running()) { s_web_stops++; } }
+void      hc_web_report_udp(bool r, int p) { (void)r; (void)p; }
+int       web_stub_starts(void) { return s_web_starts; }
+int       web_stub_stops(void)  { return s_web_stops; }
+void      web_stub_reset(void)  { s_web_starts = s_web_stops = 0; }
 
 /* The command layer must be testable with a fake radio whose live role can be
  * read back, otherwise 'WIFI MODE=...' could not be tested for reporting the

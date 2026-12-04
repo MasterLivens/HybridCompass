@@ -650,6 +650,19 @@ static void cmd_wifi(out_t *o, const char *rest)
     }
     app(o, "OK role set to %s - no reboot needed, persisted to NVS\r\n",
         mode_name((int)g_cfg.wifi_mode));
+    /* The IP services hang off the radio. Arming the radio has to arm them too:
+     * a device that booted with the role OFF (power guard, or a board whose
+     * credentials were only just typed in) otherwise gets a station link with no
+     * Web server, and 'web=down port=80' then reads like a broken server instead
+     * of one that was never started. Going back to OFF closes the port. */
+    if (g_cfg.wifi_mode != HC_WIFI_OFF) {
+        if (g_cfg.web_enabled && !hc_web_running() && hc_web_start() == ESP_OK) {
+            app(o, "     web server started on port %u\r\n", (unsigned)g_cfg.web_port);
+        }
+    } else if (hc_web_running()) {
+        hc_web_stop();
+        app(o, "     web server stopped\r\n");
+    }
     wifi_report(o, "     ");
 #else
     app(o, "OK role stored (%s), but this build has CONFIG_HC_ENABLE_WIFI=n - there is no "

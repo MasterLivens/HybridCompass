@@ -217,15 +217,23 @@ menu "HybridCompass application"
 
     choice HC_WIFI_BOOT_MODE
         prompt "Wi-Fi role at power-on (until changed by 'WIFI MODE=', which persists)"
-        default HC_WIFI_BOOT_MODE_AP
+        default HC_WIFI_BOOT_MODE_STA
         help
             What the device does with the radio when NVS holds no preference.
+            Station is the default because that is what the device actually does on
+            a bench and on a boat: it joins the site network and is then reachable
+            by IP / Web / UDP. The soft-AP is a fallback for a device whose
+            credentials are not set yet, not the normal state - and it must be run
+            at reduced TX power (SET TXP=40), because a continuously transmitting
+            beacon browns out a USB-powered board where a bursty station does not.
+            Whatever is chosen here, NVS wins once a role has been set by command,
+            and the brown-out guard can force OFF to protect the supply.
 
         config HC_WIFI_BOOT_MODE_AP
-            bool "soft-AP (bench: Web UI on http://192.168.4.1/ with no router)"
+            bool "soft-AP (fallback: Web UI on http://192.168.4.1/ with no router)"
 
         config HC_WIFI_BOOT_MODE_STA
-            bool "station (join CONFIG_HC_WIFI_SSID)"
+            bool "station (join CONFIG_HC_WIFI_SSID) - default"
 
         config HC_WIFI_BOOT_MODE_OFF
             bool "radio off (power-limited / RF-clean runs)"

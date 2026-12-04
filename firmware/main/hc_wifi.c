@@ -316,12 +316,25 @@ static esp_err_t ensure_driver(void)
     if (s_driver_up) {
         return ESP_OK;
     }
-    s_ev = xEventGroupCreate();
+    if (!s_ev) {
+        /* A previous attempt may have failed after this point; do not leak another
+         * group or leave the retry holding a handle nothing registered on. */
+        s_ev = xEventGroupCreate();
+    }
     if (!s_ev) {
         return ESP_ERR_NO_MEM;
     }
     ESP_RETURN_ON_ERROR(esp_netif_init(), TAG, "netif init");
-    ESP_RETURN_ON_ERROR(esp_event_loop_create_default(), TAG, "event loop");
+    /* esp_event_loop_create_default() is NOT idempotent: hc_udp_start() creates the
+     * default loop at boot even when the radio is not armed, and from then on this
+     * call answers ESP_ERR_INVALID_STATE. Treating that as fatal made
+     * 'WIFI MODE=STA' fail on exactly the device that needs it - one that booted
+     * with the role OFF (e.g. after the brown-out guard disabled the radio), where
+     * arming the station by command is the documented way back. */
+    const esp_err_t loop = esp_event_loop_create_default();
+    if (loop != ESP_OK && loop != ESP_ERR_INVALID_STATE) {
+        ESP_RETURN_ON_ERROR(loop, TAG, "event loop");
+    }
     /* Both interfaces are created once: switching role then only touches the
      * driver, and the netif handles (and their addresses) stay valid. */
     s_netif_sta = esp_netif_create_default_wifi_sta();

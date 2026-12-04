@@ -438,7 +438,12 @@ python host_test/web_page_check.py            # 把 hc_web.c 里 PAGE[] 原样�
 SET/GET 往返、121 句遥测校和+布局全对、卫星分组重组 78 行、`/status.json` 与 UDP 航向一致）。
 AP（热点）模式在 `TXP=40`（10 dBm）下稳定；`TXP=60`（15 dBm）与 `84`（21 dBm）会在射频启动后
 ~1 ms 内 brown-out 复位——连续 beacon 比突发式 STA 更吃电流，所以软 AP 默认只给 10 dBm。
-连续 3 次“射频武装却因 brown-out 复位”会自动不武装射频并存成 OFF，启动日志会写明原因与恢复方法。
+连续 3 次“射频武装却因 brown-out 复位”会**本次启动不武装射频**（角色保留在 NVS 里，
+计数器留在 1，下次启动自动再试；`WIFI ON` 当场恢复），启动日志会写明原因与恢复方法。
+**默认角色是 STA**（`sdkconfig.defaults` 与 Kconfig 里都是 `HC_WIFI_BOOT_MODE_STA`）：开机就加入
+站点网络，否则 IP / Web / UDP 这三条调试通道根本不存在。软 AP 是“还没配凭据时的备选”，
+不是默认；需要 RF 干净时用 `CONFIG_HC_WIFI_BOOT_MODE_OFF`。运行时 `WIFI MODE=…` 会把
+Web 服务器一起带上/带下（否则开机角色 OFF、事后武装的设备有 IP 但 `http://…` 连不上）。
 
 五个踩过的坑（已修，改动时不要退回去）：
 

@@ -248,14 +248,24 @@ int main(void)
     hc_solver_imu(acc, gyr, 0.01f, g_now);
     { hc_epoch_t e1, e2; build_epochs(88.0, 0.0, 0.005, 12, &e1, &e2); hc_solver_gnss(&e1, &e2, 0.0f); }
     hc_nav_t n1 = hc_solver_nav();
-    printf("with healthy IMU+fix: valid=%d src=%d hdg=%.2f", n1.valid, (int)n1.src, (double)n1.heading_true_deg); puts("");
+    printf("with healthy IMU+fix: valid=%d src=%d hdg=%.2f hdg_mag=%.2f", n1.valid, (int)n1.src,
+           (double)n1.heading_true_deg, (double)n1.heading_mag_deg); puts("");
     CHECK(n1.valid);
+    CHECK(!isnan(n1.heading_mag_deg));
     acc[0] = NAN;
     g_now += 20000;
     hc_solver_imu(acc, gyr, 0.01f, g_now);
     const hc_nav_t n2 = hc_solver_nav();
-    printf("after NaN IMU: valid=%d src=%d\n", n2.valid, (int)n2.src);
+    printf("after NaN IMU: valid=%d src=%d hdg_true=%s hdg_mag=%s\n",
+           n2.valid, (int)n2.src,
+           isnan(n2.heading_true_deg) ? "nan" : "number",
+           isnan(n2.heading_mag_deg)  ? "nan" : "number");
     CHECK(!n2.valid);
+    /* The magnetic heading is derived from the fused heading, so it has to be
+     * suppressed together with the true one: a free-running gyro state dressed up
+     * as "magnetic heading" is a number nothing measured. */
+    CHECK(isnan(n2.heading_true_deg));
+    CHECK(isnan(n2.heading_mag_deg));
 
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;

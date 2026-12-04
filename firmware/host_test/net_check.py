@@ -175,12 +175,33 @@ def main(argv):
         check(all(k in js for k in want), "JSON carries nav/solver/net/sky keys",
               "missing: " + ",".join(k for k in want if k not in js) or "ok")
         check(str(js.get("ip")) == dev, "JSON reports this IP", str(js.get("ip")))
-        if last_hdg is not None and last_hdg != "nan":
-            check(abs(js["hdg_mag"] - float(last_hdg)) < 0.5,
-                  "Web and UDP agree on the magnetic heading",
-                  "json %.2f vs udp %s" % (js["hdg_mag"], last_hdg))
+        # Published heading has to match over both paths - and be SUPPRESSED over
+        # both of them. JSON null / UDP nan means "no legal source"; a number on one
+        # side and nothing on the other is a bug, not a rounding difference.
+        jm = js.get("hdg_mag")
+        um = None if (last_hdg is None or last_hdg == "nan") else float(last_hdg)
+        if jm is not None and um is not None:
+            check(abs(jm - um) < 0.5, "Web and UDP agree on the magnetic heading",
+                  "json %.2f vs udp %.2f" % (jm, um))
+        elif jm is None and um is None:
+            check(True, "Web and UDP both suppress the heading (no legal source)",
+                  "json null / udp nan")
         else:
-            check("hdg_mag" in js, "JSON carries the magnetic heading", "(udp stream was nan)")
+            check(False, "Web and UDP disagree on whether a heading exists",
+                  "json %s vs udp %s" % (jm, last_hdg))
+        # The raw, per-sensor angles are diagnostics and must be present no matter
+        # what the output gate decided.
+        rawk = ("gnsshd", "gnsspt", "gnss2rms", "gnss2sep", "gnssar", "gnssage",
+                "maghdg", "magdec", "maghdgtrue", "magage", "hdgdiff", "imuage",
+                "pairwhy", "pairdt", "pairch", "paircnt", "itowdiff")
+        missing = [k for k in rawk if k not in js]
+        check(not missing, "JSON carries the raw per-sensor angles",
+              "missing: " + ",".join(missing) if missing else "ok")
+        print("  raw angles: GNSS %s deg | compass %s mag = %s true | GNSS-compass %s"
+              " | pairing %s (%s ms) | nav-time diff %s s"
+              % (js.get("gnsshd"), js.get("maghdg"), js.get("maghdgtrue"),
+                 js.get("hdgdiff"), js.get("pairwhy"), js.get("pairdt"),
+                 js.get("itowdiff")))
         check(len(js.get("svs", [])) > 0, "JSON carries the sky table",
               "%d satellites" % len(js.get("svs", [])))
         check(isinstance(js.get("funnel"), list) and len(js["funnel"]) == 5,

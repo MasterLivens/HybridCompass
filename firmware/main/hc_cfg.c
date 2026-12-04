@@ -58,9 +58,12 @@ void hc_cfg_set_defaults(void)
     g_cfg.tlm_rate_hz = CONFIG_HC_UDP_TLM_RATE_HZ;
     g_cfg.wifi_mode = HC_WIFI_OFF;
 #ifdef CONFIG_HC_ENABLE_WIFI
-    /* Power-on role when NVS holds nothing. The bench default is a soft-AP: it
-     * makes the Web UI reachable at 192.168.4.1 with no router, no credentials
-     * and no reflash, which is the only way to then configure STA by command.
+    /* Power-on role when NVS holds nothing. Station is the default: it is what the
+     * device actually does on a bench and on a boat (join the site network, then
+     * reachable by IP / Web / UDP). Soft-AP is the fallback for a device whose
+     * credentials are not known yet - reachable at 192.168.4.1 with no router - and
+     * it needs reduced TX power, because a continuous beacon browns out a
+     * USB-powered board where a bursty station does not.
      * For RF-clean / power-limited runs choose HC_WIFI_BOOT_MODE_OFF and the radio
      * never comes up by itself. */
 #if CONFIG_HC_WIFI_BOOT_MODE_AP
