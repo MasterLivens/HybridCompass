@@ -320,10 +320,15 @@ code 级定位差 1.9–5 m（实测 `1.9 m @ 229.1 deg`），这正是航向必
 `STAT` 里新增两行（0183 口也能读，控制台不在时就用它）：
 
 ```text
-STAT time pair=ok key=1PPS dt_1pps=+0.005 ms edge_diff=0 dt_epoch=+700.0 ms (638 paired / 432 refused)
+STAT time pair=ok key=1PPS dt_1pps=+0.005 ms edge_diff=0 dt_epoch=+700.0 ms (63 epoch pairs / 4 refused)
 STAT time epoch-base a1 follows its 1PPS (21 ok / 0 bad, resid +0.0 ms, block +248 ms after pulse)
               a2 follows its 1PPS (21 ok / 0 bad, resid +0.0 ms, block +200 ms after pulse)
 ```
+
+两个计数是**历元次数**，不是调用次数：`task_solver` 跑 50 Hz 而接收机只出 1 Hz，之前同一个
+历元每秒被计 50 次（130 s 跑出 5455“配对”，`paired/refused` 比值因此毫无意义）。现在只在
+任一侧的快照变新时累加；名字也从 `paired` 改成 `epoch pairs`，真正的**通道数**在 solver 的
+`channel pairing: N matched` 一行里。
 
 `status.json` 相应键：`pairkey`、`pairpps`、`pairedge`、`pairlock[]`、`pairlok[]`、`pairlbad[]`、
 `pairresid[]`、`pairemit[]`。`edge_diff` 是诊断量：两台的上电时刻不同，计数差 100 完全正常

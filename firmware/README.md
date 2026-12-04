@@ -298,7 +298,10 @@ solver: magnetometer refused: NOT CALIBRATED - long-press BOOT to start the 3-D 
 | `ANT0 rawx layout: header=540 B stride=48 B N=35 sane=35/35` | `sane=N/N` | 布局自动拟合成立 |
 | `TRACK: a1 34 raw-ch / 23 sv \| a2 38 raw-ch / 25 sv \| best C/N0 47 / 43 dB-Hz` | 非零且稳定 | 载波通道与空间车集合都到位 |
 | `SOLVE: nsat=9 ndd=8 rms=0.0589 cyc (2nd 0.1266 @ 81 deg) -> float` | `nsat>0` | 两颗模块的通道已按 (sv,sig) 互相匹配、双差成立 |
-| `DD noise sigma = 0.196 cycle (zero-baseline target < 0.020)` | 见下 | 双差噪声实测 |
+| `DD groups (5): \| GPS-L1CA x2 0.013 cyc \| BDS-B1I x3 …` | 每星座/信号一组 | 双差只在组内形成（跨信号不配对）；`x N` 是该组成员数 |
+| `sigma_dd 0.0333 cyc over 77 deltas` | 空基线目标 <0.020 | **双差**的历元间噪声（按 (星,信号) 对齐，参考星换了就跳过）。旧 statistic 取单差之差，量的是两台晶振的钟漂 |
+| `channel pairing: 32 matched \| 2 only in a1 (sv 31..34) \| no look angle: 0` | 两侧 only 尽量小 | 按 `(hd_sv_key, 信号组)` 配对的通道数；未匹配通道的 sv 范围是判断"编号约定不一致"还是"那台没跟踪"的唯一证据 |
+| `MAG SET/RESET: field … \| bridge offset …` | \|O\| 小、\|B\| 接近 45 uT | `field` 随桥极性反转=真磁场；`bridge` 不反转=芯片零场偏置（已自动扣除） |
 | `BUSY: … stack free imu=2416 solve=5412 nav=3304 words` | 不递减 | 任务栈余量（FreeRTOS 高水位） |
 
 **踩过的三个坑（都是固件/文档错误，不是硬件）**：
@@ -528,7 +531,7 @@ $GNGGA,160215.000,2242.5771760,N,11423.3497560,E,1,25,,131.46,M,-1.20,M,,*79
 ## 7. M2/M3 现场流程速查
 
 1. **零基线噪声自检（SPEC §6 M2）**：两块 `TAU1201` 接同一根有源天线（一分二功分器，注意 `DC PASS→UM982 / DC BLOCK→TAU1201`），上电后看日志行
-   `DD noise sigma = 0.00xx cycle (zero-baseline target < 0.020) …`
+   `sigma_dd 0.00xx cyc over N deltas`（空基线目标 <0.020 cyc；这一行是**双差**的历元间噪声，不是单差之差）。
    同时看 `PPS: … skew=… ns`（MCPWM 80 MHz 时基下应为个位数 ns 内，反映两路电缆长度差）。
 2. **短基线对标（SPEC §6 M3）**：`HC_BASELINE_MM` 填真实基线，按 15° 步进转台，比对 `UM982`。EKF 会在与固定解差 > 10° 时自动重对齐（不会拖 15° 台阶）。
 3. **磁校准（SPEC §6 M4）**：远离铁磁/电流体，**长按 BOOT 键 3 s** 开始，缓慢全姿态回转 ≥ 60 s，再长按结束；结果写 NVS 并在 `cfg:` 行回读。
