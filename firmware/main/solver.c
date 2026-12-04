@@ -24,10 +24,21 @@ static const char *TAG = "solver";
  * 0.05 cycle, so a 30 dB-Hz floor only threw away usable double differences:
  * on a half-shielded balcony 37 raw channels used to collapse to 20 here. */
 #define DD_MIN_SNR       24      /* dB-Hz                                    */
-#define OUTLIER_CYCLES   0.20f  /* mod-1 residual beyond this = slipped / marginal.
+#define OUTLIER_CYCLES   0.20f  /* fallback mod-1 residual for "slipped / marginal".
+                                 * The live threshold is noise-scaled (see
+                                 * OUTLIER_SIGMA_x below); this is the floor and the
+                                 * value used before any DD noise has been measured.
                                  * A fit absorbs ~0.1 cyc of a slip, so this catches
                                  * slips of 0.3 cyc and up while leaving clean data
                                  * (residuals < 0.1 cyc) alone. */
+#define OUTLIER_SIGMA_X  4.0f   /* prune residuals beyond 4x the measured epoch-to-epoch
+                                 * DD noise: a slip is judged against THIS rig's noise,
+                                 * not against a constant guessed in a quiet lab. */
+#define OUTLIER_MIN_CYC  0.06f  /* never tighter than this, or a quiet fixture prunes
+                                 * ordinary multipath */
+#define OUTLIER_MAX_CYC  0.30f  /* never looser than this, or a bad receiver hides a
+                                 * gross slip inside "noise" */
+#define OUTLIER_MAX_PASS 3      /* prune-resolve passes per epoch */
 #define HC_MIN_BASELINE_M 0.10f  /* below this the baseline cannot define a heading */
 #define DD_MIN_ELEV      10.0f  /* deg                                      */
 #define FIX_RMS_CYCLES   0.10f  /* fix if the mod-1 residual RMS is better  */
@@ -35,9 +46,20 @@ static const char *TAG = "solver";
 #define FIX_CONFIRM_DEG  15.0f  /* a new fix must agree with the last one, or be
                                  * reproduced by the next epoch (AR confirmation)  */
 #define COARSE_STEP_DEG  3.0f
+#define COARSE_H_CELLS   120    /* 360 / COARSE_STEP_DEG            */
+#define COARSE_P_CELLS   11     /* 2*PITCH_WINDOW_DEG / COARSE_STEP_DEG + 1 */
 #define PITCH_WINDOW_DEG 15.0f
 #define REFINE_STEP_DEG  0.2f
+#define MIN_SEP_DEG      20.0f  /* the next minimum must be at least this far in
+                                 * heading to count as a distinct solution       */
 #define MIN_SATS_FOR_FIX  4
+#define MIN_DD_FOR_FIX    4      /* non-reference double differences needed. Once
+                                  * the channels are split per signal this is the
+                                  * bare minimum for an attitude-only fit. */
+#define MAX_GRP           8      /* one group per signal: GPS-L1, B1I, L5, ...   */
+#define REF_SWAP_RES_CYCLES 0.30f /* a group whose mean |residual| is worse than this
+                                   * more likely has a slipped reference than that many
+                                   * slipped satellites - see the reference swap below  */
 #define IMU_TAU_S         1.0f  /* accel roll/pitch complementary time const */
 #define IMU_HOLD_MAX_US   60000000LL /* keep gyro-integrated heading <= 60 s */
 
@@ -46,6 +68,7 @@ static const char *TAG = "solver";
 typedef struct {
     uint16_t key;
     uint16_t sig;
+    uint16_t gid;           /* hd_sig_group(sig): the double-difference group   */
     float    lam;
     float    ex, ey, ez;    /* ENU look unit vector (receiver -> satellite) */
     float    sd;            /* single difference phase, cycles, wrapped     */
@@ -53,9 +76,28 @@ typedef struct {
     uint8_t  bad;           /* flagged by the residual outlier pass, skipped in the cost */
 } sat_t;
 
+/* Channels of one signal.  A double difference is only valid INSIDE a group:
+ * across signals neither the receiver clock term (which enters as f*dt, i.e.
+ * 0.4 cycle per ns of clock error for the 399 MHz between L1 and L5) nor the
+ * inter-signal hardware biases cancel.  Mixing signals into one double
+ * difference produces phase garbage, and a 2-DOF attitude search will happily
+ * fit garbage: that is what made the reported heading march through 360 deg
+ * once L5 channels joined the L1 ones. */
+typedef struct {
+    uint16_t id;      /* hd_sig_group(sig)                 */
+    float    lam;     /* wavelength of this signal         */
+    int      ref;     /* index into sat[]: group reference */
+    int      n;       /* members, reference included       */
+} grp_t;
+
 static hc_nav_t        s_nav;
 static SemaphoreHandle_t s_nav_lock;
 static hc_solver_diag_t s_diag;
+
+/* AR confirmation gate state (see hc_solver_gnss) */
+static float    s_fix_hdg;      /* last accepted fix heading, deg */
+static float    s_pend_hdg;     /* candidate awaiting confirmation */
+static int64_t  s_pend_us;
 
 /* EKF state: [heading (rad), gyro_z bias (rad/s)] */
 static float s_psi, s_bias;
@@ -78,9 +120,22 @@ static bool  s_imu_ok, s_mag_ok, s_gnss_fix, s_ever_fixed;
  * any validity gate so the bench log can show it. Never published. */
 static float s_psi_mag_raw_deg = NAN;
 
-/* epoch-to-epoch double-difference noise statistic (Welford) */
-static uint16_t s_prev_key[MAX_SAT];
-static float    s_prev_sd[MAX_SAT];
+/* Epoch-to-epoch DOUBLE-difference noise statistic (Welford).
+ *
+ * Keyed by (key, sig), never by key alone: a dual-frequency satellite appears
+ * twice in the set and the two channels would overwrite each other.  What is
+ * stored is the DOUBLE difference against that epoch's group reference, and the
+ * reference itself is stored too - a delta between numbers referenced to
+ * different satellites is not a double difference at all.
+ *
+ * The previous version differenced the SINGLE differences.  On two free-running
+ * TCXO receivers that is dominated by receiver clock: the relative offset walks
+ * by hundreds of cycles per second, so the statistic pinned itself to the
+ * white-noise value 1/(sqrt(12)*sqrt(2)) = 0.2041 cycle and reported that as if
+ * it were carrier-phase noise.  It measured the crystals, not the phase. */
+static uint16_t s_prev_key[MAX_SAT], s_prev_sig[MAX_SAT];
+static uint16_t s_prev_rkey[MAX_SAT], s_prev_rsig[MAX_SAT];
+static float    s_prev_dd[MAX_SAT];
 static bool     s_prev_valid[MAX_SAT];
 static uint32_t s_ws_n;
 static float    s_ws_mean, s_ws_m2;
@@ -139,6 +194,13 @@ void hc_solver_init(void)
     memset(&s_nav, 0, sizeof s_nav);
     memset(&s_diag, 0, sizeof s_diag);
     s_diag.accepted_fix_deg = NAN;   /* 0.0 would look like a real heading */
+    s_fix_hdg = NAN;                 /* the AR gate must not remember a fix this
+                                      * solver never made */
+    s_pend_hdg = NAN;
+    s_pend_us = 0;
+    for (int i = 0; i < HC_DIAG_MAX_GRP; i++) {
+        s_diag.grp_res[i] = NAN;     /* same reason: no group, no residual */
+    }
     s_psi_mag_raw_deg = NAN;
     s_psi = 0.0f;
     s_bias = 0.0f;
@@ -377,33 +439,135 @@ static void baseline_vec(float head_rad, float pitch_rad, float roll_rad,
     *bz = sp * cr;                     /* Up    (pitch > 0 = bow up)         */
 }
 
-/* Weighted sum of squared mod-1 double-difference residuals. When res != NULL the
- * per-channel residual (cycles, wrapped to +-0.5) is written out too - that is
- * what the outlier pass needs. Channels flagged .bad are skipped either way. */
-static float eval_cost(const sat_t *sv, int n, int ref,
+/* Split the usable channels into double-differencing groups, one per signal.
+ * The reference of a group is its strongest channel, so that the reference's own
+ * phase noise enters a single double difference instead of all of them. A group
+ * with fewer than two channels cannot produce a double difference and is
+ * dropped: a lone channel is a phase measurement with nothing to compare it to,
+ * and letting the search fit it is how a wrong attitude buys an extra minimum. */
+static int group_sats(const sat_t *sv, int n, grp_t *g)
+{
+    int ng = 0;
+    for (int i = 0; i < n; i++) {
+        if (sv[i].bad) {
+            continue;
+        }
+        int k = -1;
+        for (int j = 0; j < ng; j++) {
+            if (g[j].id == sv[i].gid) {
+                k = j;
+                break;
+            }
+        }
+        if (k < 0) {
+            if (ng >= MAX_GRP) {
+                continue;
+            }
+            k = ng++;
+            g[k].id  = sv[i].gid;
+            g[k].lam = sv[i].lam;
+            g[k].ref = i;
+            g[k].n   = 0;
+        }
+        g[k].n++;
+        if (sv[i].w > sv[g[k].ref].w) {
+            g[k].ref = i;
+        }
+    }
+    int keep = 0;
+    for (int j = 0; j < ng; j++) {
+        if (g[j].n >= 2) {
+            g[keep++] = g[j];
+        }
+    }
+    return keep;
+}
+
+/* Double differences actually available = sum over groups of (members - 1). */
+static int count_dd(const grp_t *g, int ng)
+{
+    int ndd = 0;
+    for (int j = 0; j < ng; j++) {
+        ndd += g[j].n - 1;
+    }
+    return ndd;
+}
+
+/* Sum of the weights that contribute a residual: the denominator of a weighted
+ * RMS. Not the number of double differences - see eval_cost(). */
+static float weight_sum(const sat_t *sv, int n, const grp_t *g, int ng)
+{
+    float wsum = 0.0f;
+    for (int i = 0; i < n; i++) {
+        if (sv[i].bad) {
+            continue;
+        }
+        for (int j = 0; j < ng; j++) {
+            if (g[j].id == sv[i].gid && g[j].ref != i) {
+                wsum += sv[i].w;
+                break;
+            }
+        }
+    }
+    return wsum;
+}
+
+/* Weighted sum of squared mod-1 double-difference residuals, one double
+ * difference per channel against its own GROUP reference (never a global one:
+ * see grp_t). *out_wsum gets the sum of the weights that contributed a residual.
+ *
+ * That sum matters. The cost is sum(w*r*r) with w in [0.2, 1.0], and the old code
+ * divided it by the number of double differences, so the reported residual RMS
+ * came out sqrt(w) too small - a factor of 2.2 at SNR 30 dB-Hz. A wrong minimum
+ * then passed the 0.1 cycle fix gate, the outlier pass pruned the satellites
+ * that disagreed with it, and the survivors fitted an even wronger answer. The
+ * weighted RMS is sqrt(sum(w*r*r)/sum(w)), which is the same formula for the
+ * best and the second candidate, so the 3x ratio gate compares like with like.
+ *
+ * When res != NULL the per-channel residual (cycles, wrapped to +-0.5) is written
+ * out too - that is what the outlier pass needs. */
+static float eval_cost(const sat_t *sv, int n, const grp_t *g, int ng,
                        float head_rad, float pitch_rad, float roll_rad,
-                       int *out_evals, float *res)
+                       int *out_evals, float *res, float *out_wsum)
 {
     float bx, by, bz;
     baseline_vec(head_rad, pitch_rad, roll_rad, &bx, &by, &bz);
 
-    const float pref = (g_cfg.baseline_m / sv[ref].lam) *
-                       (bx * sv[ref].ex + by * sv[ref].ey + bz * sv[ref].ez);
-    const float sdref = sv[ref].sd;
+    float scale[MAX_GRP], pref[MAX_GRP], sdref[MAX_GRP];
+    for (int j = 0; j < ng; j++) {
+        const sat_t *r = &sv[g[j].ref];
+        scale[j] = g_cfg.baseline_m / g[j].lam;
+        pref[j]  = scale[j] * (bx * r->ex + by * r->ey + bz * r->ez);
+        sdref[j] = r->sd;
+    }
 
-    float cost = 0.0f;
+    float cost = 0.0f, wsum = 0.0f;
     for (int i = 0; i < n; i++) {
-        if (i == ref || sv[i].bad) {
+        if (sv[i].bad) {
             continue;
         }
-        const float pred = (g_cfg.baseline_m / sv[i].lam) *
-                           (bx * sv[i].ex + by * sv[i].ey + bz * sv[i].ez) - pref;
-        const float dd = hc_wrap_half(sv[i].sd - sdref);
+        int j = -1;
+        for (int k = 0; k < ng; k++) {
+            if (g[k].id == sv[i].gid && g[k].ref != i) {
+                j = k;
+                break;
+            }
+        }
+        if (j < 0) {
+            continue;              /* a reference channel carries no residual */
+        }
+        const float pred = scale[j] * (bx * sv[i].ex + by * sv[i].ey + bz * sv[i].ez)
+                           - pref[j];
+        const float dd = hc_wrap_half(sv[i].sd - sdref[j]);
         const float r  = hc_wrap_half(dd - pred);
         if (res) {
             res[i] = r;
         }
         cost += sv[i].w * r * r;
+        wsum += sv[i].w;
+    }
+    if (out_wsum) {
+        *out_wsum = wsum;
     }
     if (out_evals) {
         (*out_evals)++;
@@ -411,53 +575,104 @@ static float eval_cost(const sat_t *sv, int n, int ref,
     return cost;
 }
 
-/* Full mod-1 search: coarse grid inside the IMU pitch window, then the best
- * minimum at least 20 deg away (discrimination ratio), then a 0.2 deg refinement.
- * Wrapped in a function because the whole search is repeated after the outlier
- * pass. ~2000 cost evaluations per pass, i.e. ~1 MFLOP/s at 1 Hz: noise-free. */
-static void search_best(sat_t *sv, int n, int ref, float imu_pitch_rad, float roll_rad,
+/* Cost of a single group at a fixed attitude.  Handing eval_cost() a one-element
+ * group array makes it skip every other channel, which is exactly the question
+ * "is this group's reference the problem, or is the group's data the problem?" */
+static float one_group_cost(const sat_t *sv, int n, const grp_t *g,
+                            float h, float p, float r)
+{
+    return eval_cost(sv, n, g, 1, h, p, r, NULL, NULL, NULL);
+}
+
+/* Full mod-1 search of (heading, pitch) with |b| = L from the config.  Wrapped in
+ * a function because the whole search is repeated after the outlier pass.
+ *
+ * Pass 1: coarse grid, 3 deg in heading and 3 deg in pitch inside the IMU window.
+ *         The ENTIRE grid is kept, because the second minimum has to be read out
+ *         of the same grid the winner came from.  The old code scored the
+ *         alternative on a 15 deg ladder at the winner's pitch only, while the
+ *         winner had been through a 2D grid and a 0.2 deg refinement: that
+ *         systematically inflated rms2/rms, which is exactly the number the 3x
+ *         fix gate trusts, and it hid wrong solutions as "well separated".
+ * Pass 2: best stored cell outside a +-20 deg heading exclusion around the winner
+ *         - no extra cost evaluations.
+ * Pass 3+4: refine BOTH candidates to 0.2 deg, so the ratio compares like with
+ *         like.  ~2500 evaluations per pass, i.e. ~1 MFLOP/s at 1 Hz: noise-free. */
+static void search_best(sat_t *sv, int n, const grp_t *g, int ng,
+                        float imu_pitch_rad, float roll_rad,
                         float *best_cost, float *best_h, float *best_p,
                         float *second_cost, float *second_h, int *evals)
 {
-    float bc = 1e30f, bh = 0.0f, bp = 0.0f;
+#define N_H_CELL COARSE_H_CELLS
+#define N_P_CELL COARSE_P_CELLS
+    static float grid[N_P_CELL][N_H_CELL];   /* 5 kB, only ever touched by the
+                                              * solver task, so static is safe */
 
-    for (int ip = 0; ip <= (int)(2.0f * PITCH_WINDOW_DEG / COARSE_STEP_DEG); ip++) {
-        const float pitch = (imu_pitch_rad * HC_RAD2DEG
-                             - PITCH_WINDOW_DEG
-                             + ip * COARSE_STEP_DEG) * HC_DEG2RAD;
-        for (int ih = 0; ih < (int)(360.0f / COARSE_STEP_DEG); ih++) {
+    const float p0 = imu_pitch_rad * HC_RAD2DEG - PITCH_WINDOW_DEG;
+    /* A wrong cell count here would silently drop part of the sky from the
+     * search, so tie the integer cell counts to the float step sizes. */
+    _Static_assert(COARSE_H_CELLS == (int)(360.0f / COARSE_STEP_DEG + 0.5f),
+                   "COARSE_H_CELLS does not match COARSE_STEP_DEG");
+    _Static_assert(COARSE_P_CELLS == (int)(2.0f * PITCH_WINDOW_DEG / COARSE_STEP_DEG) + 1,
+                   "COARSE_P_CELLS does not match PITCH_WINDOW_DEG/COARSE_STEP_DEG");
+    float bc = 1e30f, bp = 0.0f, bh = 0.0f;
+    int bi = 0, bj = 0;
+
+    for (int ip = 0; ip < N_P_CELL; ip++) {
+        const float pitch = (p0 + ip * COARSE_STEP_DEG) * HC_DEG2RAD;
+        for (int ih = 0; ih < N_H_CELL; ih++) {
             const float h = ih * COARSE_STEP_DEG * HC_DEG2RAD;
-            const float c = eval_cost(sv, n, ref, h, pitch, roll_rad, evals, NULL);
+            const float c = eval_cost(sv, n, g, ng, h, pitch, roll_rad, evals, NULL, NULL);
+            grid[ip][ih] = c;
             if (c < bc) {
-                bc = c;
-                bh = h;
-                bp = pitch;
+                bc = c; bi = ip; bj = ih;
+            }
+        }
+    }
+    bh = bj * COARSE_STEP_DEG * HC_DEG2RAD;
+    bp = (p0 + bi * COARSE_STEP_DEG) * HC_DEG2RAD;
+
+    float sc = 1e30f;
+    int si = -1, sj = -1;
+    for (int ip = 0; ip < N_P_CELL; ip++) {
+        for (int ih = 0; ih < N_H_CELL; ih++) {
+            const float hdeg = ih * COARSE_STEP_DEG;
+            if (fabsf(hc_wrap180f(hdeg - bh * HC_RAD2DEG)) < MIN_SEP_DEG) {
+                continue;
+            }
+            if (grid[ip][ih] < sc) {
+                sc = grid[ip][ih]; si = ip; sj = ih;
+            }
+        }
+    }
+    if (si < 0) {
+        sc = 1e30f;                      /* no competitor at all: not a fix, and
+                                          * the caller's DD count gate stops it */
+    }
+    float sh = (sj >= 0) ? sj * COARSE_STEP_DEG * HC_DEG2RAD : 0.0f;
+    float sp = (si >= 0) ? (p0 + si * COARSE_STEP_DEG) * HC_DEG2RAD : 0.0f;
+
+    for (int dp = -10; dp <= 10; dp++) {
+        const float pitch = bp + dp * REFINE_STEP_DEG * HC_DEG2RAD;
+        for (int dh = -15; dh <= 15; dh++) {
+            const float h = hc_wrap_pi(bh + dh * REFINE_STEP_DEG * HC_DEG2RAD);
+            const float c = eval_cost(sv, n, g, ng, h, pitch, roll_rad, evals, NULL, NULL);
+            if (c < bc) {
+                bc = c; bh = hc_wrap_pi(h); bp = pitch;
             }
         }
     }
 
-    float sc = 1e30f, sh2 = 0.0f;
-    for (int ih = 0; ih < 360; ih += 15) {
-        const float h = ih * HC_DEG2RAD;
-        if (fabsf(hc_wrap180f(h * HC_RAD2DEG - bh * HC_RAD2DEG)) < 20.0f) {
-            continue;
-        }
-        const float c = eval_cost(sv, n, ref, h, bp, roll_rad, evals, NULL);
-        if (c < sc) {
-            sc = c;
-            sh2 = h;
-        }
-    }
-
-    for (int dp = -10; dp <= 10; dp++) {
-        const float pitch = bp + dp * 0.2f * HC_DEG2RAD;
+    for (int dp = -5; dp <= 5; dp++) {
+        const float pitch = sp + dp * REFINE_STEP_DEG * HC_DEG2RAD;
         for (int dh = -15; dh <= 15; dh++) {
-            const float h = hc_wrap_pi(bh + dh * REFINE_STEP_DEG * HC_DEG2RAD);
-            const float c = eval_cost(sv, n, ref, h, pitch, roll_rad, evals, NULL);
-            if (c < bc) {
-                bc = c;
-                bh = hc_wrap_pi(h);
-                bp = pitch;
+            const float h = hc_wrap_pi(sh + dh * REFINE_STEP_DEG * HC_DEG2RAD);
+            if (fabsf(hc_wrap180f(h * HC_RAD2DEG - bh * HC_RAD2DEG)) < MIN_SEP_DEG) {
+                continue;                /* must stay a distinct solution */
+            }
+            const float c = eval_cost(sv, n, g, ng, h, pitch, roll_rad, evals, NULL, NULL);
+            if (c < sc) {
+                sc = c; sh = hc_wrap_pi(h);
             }
         }
     }
@@ -466,7 +681,9 @@ static void search_best(sat_t *sv, int n, int ref, float imu_pitch_rad, float ro
     *best_h = bh;
     *best_p = bp;
     *second_cost = sc;
-    *second_h = sh2;
+    *second_h = sh;
+#undef N_H_CELL
+#undef N_P_CELL
 }
 
 /* ---------------------------------------------------- main 1 Hz solve */
@@ -474,14 +691,49 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
 {
     (void)dt_epoch;
     sat_t sat[MAX_SAT];
+    grp_t grp[MAX_GRP];
     memset(sat, 0, sizeof sat);   /* sat[].bad must start clean: garbage there
                                    * silently deletes channels from the search */
+    memset(grp, 0, sizeof grp);
     int n = 0;
     /* Where the channels get lost, printed in the status line: raw channels ->
      * SNR/lock ok -> paired on the other receiver -> has a 0x01 0x30 look angle ->
      * above the elevation mask. Without this a low "nsat" is guesswork. */
     int st_snr = 0, st_pair = 0, st_geo = 0, st_elev = 0;
     const int st_in = e1->nchan;
+
+    /* Which channel of receiver 2 belongs to each channel of receiver 1.  One pure
+     * function (hd_chan_pair) decides it, keyed on hd_sv_key(sv,sig); the same
+     * function feeds the pairing counters, so the number the log prints is the
+     * number the solver actually uses.  An inline "svid equal AND sig equal" loop
+     * counted pairing separately from solving and could not say WHY a satellite was
+     * missing - which matters, because a satellite the two receivers number
+     * differently is otherwise indistinguishable from a satellite one of them lost. */
+    static hd_chan_id_t id1[HC_MAX_CHAN], id2[HC_MAX_CHAN];
+    static int map12[HC_MAX_CHAN];
+    for (int i = 0; i < e1->nchan; i++) {
+        id1[i].key = e1->chan[i].key;
+        id1[i].sv  = e1->chan[i].sv;
+        id1[i].sig = e1->chan[i].sig;
+        id1[i].snr = (int8_t)e1->chan[i].snr;
+    }
+    for (int j = 0; j < e2->nchan; j++) {
+        id2[j].key = e2->chan[j].key;
+        id2[j].sv  = e2->chan[j].sv;
+        id2[j].sig = e2->chan[j].sig;
+        id2[j].snr = (int8_t)e2->chan[j].snr;
+    }
+    hd_chan_match_t cm;
+    hd_chan_pair(id1, e1->nchan, id2, e2->nchan, map12, &cm);
+    s_diag.n_chan_paired = cm.n_matched;
+    s_diag.n_only_a  = cm.only_a;
+    s_diag.n_only_b  = cm.only_b;
+    s_diag.sv_min_a  = cm.sv_min_a;
+    s_diag.sv_max_a  = cm.sv_max_a;
+    s_diag.sv_min_b  = cm.sv_min_b;
+    s_diag.sv_max_b  = cm.sv_max_b;
+    s_diag.n_dup_a   = cm.dup_a;
+    s_diag.n_dup_b   = cm.dup_b;
 
     for (int i = 0; i < e1->nchan && n < MAX_SAT; i++) {
         const hc_chan_obs_t *a = &e1->chan[i];
@@ -490,13 +742,8 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
         }
         st_snr++;
         /* matching channel on the second receiver */
-        const hc_chan_obs_t *b = NULL;
-        for (int j = 0; j < e2->nchan; j++) {
-            if (e2->chan[j].key == a->key && e2->chan[j].sig == a->sig) {
-                b = &e2->chan[j];
-                break;
-            }
-        }
+        const int j2 = map12[i];
+        const hc_chan_obs_t *b = (j2 >= 0) ? &e2->chan[j2] : NULL;
         if (!b || b->snr < DD_MIN_SNR || b->lock == 0) {
             continue;
         }
@@ -533,6 +780,7 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
         sat[n].key = a->key;
         sat[n].bad = 0;
         sat[n].sig = a->sig;
+        sat[n].gid = hd_sig_group(a->sig);
         sat[n].lam = hd_sig_wavelength(a->sig);
         sat[n].ex = cosf(el) * sinf(az);
         sat[n].ey = cosf(el) * cosf(az);
@@ -546,38 +794,69 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
         n++;
     }
 
-    /* ---- double-difference phase noise tracking (M2 acceptance metric) ----
-     * The epoch-to-epoch change of a single difference on the same satellite
-     * contains 2x the per-receiver noise for a zero-baseline rig, so
-     * sigma_single_differenced = stdev(delta)/sqrt(2). */
-    for (int i = 0; i < n; i++) {
-        int slot = -1;
-        for (int k = 0; k < MAX_SAT; k++) {
-            if (s_prev_valid[k] && s_prev_key[k] == sat[i].key) {
-                slot = k;
-                break;
+    /* ---- signal groups, then the epoch-to-epoch DOUBLE-difference noise ----
+     * Grouping happens first because both the noise statistic and the search need
+     * it. Inside one group, against that group's own reference, the receiver clock
+     * term cancels and the geometric part of a static short baseline moves by far
+     * less than 0.001 cycle per second, so what is left is phase noise:
+     * sigma_dd = stdev(delta) / sqrt(2), the same convention as before.
+     *
+     * The old statistic differenced the SINGLE differences. Two free-running TCXO
+     * receivers drift against each other by hundreds of cycles per second, so it
+     * always landed on the uniform-white-noise value 1/(sqrt(12)*sqrt(2)) = 0.2041
+     * cycle and was reported as if it were the carrier-phase noise (it was 0.2058
+     * on the bench). That number said nothing about the observations, and it made
+     * the "DD noise" acceptance metric of SPEC §11 unmeasurable. */
+    int ngrp = group_sats(sat, n, grp);
+    s_diag.n_grp = ngrp;
+    for (int j = 0; j < ngrp; j++) {
+        const int r = grp[j].ref;
+        s_diag.grp_id[j]  = grp[j].id;
+        s_diag.grp_n[j]   = grp[j].n;
+        s_diag.grp_res[j] = NAN;
+        for (int i = 0; i < n; i++) {
+            if (i == r || sat[i].bad || sat[i].gid != grp[j].id) {
+                continue;
             }
-        }
-        if (slot >= 0) {
-            const float d = hc_wrap_half(sat[i].sd - s_prev_sd[slot]);
-            s_ws_n++;
-            const float delta = d - s_ws_mean;
-            s_ws_mean += delta / (float)s_ws_n;
-            s_ws_m2 += delta * (d - s_ws_mean);
-        } else {
+            const float dd = hc_wrap_half(sat[i].sd - sat[r].sd);
+            int slot = -1;
             for (int k = 0; k < MAX_SAT; k++) {
-                if (!s_prev_valid[k]) {
-                    slot = k;
+                if (s_prev_valid[k] && s_prev_key[k] == sat[i].key
+                                    && s_prev_sig[k] == sat[i].sig) {
+                    slot = k;      /* (key, sig): a dual-frequency satellite must
+                                    * not let its L1 slot be overwritten by its L5 */
                     break;
                 }
             }
-            if (slot < 0) {
-                slot = 0;
+            if (slot >= 0 && s_prev_rkey[slot] == sat[r].key
+                          && s_prev_rsig[slot] == sat[r].sig) {
+                /* only comparable when the group reference stayed the same: a
+                 * delta between double differences on different references is not
+                 * a double difference */
+                const float d = hc_wrap_half(dd - s_prev_dd[slot]);
+                s_ws_n++;
+                const float dlt = d - s_ws_mean;
+                s_ws_mean += dlt / (float)s_ws_n;
+                s_ws_m2 += dlt * (d - s_ws_mean);
             }
-            s_prev_valid[slot] = true;
-            s_prev_key[slot] = sat[i].key;
+            if (slot < 0) {
+                for (int k = 0; k < MAX_SAT; k++) {
+                    if (!s_prev_valid[k]) {
+                        slot = k;
+                        break;
+                    }
+                }
+                if (slot < 0) {
+                    slot = 0;
+                }
+                s_prev_valid[slot] = true;
+                s_prev_key[slot] = sat[i].key;
+                s_prev_sig[slot] = sat[i].sig;
+            }
+            s_prev_dd[slot]    = dd;
+            s_prev_rkey[slot]  = sat[r].key;
+            s_prev_rsig[slot]  = sat[r].sig;
         }
-        s_prev_sd[slot] = sat[i].sd;
     }
     if (s_ws_n > 3) {
         const float var = s_ws_m2 / (float)(s_ws_n - 1);
@@ -616,71 +895,193 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
         return;
     }
 
-    /* reference satellite = strongest weight */
-    int ref = 0;
-    for (int i = 1; i < n; i++) {
-        if (sat[i].w > sat[ref].w) {
-            ref = i;
+    /* How much of the sky can actually be double-differenced.  Splitting per
+     * signal costs degrees of freedom - 14 channels spread over 3 signals give
+     * 11 double differences, not 13 - and that is the honest count: the two that
+     * disappeared were never measurements, they were clock junk. */
+    const int ndd_avail = count_dd(grp, ngrp);
+    if (ndd_avail < MIN_DD_FOR_FIX) {
+        s_gnss_fix = false;
+        s_diag.fix = false;
+        s_diag.rms_cycles = 9.99f;
+        s_diag.n_dd = ndd_avail;
+        static int64_t last_ndd_warn;
+        const int64_t now = esp_timer_get_time();
+        if (now - last_ndd_warn > 10000000) {
+            last_ndd_warn = now;
+            ESP_LOGW(TAG, "only %d double differences inside the signal groups (need %d): "
+                          "%d group(s), sizes %d/%d/%d - no carrier-phase fix",
+                     ndd_avail, MIN_DD_FOR_FIX, ngrp,
+                     ngrp > 0 ? grp[0].n : 0, ngrp > 1 ? grp[1].n : 0,
+                     ngrp > 2 ? grp[2].n : 0);
         }
+        xSemaphoreTake(s_nav_lock, portMAX_DELAY);
+        s_nav.gnss_fix = false;
+        s_nav.n_sv_used = (uint8_t)n;
+        xSemaphoreGive(s_nav_lock);
+        nav_publish();
+        return;
     }
 
     int evals = 0;
     float best_cost, best_h, best_p, second_cost, second_h;
-    search_best(sat, n, ref, veh_pitch_rad(), veh_roll_rad(),
+    search_best(sat, n, grp, ngrp, veh_pitch_rad(), veh_roll_rad(),
                 &best_cost, &best_h, &best_p, &second_cost, &second_h, &evals);
 
-    /* Residual outlier rejection. One slipped or marginal channel is enough to
+    /* Residual outlier rejection.  One slipped or marginal channel is enough to
      * wreck both the residual and the discrimination ratio, and with two
-     * free-running receivers slips are routine. Mark the channels whose mod-1
+     * free-running receivers slips are routine.  Mark the channels whose mod-1
      * residual at the best minimum stays beyond OUTLIER_CYCLES and search again
      * without them - but never give up more than a third of the set, otherwise
-     * the "clean" solution is just the leftovers of a bad one. */
+     * the "clean" solution is just the leftovers of a bad one.
+     *
+     * The residuals are computed unconditionally now.  They are also what
+     * identifies a poisoned group reference (below) and what the per-group
+     * diagnostic prints, and hiding them behind the rms0 gate meant the one case
+     * they would have explained was the one case they were not available for. */
     float res[MAX_SAT];
-    bool  drop[MAX_SAT];
-    int   nbad = 0;
-    /* Only prune around a minimum that is already convincing. At a WRONG minimum
-     * the mod-1 residuals are spread over +-0.5 cycle, so "big residual" would flag
-     * half of perfectly good channels and the reduced set would happily fit an even
-     * more wrong answer. rms0 below the fix threshold means the fit is real and the
-     * stragglers are the slipped ones. */
-    const float rms0 = sqrtf(best_cost / (float)(n > 1 ? n - 1 : 1));
-    if (rms0 < FIX_RMS_CYCLES) {
-        eval_cost(sat, n, ref, best_h, best_p, veh_roll_rad(), NULL, res);
+    int   nbad = 0, nrefchg = 0;
+    for (int i = 0; i < n; i++) {
+        res[i] = NAN;                 /* NAN = this channel carries no double
+                                       * difference (it is a group reference, or
+                                       * its group has too few members) */
+    }
+    eval_cost(sat, n, grp, ngrp, best_h, best_p, veh_roll_rad(), NULL, res, NULL);
+
+    /* A slipped REFERENCE star shifts every double difference of its group by the
+     * same amount, which looks like "the whole group is bad" instead of "one bad
+     * channel".  Try the other channels of that group as the reference, and keep
+     * the change only if the group's fit improves by a wide margin - otherwise this
+     * is just another knob for fitting noise. */
+    for (int j = 0; j < ngrp; j++) {
+        float sum = 0.0f;
+        int   cnt = 0;
         for (int i = 0; i < n; i++) {
-            drop[i] = (i != ref) && (fabsf(res[i]) > OUTLIER_CYCLES);
-            if (drop[i]) {
-                nbad++;
+            if (sat[i].gid == grp[j].id && isfinite(res[i])) {
+                sum += fabsf(res[i]);
+                cnt++;
             }
+        }
+        if (cnt < 2 || grp[j].n < 3 || (sum / (float)cnt) < REF_SWAP_RES_CYCLES) {
+            continue;
+        }
+        const float c0 = one_group_cost(sat, n, &grp[j], best_h, best_p, veh_roll_rad());
+        grp_t bestg = grp[j];
+        float cbest = c0;
+        for (int c = 0; c < n; c++) {
+            if (sat[c].bad || sat[c].gid != grp[j].id || c == grp[j].ref) {
+                continue;
+            }
+            grp_t t = grp[j];
+            t.ref = c;
+            const float cc = one_group_cost(sat, n, &t, best_h, best_p, veh_roll_rad());
+            if (cc < cbest) {
+                cbest = cc;
+                bestg = t;
+            }
+        }
+        if (bestg.ref != grp[j].ref && cbest < 0.25f * c0) {
+            ESP_LOGW(TAG, "%s: every channel of the group is %.3f cyc off at the best "
+                          "minimum - reference star %u looks slipped, switching the "
+                          "group reference to %u", hd_sig_name(grp[j].id),
+                     (double)(sum / (float)cnt), sat[grp[j].ref].key, sat[bestg.ref].key);
+            grp[j] = bestg;
+            nrefchg++;
         }
     }
-    if (nbad > 0 && nbad * 3 <= n && (n - nbad) >= MIN_SATS_FOR_FIX) {
+
+    /* Re-search once if the reference of a group moved. */
+    if (nrefchg > 0) {
+        ngrp = group_sats(sat, n, grp);
+        s_diag.n_grp = ngrp;
+        search_best(sat, n, grp, ngrp, veh_pitch_rad(), veh_roll_rad(),
+                    &best_cost, &best_h, &best_p, &second_cost, &second_h, &evals);
         for (int i = 0; i < n; i++) {
-            if (drop[i]) {
-                sat[i].bad = 1;
+            res[i] = NAN;
+        }
+        eval_cost(sat, n, grp, ngrp, best_h, best_p, veh_roll_rad(), NULL, res, NULL);
+    }
+
+    /* Prune one channel at a time, resolving in between, against a threshold that
+     * is THIS rig's noise rather than a constant: 4x the measured epoch-to-epoch DD
+     * sigma, floored and capped so that a quiet bench does not prune ordinary
+     * multipath and a noisy one does not hide a gross slip inside "noise".
+     *
+     * The one-shot version of this pass missed single slips: least squares happily
+     * moves the attitude towards a 0.34 cycle slip, which spreads the error over
+     * every channel (the bench run put the heading 3.8 deg off with a worst
+     * residual of only 0.13 cyc), so "is anything over 0.2 cyc?" answers no.  After
+     * dropping the single worst channel the compromise collapses, the slip stands
+     * out, and the next pass removes it.
+     *
+     * Pruning only happens around a minimum that is already plausible (rms below
+     * the fix threshold).  At a WRONG minimum the mod-1 residuals are spread over
+     * +-0.5 cycle, so "big residual" would flag half of perfectly good channels and
+     * the survivors would happily fit an even wronger answer.  And never give up
+     * more than a third of the set, for the same reason. */
+    float thr = OUTLIER_CYCLES;
+    if (s_diag.dd_sigma_n > 3 && isfinite(s_diag.dd_sigma_cycles)) {
+        thr = OUTLIER_SIGMA_X * s_diag.dd_sigma_cycles;
+        if (thr < OUTLIER_MIN_CYC) { thr = OUTLIER_MIN_CYC; }
+        if (thr > OUTLIER_MAX_CYC) { thr = OUTLIER_MAX_CYC; }
+    }
+    bool pruned = false;
+    for (int pass = 0; pass < OUTLIER_MAX_PASS; pass++) {
+        const float wsum_p = weight_sum(sat, n, grp, ngrp);
+        if (sqrtf(best_cost / (wsum_p > 0.0f ? wsum_p : 1.0f)) >= FIX_RMS_CYCLES) {
+            break;                       /* the fit itself is not believable: the
+                                          * residuals are not telling us anything */
+        }
+        int worst_i = -1;
+        float worst_v = 0.0f;
+        for (int i = 0; i < n; i++) {
+            if (isfinite(res[i]) && fabsf(res[i]) > worst_v) {
+                worst_v = fabsf(res[i]);
+                worst_i = i;
             }
         }
-        search_best(sat, n, ref, veh_pitch_rad(), veh_roll_rad(),
+        if (worst_i < 0 || worst_v <= thr) {
+            break;
+        }
+        if ((nbad + 1) * 3 > n || (n - nbad - 1) < MIN_SATS_FOR_FIX) {
+            break;
+        }
+        ESP_LOGI(TAG, "residual %.3f cyc on %s ch %u exceeds %.3f cyc (%.1fx the measured "
+                      "DD noise): dropping it and solving again (%d/%d pruned)",
+                 (double)worst_v, hd_sig_name(sat[worst_i].sig), sat[worst_i].key,
+                 (double)thr, (double)OUTLIER_SIGMA_X, nbad + 1, OUTLIER_MAX_PASS);
+        sat[worst_i].bad = 1;
+        nbad++;
+        pruned = true;
+        ngrp = group_sats(sat, n, grp);   /* group sizes and references shift */
+        s_diag.n_grp = ngrp;
+        search_best(sat, n, grp, ngrp, veh_pitch_rad(), veh_roll_rad(),
                     &best_cost, &best_h, &best_p, &second_cost, &second_h, &evals);
-    } else {
-        nbad = 0;          /* too few would survive: keep the full set and its verdict */
+        for (int i = 0; i < n; i++) {
+            res[i] = NAN;
+        }
+        eval_cost(sat, n, grp, ngrp, best_h, best_p, veh_roll_rad(), NULL, res, NULL);
+    }
+    if (!pruned) {
+        nbad = 0;          /* nothing survived the test: keep the full set and its verdict */
     }
     const int nen = n - nbad;
 
-    const int ndd = nen - 1;
-    const float rms = sqrtf(best_cost / (float)(ndd > 0 ? ndd : 1));
-    const float rms2 = sqrtf(second_cost / (float)(ndd > 0 ? ndd : 1));
+    const int   ndd    = count_dd(grp, ngrp);
+    const float wsum_f = weight_sum(sat, n, grp, ngrp);
+    const float rms  = sqrtf(best_cost  / (wsum_f > 0.0f ? wsum_f : 1.0f));
+    const float rms2 = sqrtf(second_cost / (wsum_f > 0.0f ? wsum_f : 1.0f));
 
-    bool fix = (rms < FIX_RMS_CYCLES) && (rms2 > FIX_RATIO * rms);
+    bool fix = (rms < FIX_RMS_CYCLES) && (rms2 > FIX_RATIO * rms)
+               && (ndd >= MIN_DD_FOR_FIX);
 
     /* AR confirmation gate.  A single lucky epoch must not be allowed to jump the
-     * heading by a hundred degrees: on a noisy bench (two free-running receivers,
-     * DD sigma ~0.2 cycle) the second-best minimum sometimes sits only 2x away,
-     * and one epoch passing the 3x test is not proof.  A fix that disagrees with
-     * the last accepted one must be reproduced by the next epoch. */
-    static float s_fix_hdg = NAN;       /* last accepted fix heading, deg      */
-    static float s_pend_hdg = NAN;      /* candidate awaiting confirmation     */
-    static int64_t s_pend_us;
-
+     * heading by a hundred degrees: on a noisy bench the second-best minimum
+     * sometimes sits only 2x away, and one epoch passing the 3x test is not proof.
+     * A fix that disagrees with the last accepted one must be reproduced by a later
+     * epoch.  (The state lives at file scope, not as function-local statics, so that
+     * hc_solver_init() can clear it: a re-initialised solver must not be judged
+     * against a fix it has forgotten - and the host tests depend on that too.) */
     if (fix) {
         const float cand = hc_wrap360f(best_h * HC_RAD2DEG);
         const bool cont  = isfinite(s_fix_hdg) &&
@@ -723,16 +1124,58 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
     s_diag.second_sep_deg = fabsf(hc_wrap180f(second_h * HC_RAD2DEG - best_h * HC_RAD2DEG));
     s_diag.n_dd = ndd;
     {   /* Worst mod-1 residual at the accepted minimum: separates a cycle slip
-         * from plain noise, which the RMS alone hides. */
-        float wr[MAX_SAT];
+         * from plain noise, which the RMS alone hides.  Plus the mean residual of
+         * each signal group, which is what says WHICH signal is limiting the fix -
+         * without it "rms 0.15" is one number for the whole sky and you cannot see
+         * that only the L5 group is bad. */
         float worst = 0.0f;
-        eval_cost(sat, n, ref, best_h, best_p, veh_roll_rad(), NULL, wr);
         for (int i = 0; i < n; i++) {
-            if (i != ref && !sat[i].bad && fabsf(wr[i]) > worst) {
-                worst = fabsf(wr[i]);
+            if (isfinite(res[i]) && fabsf(res[i]) > worst) {
+                worst = fabsf(res[i]);
             }
         }
         s_diag.worst_res_cycles = worst;
+        for (int j = 0; j < ngrp; j++) {
+            float sum = 0.0f;
+            int   cnt = 0;
+            for (int i = 0; i < n; i++) {
+                if (sat[i].gid == grp[j].id && isfinite(res[i])) {
+                    sum += fabsf(res[i]);
+                    cnt++;
+                }
+            }
+            s_diag.grp_res[j] = (cnt > 0) ? sum / (float)cnt : NAN;
+        }
+        static int64_t last_grp_log;
+        const int64_t now = esp_timer_get_time();
+        if (now - last_grp_log > 10000000) {
+            last_grp_log = now;
+            char txt[180];
+            int  off = 0;
+            for (int j = 0; j < ngrp && off < (int)sizeof txt - 40; j++) {
+                off += snprintf(&txt[off], sizeof txt - (size_t)off, " | %s x%d  %.3f cyc",
+                                hd_sig_name(grp[j].id), grp[j].n,
+                                (double)s_diag.grp_res[j]);
+            }
+            txt[off] = '\0';
+            ESP_LOGI(TAG, "DD groups (%d):%s", ngrp, txt);
+            ESP_LOGI(TAG, "sigma_dd %.4f cyc over %u deltas | ndd %d of %d channels | "
+                          "weighted %.1f | rms %.4f 2nd %.4f",
+                     (double)s_diag.dd_sigma_cycles, (unsigned)s_diag.dd_sigma_n,
+                     ndd, nen, (double)wsum_f, (double)rms, (double)rms2);
+            /* Where the channels went. A satellite the two receivers number
+             * differently and a satellite one receiver lost both shrink the fix set,
+             * and nothing else on this bench distinguishes them: the sv ranges of
+             * the unmatched channels do. Two disjoint ranges (1..13 against
+             * 201..207) means the key mapping is wrong; an empty range on one side
+             * means that receiver simply is not tracking it. */
+            ESP_LOGI(TAG, "channel pairing: %d matched by key+signal | %d only in a1"
+                          " (sv %d..%d) | %d only in a2 (sv %d..%d) | duplicates %d/%d"
+                          " | no look angle: %d",
+                     s_diag.n_chan_paired, s_diag.n_only_a, s_diag.sv_min_a,
+                     s_diag.sv_max_a, s_diag.n_only_b, s_diag.sv_min_b, s_diag.sv_max_b,
+                     s_diag.n_dup_a, s_diag.n_dup_b, s_diag.n_noeph);
+        }
     }
     s_diag.n_inlier = nen;
     s_diag.n_outlier = nbad;

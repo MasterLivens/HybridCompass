@@ -9,6 +9,10 @@ int64_t esp_timer_get_time(void) { return 12345; }
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 
+/* The identity used everywhere in the firmware: BDS is 200+PRN in 0x01 0x30 and
+ * raw PRN in 0x02 0x57, so both sides must be normalised before they are compared. */
+#define HD_KEY(sv, sig) hd_sv_key((uint16_t)(sv), (uint16_t)(sig))
+
 int main(void)
 {
     printf("hd_selftest  = %d (expect 0)\n", hd_selftest());
@@ -31,6 +35,39 @@ int main(void)
     CHECK(hd_sv_key(25, 0x0420) == 225);
     CHECK(hd_sv_key(7, 0x0002) == 7);
     CHECK(fabs(hd_sig_wavelength(0x0420) - HC_LAMBDA_L5) < 1e-6f);
+
+    /* ---- P0-1: carrier wavelengths, straight from c/f ------------------
+     * HC_LAMBDA_L5 used to be 0.1176747 m, i.e. the frequency 1176.45 MHz with
+     * the decimal point moved: 2.165x short.  The mod-1 model turns a 0.73 m
+     * baseline into phase cycles, so every L5/E5a/B2a channel was predicting a
+     * phase 34% larger than reality and fighting the L1 channels for the same
+     * heading.  BDS B1I (1561.098 MHz) used to be called L1: 0.91% of a
+     * wavelength, which is 0.035 cycle on this baseline - twice the noise floor
+     * this design targets. */
+    CHECK(fabsf(HC_LAMBDA_L1  - (float)(299792458.0  / 1575.42e6))  < 1e-6f);
+    CHECK(fabsf(HC_LAMBDA_B1I - (float)(299792458.0  / 1561.098e6)) < 1e-6f);
+    CHECK(fabsf(HC_LAMBDA_L5  - (float)(299792458.0  / 1176.45e6))  < 1e-6f);
+    CHECK(fabs(hd_sig_wavelength(0x0002) - 0.1902937) < 1e-6);   /* GPS L1CA */
+    CHECK(fabs(hd_sig_wavelength(0x0010) - 0.1902937) < 1e-6);   /* GAL E1   */
+    CHECK(fabs(hd_sig_wavelength(0x0020) - 0.1920395) < 1e-6);   /* BDS B1I  */
+    CHECK(fabs(hd_sig_wavelength(0x0021) - 0.1920395) < 1e-6);   /* BDS B1I GEO */
+    CHECK(fabs(hd_sig_wavelength(0x0402) - 0.2548280) < 1e-6);   /* GPS L5   */
+    CHECK(fabs(hd_sig_wavelength(0x0410) - 0.2548280) < 1e-6);   /* GAL E5a  */
+    CHECK(fabs(hd_sig_wavelength(0x0420) - 0.2548280) < 1e-6);   /* BDS B2a  */
+    CHECK(hd_sig_is_b1i(0x0020) && hd_sig_is_b1i(0x0021));
+    CHECK(!hd_sig_is_b1i(0x0420));        /* B2a is the L5 band, not B1I */
+    CHECK(!hd_sig_is_b1i(0x0002));
+
+    /* ---- P0-2: double-difference groups --------------------------------
+     * Only channels measured on the same RF chain at the same frequency may share
+     * a double difference; the B1I GEO signal joins the B1I group, everything else
+     * keeps its own. */
+    CHECK(hd_sig_group(0x0021) == hd_sig_group(0x0020));
+    CHECK(hd_sig_group(0x0002) != hd_sig_group(0x0402));
+    CHECK(hd_sig_group(0x0002) != hd_sig_group(0x0020));
+    CHECK(hd_sig_group(0x0010) != hd_sig_group(0x0002));   /* E1 is not L1CA */
+    CHECK(hd_sig_group(0x0420) != hd_sig_group(0x0020));
+    CHECK(hd_sig_group(0x0410) != hd_sig_group(0x0402));
 
     /* ---- end-to-end: build a synthetic 0x01 0x30 and parse it back ---- */
     static uint8_t pay[8 + 24];
@@ -184,6 +221,51 @@ int main(void)
     CHECK(strstr(gga, "1,13,,") != NULL);                /* SPS fix, 13 SVs, no HDOP */
     CHECK(strstr(gga, "M,-1.20,M,,") != NULL);              /* geoid offset from hEll-hMSL */
     CHECK(hd_build_gga(NULL, 13, -1.0f, gga, sizeof gga) == 0);
+
+    /* ============ P1-2: pairing one satellite's channel between receivers ============ */
+    {
+        const hd_chan_id_t a[4] = {
+            { HD_KEY(5, 0x0000),   5, 0x0000, 45 },   /* GPS 5 L1CA           */
+            { HD_KEY(5, 0x0400),   5, 0x0400, 44 },   /* GPS 5 L5             */
+            { HD_KEY(201, 0x0020), 201, 0x0020, 40 }, /* BDS GEO, 200+PRN     */
+            { HD_KEY(11, 0x0020),  11, 0x0020, 38 },
+        };
+        const hd_chan_id_t b[4] = {
+            { HD_KEY(5, 0x0400),   5, 0x0400, 43 },
+            { HD_KEY(201, 0x0021), 201, 0x0021, 41 }, /* B1I GEO sub-signal   */
+            { HD_KEY(11, 0x0020),  11, 0x0020, 39 },
+            { HD_KEY(11, 0x0020),  11, 0x0020, 50 },  /* duplicate, stronger  */
+        };
+        int map[4];
+        hd_chan_match_t st;
+        const int n = hd_chan_pair(a, 4, b, 4, map, &st);
+        CHECK(n == 3);
+        CHECK(map[0] == -1);                 /* L1CA has no L1CA peer here */
+        CHECK(map[1] == 0);                  /* L5 paired with L5, not L1CA */
+        CHECK(map[2] == 1);                  /* B1I MEO <-> B1I GEO: same chain */
+        CHECK(map[3] == 3);                  /* duplicate -> stronger copy */
+        CHECK(st.only_a == 1 && st.only_b == 1);   /* only_b is the weaker duplicate:
+                                                    * a second copy of a satellite is
+                                                    * real but unusable, so it is
+                                                    * counted, not silently matched */
+        CHECK(st.dup_b == 1 && st.dup_a == 0);
+        CHECK(st.sv_min_a == 5 && st.sv_max_a == 5);
+    }
+    {
+        /* The failure mode the review warns about: when the two receivers number the
+         * same satellite differently the channels simply do not match, and the sv
+         * ranges of what did NOT match are the only thing that says so. Without them
+         * satellites vanish silently and the double-difference set shrinks for no
+         * stated reason - which is how a mapping bug hides for months. */
+        const hd_chan_id_t a[2] = { { 1, 1, 0x0021, 40 }, { 7, 7, 0x0021, 39 } };
+        const hd_chan_id_t b[2] = { { 201, 201, 0x0020, 40 }, { 207, 207, 0x0020, 41 } };
+        int map[2];
+        hd_chan_match_t st;
+        CHECK(hd_chan_pair(a, 2, b, 2, map, &st) == 0);
+        CHECK(st.only_a == 2 && st.only_b == 2);
+        CHECK(st.sv_min_a == 1 && st.sv_max_a == 7);
+        CHECK(st.sv_min_b == 201 && st.sv_max_b == 207);
+    }
 
     printf("\n%d failure(s)\n", fails);    return fails ? 1 : 0;
 }

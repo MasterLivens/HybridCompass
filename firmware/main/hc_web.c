@@ -69,7 +69,7 @@ static const char PAGE[] =
     "<div class=dim>Ungated, unblended, no mounting offset: what each sensor actually measured. The GNSS row is the carrier-phase baseline search's best candidate <b>even while the solution is only float and no heading is published</b>. 'GNSS - compass' is the mounting-offset question in a single number - the same one the ALIGN: log line prints.</div>"
     "<table id=raw></table>"
     "<h2>Satellites &#8212; per-satellite look angles</h2>"
-    "<div class=dim>0x01 0x30 NAV-SVINFO. El = elevation 0-90 deg. Az is measured in the ANTENNA body frame (antenna 1's own axes), NOT in true north, until the mounting offset is measured - so it is not comparable to a compass reading.</div><table id=sv></table>"
+    "<div class=dim>0x01 0x30 NAV-SVINFO. El = elevation 0-90 deg. Az = azimuth 0-360 deg clockwise from TRUE NORTH (ENU): the receiver computes it from its position and the broadcast ephemerides, so it is a sky position and NOT an angle in the antenna's own frame. Compare it with a compass heading only after adding the mounting offset - the antenna axes and true north are two different frames.</div><table id=sv></table>"
     "<h2>Command</h2><form onsubmit='return go()'>"
     "<input id=c placeholder='STAT | CFG | SV | SET L=730 | TLM HOST=192.168.1.20 PORT=18100 RATE=5 ON'>"
     "<button>send</button></form><pre id=o>ready</pre><script>"

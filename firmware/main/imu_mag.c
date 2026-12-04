@@ -258,8 +258,14 @@ static esp_err_t imu_attach(uint8_t addr)
 
 /* Field outputs are 18-bit UNSIGNED with the zero field at 2^17 = 131072. */
 #define MMC_MID            131072.0f
+/* Datasheet Rev A, first page: 0.0625 mG per LSB in 18-bit operation mode, and
+ * 1 mG = 0.1 uT, so one count = 0.00625 uT.  2^17 counts = 819 uT, which is the
+ * +/-8 Gauss full scale the same sentence quotes.  The SparkFun examples divide by
+ * 2^17 and call the result "-1..1", which implies 0.006104 uT/count - 2.4% low;
+ * that difference is inside the part's own sensitivity tolerance but there is no
+ * reason to carry it, so use the datasheet number. */
 #ifndef MMC_LSB_UT
-#define MMC_LSB_UT         (100.0f / 16384.0f)   /* uT per count: 16384 counts/G */
+#define MMC_LSB_UT         (0.0625f * 0.1f)      /* uT per 18-bit count */
 #endif
 #ifndef MMC_TEMP_LSB_C
 #define MMC_TEMP_LSB_C     0.8f                  /* T = -75 C + 0.8 C * T_OUT */

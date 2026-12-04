@@ -17,9 +17,21 @@
 #define HC_PI      (3.14159265358979323846)
 #define HC_TWO_PI  (6.28318530717958647690)
 
-/* L1 / L5 wavelengths used by the baseline solver */
-#define HC_LAMBDA_L1  (0.1902929f)   /* 1575.42 MHz */
-#define HC_LAMBDA_L5  (0.1176747f)   /* 1176.45 MHz (BDS B2a, GAL E5a, QZS L5)  */
+/* Carrier wavelengths used by the baseline solver, lambda = c / f with
+ * c = 299792458 m/s.  These are not cosmetic: the mod-1 double-difference model
+ * converts a 0.73 m baseline into phase cycles, so a wrong lambda rotates the
+ * whole search.  The L5 value used to be 0.1176747 m, which is the frequency
+ * 1176.45 MHz with the decimal point moved - 2.165x short, and it made every
+ * L5/E5a/B2a channel fight the L1 channels for the same heading.
+ *
+ *   L1  1575.42 MHz : GPS L1CA / GAL E1 / QZS L1 / SBAS L1
+ *   B1I 1561.098 MHz: BDS B1I  - 14.3 MHz below L1, i.e. 0.91% of wavelength,
+ *                     which is 0.035 cycle on a 0.73 m baseline: small, but
+ *                     twice the <0.02 cycle noise floor this design targets.
+ *   L5  1176.45 MHz : GPS L5 / GAL E5a / BDS B2a / QZS L5                        */
+#define HC_LAMBDA_L1  (0.1902937f)   /* 299792458 / 1575.42e6 */
+#define HC_LAMBDA_B1I (0.1920395f)   /* 299792458 / 1561.098e6 (BDS B1I) */
+#define HC_LAMBDA_L5  (0.2548280f)   /* 299792458 / 1176.45e6 */
 
 /* ---------------------------------------------------------------- angle maths */
 static inline float hc_wrap360f(float a)

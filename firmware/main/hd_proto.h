@@ -52,6 +52,10 @@
 #define HD_SIG_L5_MASK      0x0400
 #define HD_SIG_CONS_MASK    0x00F0
 #define HD_SIG_BDS          0x0020
+/* 0x0020 = BDS B1I (MEO/IGSO), 0x0021 = BDS B1I (GEO): same RF chain, same
+ * frequency, so the two may be double-differenced against each other. */
+#define HD_SIG_B1I_MEO      0x0020
+#define HD_SIG_B1I_GEO      0x0021
 
 typedef struct {
     uint8_t        cls, id;
@@ -152,7 +156,58 @@ bool hd_parse_svinfo(const hd_msg_t *m, uint32_t *iTOW,
 /** Signal helpers */
 bool  hd_sig_is_l5(uint16_t sig);
 bool  hd_sig_is_bds(uint16_t sig);
+bool  hd_sig_is_b1i(uint16_t sig);
 float hd_sig_wavelength(uint16_t sig);
+
+/**
+ * Signals that may be double-differenced against each other. Two channels share
+ * a valid double difference only if both receivers measure them on the same RF
+ * chain at the same frequency: a receiver clock offset enters the observable as
+ * f*dt, so differencing L5 against L1 leaves (f_L1 - f_L5)*dt behind, and at the
+ * 399 MHz between those bands that is 0.4 cycle per nanosecond of clock error.
+ * Inter-signal hardware biases do not cancel across groups either. Group by
+ * signal; B1I MEO/IGSO and B1I GEO join one group because they are the same
+ * channel of the same chain.
+ */
+uint16_t hd_sig_group(uint16_t sig);
+
+/* ---- matching one satellite's channel between the two receivers (SPEC 5.2) ----
+ *
+ * Both receivers must be looking at the same satellite on the same signal before
+ * anything can be double-differenced, and getting this wrong is not a gentle
+ * error: pairing the wrong pair produces a double difference that is not a double
+ * difference, whose residual the outlier logic then "explains" by throwing it away.
+ *
+ * The key is (sv, signal group).  It is NOT svid alone: the same satellite tracked
+ * on two signals would otherwise collide, and the review's evidence is that this
+ * receiver family does not number satellites consistently between message types
+ * (BDS GEO appear as 200+PRN in 0x01 0x30, and 1..13 / 129..135 style numbering
+ * shows up elsewhere).  If the two receivers disagree about the number, that
+ * satellite simply will not match - and the counts below say so out loud instead of
+ * quietly dropping satellites from the fix. */
+typedef struct {
+    int n_matched;      /* channels present on both sides with the same key   */
+    int only_a;         /* keys found in A only                               */
+    int only_b;
+    int dup_a, dup_b;   /* a block reporting the same key twice (rare, must not
+                         * be matched twice: the strongest copy is kept)      */
+    int sv_min_a, sv_max_a;   /* sv range of A's UNMATCHED channels: this is the
+                               * evidence for a numbering-convention mismatch   */
+    int sv_min_b, sv_max_b;
+} hd_chan_match_t;
+
+/* One channel as seen by the matcher: enough to identify it and to pick a copy. */
+typedef struct {
+    uint16_t key;       /* hd_sv_key(sv, sig) - the identity used everywhere   */
+    uint16_t sv;        /* as the receiver wrote it, for the diagnostics only  */
+    uint16_t sig;
+    int8_t   snr;       /* dB-Hz; the stronger copy wins a duplicate           */
+} hd_chan_id_t;
+
+/** Match two raw blocks channel by channel.  map_a_to_b[i] = index in B, or -1.
+ *  map_a_to_b must hold `na` entries. */
+int hd_chan_pair(const hd_chan_id_t *a, int na, const hd_chan_id_t *b, int nb,
+                 int *map_a_to_b, hd_chan_match_t *st);
 /** Key used to join a 0x02 0x57 channel with its 0x01 0x30 entry. */
 uint16_t hd_sv_key(uint16_t sv, uint16_t sig);
 const char *hd_sig_name(uint16_t sig);

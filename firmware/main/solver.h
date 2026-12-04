@@ -27,6 +27,8 @@
 extern "C" {
 #endif
 
+#define HC_DIAG_MAX_GRP 8   /* one double-difference group per signal */
+
 typedef struct {
     /* last solver iteration diagnostics */
     float   best_heading_deg;
@@ -39,8 +41,27 @@ typedef struct {
     /* channel funnel: raw channels -> SNR/lock ok -> paired on the peer receiver
      * -> has a look angle (0x01 0x30) -> above the elevation mask */
     int     n_chan_in, n_snr_ok, n_pair_ok, n_geo_ok, n_elev_ok;
+    int     n_chan_paired;  /* channels matched between the receivers by satellite
+                             * key + signal (hd_chan_pair), before any SNR gate */
+    int     n_only_a, n_only_b;      /* keys seen by one receiver only          */
+    int     sv_min_a, sv_max_a;      /* sv range of a1's unmatched channels     */
+    int     sv_min_b, sv_max_b;      /* ... and of a2's: two disjoint ranges is
+                                     * the signature of a numbering-convention
+                                     * mismatch, not of a lost satellite         */
+    int     n_dup_a, n_dup_b;        /* same key twice inside one block         */
+    int     n_noeph;        /* paired channels with no 0x01 0x30 look angle: they
+                             * cannot be pointed at, so they cannot be used */
     /* channels kept after the residual outlier pass, and how many were dropped */
     int     n_inlier, n_outlier;
+    /* Signal groups (hd_sig_group): how many the sky split into, how many
+     * channels each carries, and each group's mean |mod-1 residual| at the
+     * accepted minimum. This is the evidence for "what limits the fix": a group
+     * whose residuals are far worse than the others is the one to look at - its
+     * own RF chain, its inter-signal bias, or a slip on its reference star. */
+    int      n_grp;
+    int      grp_n[HC_DIAG_MAX_GRP];
+    uint16_t grp_id[HC_DIAG_MAX_GRP];
+    float    grp_res[HC_DIAG_MAX_GRP];
     float   worst_res_cycles;   /* worst mod-1 residual at the accepted minimum */
     float   accepted_fix_deg;   /* last fix that passed AR + confirmation (NAN = none) */
     int     n_eval;

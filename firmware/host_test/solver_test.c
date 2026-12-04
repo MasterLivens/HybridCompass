@@ -87,6 +87,101 @@ static float ang_err(double a, double b)
     return fabsf(hc_ang_diff_deg((float)a, (float)b));
 }
 
+/* ---------------------------------------------------------------- multi-GNSS
+ * Fixture with real signal diversity: GPS L1CA, BDS B1I (one GEO channel, which
+ * must join the B1I group), and BDS B2a on three of the same satellites.  Keys
+ * are already in the joined convention the solver sees (BDS = 200 + PRN), so one
+ * satellite can appear twice with two different signals.
+ *
+ * The receiver phases are built the way the observable is really built:
+ *
+ *   phi_r = arbitrary common phase
+ *           -/+ (baseline geometry / lambda)     <- what we want to recover
+ *           + integer ambiguity                  <- different per receiver
+ *           + b(r, signal)                       <- RF chain hardware bias
+ *           + f(signal) * dt_r                   <- receiver clock, in cycles
+ *           + noise
+ *
+ * The last two terms are the point: a receiver clock error enters EVERY channel
+ * scaled by that channel's frequency, and a hardware bias is per signal.  Both
+ * vanish if, and only if, every double difference stays inside one signal group.
+ * 500 ns of clock is 787 cycles at L1 and 588 at L5, so letting signals share a
+ * double difference throws in a random ~0.5 cycle per channel - and the attitude
+ * search answers by walking through every heading in turn. */
+static const struct {
+    uint16_t key, sig;
+    double   el, az;
+} MULTI_SKY[] = {
+    {   5, 0x0002, 62,  25 }, {  12, 0x0002, 35, 140 }, {  18, 0x0002, 21, 250 },
+    {  24, 0x0002, 48, 310 }, {  29, 0x0002, 15,  70 },
+    { 201, 0x0020, 55, 200 }, { 202, 0x0020, 40,  60 }, { 203, 0x0021, 28, 330 },
+    { 205, 0x0020, 12, 120 },
+    { 201, 0x0420, 55, 200 }, { 202, 0x0420, 40,  60 }, { 203, 0x0420, 28, 330 },
+};
+#define MULTI_N ((int)(sizeof MULTI_SKY / sizeof MULTI_SKY[0]))
+#define MULTI_GROUPS 3   /* 0x0002, 0x0020 (GEO folded in), 0x0420 */
+
+static double sig_freq_hz(uint16_t sig)
+{
+    return 299792458.0 / (double)hd_sig_wavelength(sig);
+}
+
+static void build_epochs_multi(double heading_deg, double pitch_deg, double noise_cyc,
+                               double clock_s, double isb_cyc, double isb_mismatch_cyc,
+                               int snr, hc_epoch_t *e1, hc_epoch_t *e2)
+{
+    memset(e1, 0, sizeof *e1);
+    memset(e2, 0, sizeof *e2);
+
+    double bx, by, bz;
+    model_baseline(heading_deg, pitch_deg, 0.0, &bx, &by, &bz);
+
+    e1->have_raw = e2->have_raw = true;
+    e1->t_epoch = e2->t_epoch = 302400.0;
+    e1->nchan = e2->nchan = MULTI_N;
+    e1->ngeo = MULTI_N;
+
+    for (int i = 0; i < MULTI_N; i++) {
+        const double elr = MULTI_SKY[i].el * HC_DEG2RAD, azr = MULTI_SKY[i].az * HC_DEG2RAD;
+        const double ex = cos(elr) * sin(azr), ey = cos(elr) * cos(azr), ez = sin(elr);
+        const double lam = (double)hd_sig_wavelength(MULTI_SKY[i].sig);
+        const double sd_true = g_cfg.baseline_m * (bx * ex + by * ey + bz * ez) / lam;
+        const double clk = sig_freq_hz(MULTI_SKY[i].sig) * clock_s;
+        /* Same module model in both receivers => the chain bias is identical and
+         * cancels inside a group.  isb_mismatch_cyc models the two physical modules
+         * differing, and it is applied to receiver 2 only, on B2a only. */
+        const double isb  = isb_cyc;
+        const double isb2 = isb_cyc + ((MULTI_SKY[i].sig == 0x0420) ? isb_mismatch_cyc : 0.0);
+
+        const double a  = urand() * 7.0;                        /* common phase */
+        const double p1 = a + isb + urand() * noise_cyc;
+        const double p2 = a - sd_true + floor(urand() * 11.0)
+                          + isb2 + clk + urand() * noise_cyc;
+
+        e1->chan[i].key = e1->geo[i].key = e2->chan[i].key = MULTI_SKY[i].key;
+        e1->chan[i].sig = e2->chan[i].sig = MULTI_SKY[i].sig;
+        e1->chan[i].snr = e2->chan[i].snr = (uint8_t)snr;
+        e1->chan[i].lock = e2->chan[i].lock = 5;
+        e1->chan[i].carr_frac = (float)(p1 - floor(p1));
+        e2->chan[i].carr_frac = (float)(p2 - floor(p2));
+
+        e1->geo[i].cno  = (uint8_t)snr;
+        e1->geo[i].elev = (int8_t)MULTI_SKY[i].el;
+        e1->geo[i].azim = (int16_t)MULTI_SKY[i].az;
+        e1->geo[i].pseudorange = 2.1e7 + 1.0e5 * i;
+    }
+}
+
+/* one epoch of the multi-GNSS case, fed through the IMU + solver as the task does */
+static void feed_multi(hc_epoch_t *e1, hc_epoch_t *e2, long long us)
+{
+    float a3[3] = {0, 0, 9.81f}, g3[3] = {0, 0, 0.0f};
+    g_now = us;
+    hc_solver_imu(a3, g3, 0.01f, us);
+    hc_solver_gnss(e1, e2, 0.0f);
+}
+
+
 int main(void)
 {
     /* Debug view honesty: before the first real sample there is no angle, and a
@@ -107,12 +202,19 @@ int main(void)
 
     hc_solver_init();
 
-    struct { double h, p, noise; int nsat; bool expect_fix; } cases[] = {
-        { 123.4, 2.0, 0.005, 10, true },
-        { 359.7, 0.0, 0.005, 12, true },
-        { 0.4,  -3.0, 0.005, 12, true },
-        { 271.0, 1.0, 0.020,  8, true },
-        {  45.0, 0.0, 0.005,  3, false },   /* too few satellites */
+    struct { double h, p, noise; int nsat; bool expect_fix; double tol_deg; } cases[] = {
+        { 123.4, 2.0, 0.005, 10, true, 0.6 },
+        { 359.7, 0.0, 0.005, 12, true, 0.6 },
+        { 0.4,  -3.0, 0.005, 12, true, 0.6 },
+        /* 0.020 cycle per receiver is ~0.04 cycle of double-difference noise: with
+         * only 6 double differences left after splitting L1 from L5, the formal
+         * heading sigma on a 0.5 m baseline is ~0.4 deg, so a 1 deg result is the
+         * noise doing what noise does.  The 0.6 deg bound used to pass only because
+         * the L5 channels were being predicted with a 2.165x wrong wavelength and
+         * differenced against an L1 reference - i.e. because of the bugs this pass
+         * fixed. */
+        { 271.0, 1.0, 0.020,  8, true, 1.5 },
+        {  45.0, 0.0, 0.005,  3, false, 0.0 },   /* too few satellites */
     };
 
     for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
@@ -141,11 +243,15 @@ int main(void)
 
         CHECK(d.fix == cases[k].expect_fix);
         if (cases[k].expect_fix) {
-            CHECK(ang_err(d.best_heading_deg, cases[k].h) < 0.6f);
-            CHECK(d.n_dd == cases[k].nsat - 1);
+            CHECK(ang_err(d.best_heading_deg, cases[k].h) < cases[k].tol_deg);
+            /* Two signal groups in this fixture (GPS-L1CA + GPS-L5): each group
+             * spends one channel as its own reference, so the honest double-
+             * difference count is nsat - ngroups, not nsat - 1. */
+            CHECK(d.n_dd == cases[k].nsat - 2);
+            CHECK(d.n_grp == 2);
             /* the EKF must follow a validated fix */
             CHECK(n.valid && n.src == HC_SRC_GNSS);
-            CHECK(ang_err(n.heading_true_deg, cases[k].h) < 1.0f);
+            CHECK(ang_err(n.heading_true_deg, cases[k].h) < cases[k].tol_deg + 0.5f);
         } else {
             CHECK(d.n_sat == cases[k].nsat);
         }
@@ -195,7 +301,9 @@ int main(void)
         e1.chan[4].carr_frac = (float)(e1.chan[4].carr_frac + 0.34);
         bool fixed_ok = false;
         float hdg = 0.0f;
-        for (int pass = 0; pass < 2; pass++) {
+        /* Three epochs: the first passes the 3x test only after the slip is pruned,
+         * and the AR confirmation gate then demands a second agreeing epoch. */
+        for (int pass = 0; pass < 3; pass++) {
             float a3[3] = {0, 0, 9.81f}, g3[3] = {0, 0, 0.0f};
             const long long t = 5000000 + 1000000 * (long long)pass;
             hc_solver_imu(a3, g3, 0.01f, t);
@@ -203,6 +311,12 @@ int main(void)
             hc_solver_gnss(&e1, &e2, 0.0f);
             fixed_ok = hc_solver_diag().fix;
             hdg = hc_solver_diag().best_heading_deg;
+            printf("   pass %d: h=%.2f rms=%.4f 2nd=%.4f @ %.0f deg fix=%s pruned=%d\n",
+                   pass, (double)hc_solver_diag().best_heading_deg,
+                   (double)hc_solver_diag().rms_cycles,
+                   (double)hc_solver_diag().second_rms_cycles,
+                   (double)hc_solver_diag().second_sep_deg,
+                   fixed_ok ? "YES" : "no", hc_solver_diag().n_outlier);
         }
         const hc_solver_diag_t d = hc_solver_diag();
         printf("outlier: slipped ch -> h=%.2f (err %.2f) rms=%.4f worst=%.3f "
@@ -235,6 +349,109 @@ int main(void)
     printf("\nDD sigma after 40 epochs = %.4f cycle (input noise 0.005 cyc/receiver, n=%u)\n",
            (double)d.dd_sigma_cycles, d.dd_sigma_n);
     CHECK(d.dd_sigma_cycles > 0.003f && d.dd_sigma_cycles < 0.020f);
+
+    /* ================= P0-2: per-signal groups vs a real receiver clock =========
+     * 500 ns of relative clock between the two modules is 787 cycles at L1 and 588
+     * at L5, and the two frequencies do not differ by a whole number of cycles, so
+     * any double difference that crosses a signal boundary is random to within half
+     * a cycle.  A 0.35 cycle RF-chain bias is added too: identical in both receivers
+     * (same module model), so it cancels inside a group.  With one global reference
+     * star this fixture produced a heading walking through 0-360 deg every epoch. */
+    hc_solver_init();
+    for (int pass = 0; pass < 2; pass++) {
+        hc_epoch_t e1, e2;
+        build_epochs_multi(213.0, 2.0, 0.004, 500e-9, 0.35, 0.0, 46, &e1, &e2);
+        feed_multi(&e1, &e2, 6000000 + 1000000 * pass);
+    }
+    {
+        const hc_solver_diag_t d = hc_solver_diag();
+        printf("multi-GNSS + 500 ns clock + 0.35 cyc ISB: h=%.2f (err %.3f) rms=%.4f "
+               "2nd=%.4f @ %.0f deg | groups=%d ndd=%d sigma_dd=%.4f fix=%s\n",
+               (double)d.best_heading_deg, (double)ang_err(d.best_heading_deg, 213.0),
+               (double)d.rms_cycles, (double)d.second_rms_cycles, (double)d.second_sep_deg,
+               d.n_grp, d.n_dd, (double)d.dd_sigma_cycles, d.fix ? "YES" : "no");
+        CHECK(d.n_grp == MULTI_GROUPS);
+        CHECK(d.n_dd == MULTI_N - MULTI_GROUPS);
+        CHECK(d.fix);
+        CHECK(ang_err(d.best_heading_deg, 213.0) < 1.0f);
+        CHECK(d.rms_cycles < 0.02f);
+        /* the clock must not leak into the noise estimate either */
+        CHECK(d.dd_sigma_cycles < 0.02f);
+    }
+
+    /* ============ per-receiver chain bias: does it survive a DD? ============
+     * The review worried that the two physical modules have different RF chain
+     * biases per signal (0.35 cycle here on B2a).  Measured against the physics,
+     * that bias cancels: it is constant over the satellites of a group, and a
+     * double difference subtracts two satellites measured by the SAME chain, so it
+     * is gone.  What does NOT cancel is anything scaled by frequency - the receiver
+     * clock term of the test above - which is exactly why the groups exist.  A
+     * per-SATELLITE difference (cable length, antenna phase centre) survives as a
+     * constant and is absorbed by the integer ambiguity.  This case pins the
+     * behaviour down so nobody "fixes" the wrong term later. */
+    hc_solver_init();
+    for (int pass = 0; pass < 2; pass++) {
+        hc_epoch_t e1, e2;
+        build_epochs_multi(213.0, 2.0, 0.004, 120e-9, 0.0, 0.35, 46, &e1, &e2);
+        feed_multi(&e1, &e2, 9000000 + 1000000 * pass);
+    }
+    {
+        const hc_solver_diag_t d = hc_solver_diag();
+        printf("B2a chain bias differs 0.35 cyc between the two modules: h=%.2f (err %.2f) "
+               "rms=%.4f groups=%d pruned=%d fix=%s\n",
+               (double)d.best_heading_deg, (double)ang_err(d.best_heading_deg, 213.0),
+               (double)d.rms_cycles, d.n_grp, d.n_outlier, d.fix ? "YES" : "no");
+        CHECK(d.fix);
+        CHECK(ang_err(d.best_heading_deg, 213.0) < 1.0f);
+        CHECK(d.n_outlier == 0);           /* nothing to throw away: it cancelled */
+        CHECK(d.rms_cycles < 0.02f);
+    }
+
+    /* ================= P0-3: the RMS must be on a real scale =================
+     * Everything at 27 dB-Hz (so every weight sits on the 0.2 floor) with 0.08 cycle
+     * of phase noise per receiver: the double-difference residual scale is
+     * 2 * 0.08 = 0.16 cycle.  Dividing sum(w*r*r) by the DD count instead of by
+     * sum(w) reported it a factor sqrt(0.2) = 0.45 smaller, which put a noisy fit
+     * under the 0.10 cycle fix gate and let the outlier pass prune the satellites
+     * that disagreed with it. */
+    hc_solver_init();
+    for (int pass = 0; pass < 2; pass++) {
+        hc_epoch_t e1, e2;
+        build_epochs_multi(120.0, 0.0, 0.080, 60e-9, 0.0, 0.0, 27, &e1, &e2);
+        feed_multi(&e1, &e2, 12000000 + 1000000 * pass);
+    }
+    {
+        const hc_solver_diag_t d = hc_solver_diag();
+        printf("low SNR (w=0.2) + 0.08 cyc noise: rms=%.4f (true DD scale 0.160) "
+               "2nd=%.4f fix=%s\n",
+               (double)d.rms_cycles, (double)d.second_rms_cycles, d.fix ? "YES" : "no");
+        CHECK(d.rms_cycles > 0.55f * 0.160f);   /* not shrunk by sqrt(weight) */
+        CHECK(d.rms_cycles < 0.30f);            /* and not invented either */
+        CHECK(d.rms_cycles > 0.10f);            /* above the fix gate */
+        CHECK(!d.fix);
+    }
+
+    /* ================= P0-4: DD noise, not crystal noise =================
+     * The clock wanders 20 ns per epoch: 31.5 cycles at L1, 31.2 at B1I and 23.5 at
+     * L5, so every SINGLE difference jumps by a random fraction of a cycle each
+     * second while the double differences must not move at all.  Keying the history
+     * by satellite alone (instead of satellite + signal) would additionally let the
+     * L1 and B2a channels of 201/202/203 overwrite one another, which shows up here
+     * as the same ~0.3 cycle floor the bench reported as "0.2058". */
+    hc_solver_init();
+    for (int i = 0; i < 12; i++) {
+        hc_epoch_t e1, e2;
+        build_epochs_multi(60.0, 0.0, 0.003, 20e-9 * (double)i, 0.0, 0.0, 46, &e1, &e2);
+        feed_multi(&e1, &e2, 20000000 + 1000000LL * (long long)i);
+    }
+    {
+        const hc_solver_diag_t d = hc_solver_diag();
+        printf("clock wandering 20 ns/epoch: sigma_dd=%.4f cyc over %u deltas "
+               "(injected phase noise 0.003 cyc/receiver)\n",
+               (double)d.dd_sigma_cycles, d.dd_sigma_n);
+        CHECK(d.dd_sigma_n >= 40u);
+        CHECK(d.dd_sigma_cycles < 0.020f);
+    }
 
     /* ---- heading must never leave [0,360) ---- */
     for (int t = 0; t < 20; t++) {

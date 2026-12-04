@@ -346,15 +346,147 @@ bool hd_parse_svinfo(const hd_msg_t *m, uint32_t *iTOW,
 bool hd_sig_is_l5(uint16_t sig) { return (sig & HD_SIG_L5_MASK) != 0; }
 bool hd_sig_is_bds(uint16_t sig) { return (sig & HD_SIG_CONS_MASK) == HD_SIG_BDS; }
 
+bool hd_sig_is_b1i(uint16_t sig)
+{
+    /* 0x0420 is BDS B2a: same constellation, L5 band, different wavelength. */
+    if (hd_sig_is_l5(sig)) {
+        return false;
+    }
+    return sig == HD_SIG_B1I_MEO || sig == HD_SIG_B1I_GEO;
+}
+
 float hd_sig_wavelength(uint16_t sig)
 {
-    return hd_sig_is_l5(sig) ? HC_LAMBDA_L5 : HC_LAMBDA_L1;
+    /* Band first: 0x0420 is BDS B2a (1176.45 MHz), not B1I. */
+    if (hd_sig_is_l5(sig))  { return HC_LAMBDA_L5;  }
+    if (hd_sig_is_b1i(sig)) { return HC_LAMBDA_B1I; }
+    return HC_LAMBDA_L1;
 }
+
+uint16_t hd_sig_group(uint16_t sig) { return (sig == HD_SIG_B1I_GEO) ? HD_SIG_B1I_MEO : sig; }
 
 uint16_t hd_sv_key(uint16_t sv, uint16_t sig)
 {
     /* 0x01 0x30 reports BDS as 200+PRN while 0x02 0x57 reports raw PRN. */
     return hd_sig_is_bds(sig) ? (uint16_t)(200u + sv) : sv;
+}
+
+static bool b_claimed(const int *map_a_to_b, int na, int j)
+{
+    if (!map_a_to_b) {
+        return false;
+    }
+    for (int i = 0; i < na; i++) {
+        if (map_a_to_b[i] == j) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int hd_chan_pair(const hd_chan_id_t *a, int na, const hd_chan_id_t *b, int nb,
+                 int *map_a_to_b, hd_chan_match_t *st)
+{
+    hd_chan_match_t s;
+    memset(&s, 0, sizeof s);
+
+    s.only_a = na;
+    s.only_b = nb;
+    for (int i = 0; i < na; i++) {
+        if (map_a_to_b) {
+            map_a_to_b[i] = -1;
+        }
+    }
+
+    for (int i = 0; i < na; i++) {
+        if (a[i].key == 0) {
+            continue;                    /* not identifiable */
+        }
+        const uint16_t g = hd_sig_group(a[i].sig);
+        int best = -1;
+        for (int j = 0; j < nb; j++) {
+            /* Satellite AND signal group. hd_sv_key() does not carry the signal, so
+             * comparing keys alone would pair GPS 5 on L1CA with GPS 5 on L5: two
+             * different RF chains, different wavelengths and different hardware
+             * delays, therefore not a double difference of anything. */
+            if (b[j].key != a[i].key || hd_sig_group(b[j].sig) != g) {
+                continue;
+            }
+            if (b_claimed(map_a_to_b, na, j)) {
+                continue;                /* already claimed */
+            }
+            if (best < 0 || b[j].snr > b[best].snr) {
+                best = j;                /* strongest copy wins */
+            }
+        }
+        if (best < 0) {
+            continue;
+        }
+        if (map_a_to_b) {
+            map_a_to_b[i] = best;
+        }
+        s.n_matched++;
+        s.only_a--;
+        s.only_b--;
+    }
+
+    /* Same satellite AND same signal reported twice inside one block: either two RF
+     * chains or a decoder artefact. Either way it must be counted, never matched
+     * twice. */
+    for (int i = 0; i < na; i++) {
+        for (int j = i + 1; j < na; j++) {
+            if (a[i].key && a[j].key && a[i].key == a[j].key &&
+                hd_sig_group(a[i].sig) == hd_sig_group(a[j].sig)) {
+                s.dup_a++;
+            }
+        }
+    }
+    for (int i = 0; i < nb; i++) {
+        for (int j = i + 1; j < nb; j++) {
+            if (b[i].key && b[j].key && b[i].key == b[j].key &&
+                hd_sig_group(b[i].sig) == hd_sig_group(b[j].sig)) {
+                s.dup_b++;
+            }
+        }
+    }
+
+    /* The sv range of what did NOT match.  A numbering-convention mismatch shows up
+     * here as two disjoint ranges (1..13 on one side against 201..207 on the other),
+     * which is the only way it becomes visible on the bench: silently dropping those
+     * satellites is what makes the double-difference set look smaller for no
+     * stated reason. */
+    int lo = 0, hi = 0, have = 0;
+    for (int i = 0; i < na; i++) {
+        if (map_a_to_b && map_a_to_b[i] >= 0) {
+            continue;
+        }
+        if (!have || a[i].sv < lo) { lo = a[i].sv; }
+        if (!have || a[i].sv > hi) { hi = a[i].sv; }
+        have = 1;
+    }
+    s.sv_min_a = have ? lo : 0;
+    s.sv_max_a = have ? hi : 0;
+
+    lo = 0; hi = 0; have = 0;
+    for (int j = 0; j < nb; j++) {
+        int taken = 0;
+        for (int i = 0; i < na; i++) {
+            if (map_a_to_b && map_a_to_b[i] == j) { taken = 1; break; }
+        }
+        if (taken) {
+            continue;
+        }
+        if (!have || b[j].sv < lo) { lo = b[j].sv; }
+        if (!have || b[j].sv > hi) { hi = b[j].sv; }
+        have = 1;
+    }
+    s.sv_min_b = have ? lo : 0;
+    s.sv_max_b = have ? hi : 0;
+
+    if (st) {
+        *st = s;
+    }
+    return s.n_matched;
 }
 
 const char *hd_sig_name(uint16_t sig)

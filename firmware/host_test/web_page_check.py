@@ -69,6 +69,16 @@ def main():
     if '\n' in page and page.count('\n') > 4:
         raise SystemExit('extracted PAGE contains raw newlines - a C literal was '
                          'probably broken by a patch script')
+    # The sky table's azimuth is a true-north (ENU) angle the receiver computes from
+    # its position and the broadcast ephemerides. The page used to describe it as an
+    # angle in "the ANTENNA body frame ... NOT in true north", which is simply not
+    # what 0x01 0x30 reports - and a wrong frame claim on a debug page is how someone
+    # "corrects" a mounting offset that was already right.
+    low = page.lower()
+    if 'body frame' in low:
+        raise SystemExit("the sky-table text calls azimuth an antenna-frame angle again")
+    if 'true north' not in low:
+        raise SystemExit('the sky-table text no longer says azimuth is referenced to true north')
     d = os.path.dirname(OUT)
     if not os.path.isdir(d):
         os.makedirs(d)
