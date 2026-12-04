@@ -56,6 +56,7 @@ static char               s_ip[16] = "0.0.0.0";
 static int                s_rssi;
 static bool               s_rf_note;
 static esp_timer_handle_t s_retry;
+static int s_retry_fail_s;          /* consecutive refused attempts, seconds */
 
 /* ---------------------------------------------------------------- IP config */
 /** Static addressing for a bench network. The gateway is taken as .1 of the same
@@ -177,12 +178,30 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
+static void wifi_retry_later(int64_t us);   /* defined below; retry_cb re-arms itself */
+
 static void retry_cb(void *arg)
 {
     (void)arg;
-    if (s_mode == HC_WIFI_STA) {
-        esp_wifi_connect();
+    if (s_mode != HC_WIFI_STA) {
+        return;
     }
+    const esp_err_t e = esp_wifi_connect();
+    if (e == ESP_OK) {
+        s_retry_fail_s = 0;
+        return;
+    }
+    /* A failed esp_wifi_connect() produces NO event, so ignoring the return code
+     * stalls the link forever: the device sits at role=STA running=OFF, Web and UDP
+     * unreachable, and nothing will ever try again (seen on the bench ~2 min after a
+     * drop). Keep trying with a capped backoff and say what the driver answered. */
+    s_retry_fail_s = s_retry_fail_s ? s_retry_fail_s * 2 : 5;
+    if (s_retry_fail_s > 60) {
+        s_retry_fail_s = 60;
+    }
+    ESP_LOGW(TAG, "reconnect attempt refused: %s - trying again in %d s",
+             esp_err_to_name(e), s_retry_fail_s);
+    wifi_retry_later((int64_t)s_retry_fail_s * 1000000LL);
 }
 
 static void wifi_retry_later(int64_t us)
@@ -206,6 +225,7 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
         esp_wifi_connect();
         break;
     case WIFI_EVENT_STA_CONNECTED:
+        s_retry_fail_s = 0;
         xEventGroupSetBits(s_ev, BIT_STA_UP);
         break;
     case WIFI_EVENT_STA_DISCONNECTED: {
