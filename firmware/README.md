@@ -335,6 +335,24 @@ W solver: board/baseline misalignment: phase pitch +1.3 deg vs IMU board pitch +
 
 对准时只看 `ALIGN:` 一行：它把两路航向换算到**同一个真北坐标系**并给出差值。
 
+艏向为 `nan` 时先看这两行，别去猜算法：
+
+```
+I app:    PAIR: a1 t=56980.100 ch=34 age=0 ms | a2 t=56977.900 ch=35 age=5 ms
+                    | dt=+2200.0 ms -> receivers on different epochs (0 paired / 1090 refused)
+I app:    TIME: nav time a1 434660.000 s  a2 434660.000 s  agree to +0.000 s
+                    | rawx epochs +2.200 s apart  -> rawx epoch base is per-receiver:
+                    wire the 1PPS lines (GPIO11/14) or both receivers must be time-synced
+```
+
+- `PAIR:` = 两台接收机的观测到底有没有配成一对，以及**被哪一道门挡掉**（无 rawx / 历元过期 / 历元不同）。
+- `TIME:` = 两台接收机的**导航时间**（POSLLH iTOW）与**载波相位历元**（rawx t_epoch）分别是否一致。
+  实测过一组决定性的数：nav time 差 `0.000 s`，rawx 历元差 `+2.200 s` ⇒ 定位时间是同步的，
+  但 rawx 的历元基准是**各自上电自由计时**。两路相位不是同一瞬间取的，双差在物理上无效，
+  任何"按到达顺序配对"的做法都等于把相隔 2 s 的观测相减。这条只能接 1PPS 解决（见 §1.7 SPEC 红线）。
+- 之前"能解算"其实是巧合：两台模块同时上电时两个自由基准恰好对齐。单独重启一台就会整条链路失效，
+  以前只能靠猜，现在 `PAIR:`/`TIME:` 直接说。
+
 | 配置项 | 单位 | 怎么定 |
 |---|---|---|
 | `CONFIG_HC_BASELINE_MM` / NVS `bl` | mm | 两天线相位中心实测距离（**必须**，否则 mod-1 约束是错的） |
@@ -397,7 +415,7 @@ IP                                                     # 角色、实际在跑�
 | 控制台 REPL | `CONFIG_HC_CMD_ENABLE_CONSOLE=y` | 在日志那个口（开发板上是 S3 原生 USB-Serial/JTAG，`COM6`）敲 `IP`/`WIFI MODE=…`，回复直接打回来；**不依赖网络**，设备卡在 AP 角色时这是唯一把手 |
 | UDP 遥测推送 | 端口 `18100`，5 Hz | `TLM ON` + 目标；AP 角色不设目标时自动推给第一个连入的站点 |
 | UDP 命令服务 | 端口 `18101` | 回复回发送方源端口；`SET/GET/CAL/SV/IMU/SENS/NET/IP/REINIT/TLM/WIFI` 全不用重烧 |
-| Web UI | 端口 `80` | `/` 单页（航向、解算质量、姿态、卫星表、命令框），`/status.json`，`/cmd?c=` |
+| Web UI | 端口 `80` | `/` 单页（发布艏向、**原始角度（每传感器一行）**、解算质量、姿态、卫星表、命令框），`/status.json`，`/cmd?c=` |
 | GNSS UART 命令旁路 | 默认 n | 在 GNSS1/2 的 RX 线上发 `$STAT\r` 即可（先要求首字符 `$`，故不会误触接收机配置） |
 
 ```bash
@@ -412,6 +430,8 @@ python host_test/udp_tool.py sky  <ip>         # 只看卫星几何 + 导航行
 python host_test/serial_cmd.py COM6 "IP" "NET"  # 不插网线也能配网络（控台 REPL）
 python host_test/0183_listen.py --baud=38400 COM5 9 "STAT"  # 听 0183 口（含 GGA）并在那个口上发命令
 ./host_test/build/cmd_eval "WIFI MODE=AP ON"   # 不接设备也能试命令文法（run_host_tests.sh 会造）
+python host_test/web_page_check.py            # 把 hc_web.c 里 PAGE[] 原样抽出来，用 node 渲染，
+                                             # 断言每个面板真被填上（JSON 改键名会在这里报错）
 ```
 
 实测（2026-12-03，双 USB 供电）：STA 模式下 `net_check.py` 全项通过（命令服务、

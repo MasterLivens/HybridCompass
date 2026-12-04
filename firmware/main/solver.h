@@ -51,6 +51,10 @@ typedef struct {
     /* zero-baseline / epoch-to-epoch double-difference phase noise */
     float   dd_sigma_cycles;
     uint32_t dd_sigma_n;
+    /* age of the most recent sample from each sensor, in ms; -1 = never saw one.
+     * Debug pages and the log line print these next to the angle they belong to:
+     * an angle from a sensor that stopped talking is worse than no angle. */
+    int     gnss_age_ms, mag_age_ms, imu_age_ms;
 } hc_solver_diag_t;
 
 void hc_solver_init(void);

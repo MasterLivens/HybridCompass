@@ -89,6 +89,15 @@ static float ang_err(double a, double b)
 
 int main(void)
 {
+    /* Debug view honesty: before the first real sample there is no angle, and a
+     * zero-initialised struct would otherwise print a plausible 0.00 deg. */
+    {
+        const hc_solver_diag_t d0 = hc_solver_diag();
+        CHECK(isnan(d0.best_heading_deg));
+        CHECK(isnan(d0.rms_cycles));
+        CHECK(isnan(d0.mag_heading_raw_deg));
+    }
+
     g_cfg.baseline_m = 0.5f;
     g_cfg.heading_offset_deg = 0.0f;
     g_cfg.declination_set = false;

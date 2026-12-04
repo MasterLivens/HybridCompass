@@ -262,6 +262,32 @@ stack_free_words, wifi_rssi, web_clients, n_chan[2], best_cno[2], best_snr[2]`
 - `status.json` 里与位置相关的字段：`lat`、`lon`、`alt`(MSL)、`acc`(水平)、`posage`(ms，`-1`=无)。
   注意卫星表里的方位角是**天线体系（body frame）**的，不是真北方位角。
 
+### 4.1 原始角度面板（调试用，每个传感器一行）
+
+页面上半部是**发布结果**（`HDG`，经过 §2.1 安全门），紧接着是 **Raw angles** 表：
+每个传感器**自己测到的角**，不门限、不融合、不加安装偏移。它们**不是输出**，
+但它们是台上用来回答"卫星测的角是多少、磁罗经测的角是多少、两者差多少"的地方。
+
+| 字段 | 含义 |
+|---|---|
+| `gnsshd` / `gnsspt` | 载波相位基线搜索的**最佳候选**方位/倾角（真北系）。**解算只是 float 时它也有值** —— 这正是它与罗盘对比的意义 |
+| `fix` | 该候选是否已通过 AR 确认（`FIXED` / `float`） |
+| `rms` | 最佳候选的 mod-1 残差 rms（周） |
+| `gnss2rms` / `gnss2sep` | 次优候选的 rms、以及它离最佳候选多少度 —— **分离度小而 rms 差别小 = 模糊度未定，角度不可信** |
+| `gnssar` | 最近一次通过 AR+确认门的艏向（`null` = 从未） |
+| `gnssbasis` | `hdgdiff` 是根据 `accepted fix` 还是 `best candidate` 算的 |
+| `gnssage` / `magage` / `imuage` | 各自样本的龄期 ms（`-1` = 从未收到） |
+| `maghdg` | 磁力计倾角补偿后的**磁北**原始艏（未校准也给） |
+| `magdec` / `maghdgtrue` | 磁偏角、以及换算后的真北艏（仅诊断） |
+| `hdgdiff` | `GNSS - 罗盘`，与日志 `ALIGN:` 同一个数（安装偏差就是一个数） |
+| `pairwhy` / `pairdt` / `pairage1/2` / `pairch` / `paircnt` | 配对为何成功/失败（日志 `PAIR:` 同一组数） |
+| `itowdiff` | 两台接收机导航时间的差（日志 `TIME:`）—— 与 `pairdt` 对比就能区分
+  "时间没同步"和"rawx 历元基准各自自由" |
+
+**NaN 规则**：没测过就是 `null`/`nan`，绝不会给一个看上去合理的 `0.00`（`hc_solver_diag()` 将未测
+字段置 NaN，`solver_test.c` 直接断言）。一次上电后的前几十秒里 `gnsshd=nan` 而`maghdg` 有值，
+这是如实报告，不是零度艏向。
+
 ---
 
 ## 五、初始化 / 重新初始化语义

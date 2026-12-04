@@ -345,7 +345,47 @@ static void print_status(void)
             } else {
                 ESP_LOGW(TAG, "POS: no position fix from either receiver yet");
             }
+            /* Time-base cross-check: does each receiver's rawx epoch stamp agree
+             * with its OWN navigation time (POSLLH iTOW)?  If both receivers are
+             * self-consistent but their rawx epochs differ, the offset is delivery
+             * latency inside one module, not a clock error - and then epochs may be
+             * paired by VALUE across the delay.  If a receiver disagrees with
+             * itself, its epoch stamp is untrustworthy and pairing by value would
+             * be differencing observations taken at different times. */
+            if (h0 && h1) {
+                /* Two different clocks are in play:
+                 *  - the NAV time each receiver uses for its fix (POSLLH iTOW),
+                 *  - the epoch stamp on its raw carrier-phase measurement.
+                 * If the nav times agree but the rawx epochs do not, the rawx epoch
+                 * base is per-receiver (free running, latched at that module's own
+                 * start-up) and NO software trick can line the two up: the phases
+                 * were measured at different instants. That is what the 1PPS lines
+                 * are for, and pairing by arrival order instead would difference
+                 * observations taken seconds apart. */
+                hc_pair_diag_t pd;
+                hc_gnss_pair_diag(&pd);
+                const double it0 = (double)p0.itow_ms / 1000.0;
+                const double it1 = (double)p1.itow_ms / 1000.0;
+                ESP_LOGI(TAG, "TIME: nav time a1 %.3f s  a2 %.3f s  agree to %+.3f s"
+                              " | rawx epochs %+.3f s apart%s",
+                         it0, it1, it1 - it0, pd.dt_s,
+                         (fabs(pd.dt_s) > 0.005 && fabs(it1 - it0) < 0.005)
+                           ? "  -> rawx epoch base is per-receiver: wire the 1PPS"
+                             " lines (GPIO11/14) or both receivers must be time-synced"
+                           : "");
+            }
         }
+    }
+    {   /* Which gate stopped the solve, printed before the solve result: a NaN
+         * heading is only interpretable if you know whether the two receivers
+         * ever produced a common epoch to difference. */
+        hc_pair_diag_t pd;
+        hc_gnss_pair_diag(&pd);
+        ESP_LOGI(TAG, "PAIR: a1 t=%.3f ch=%d age=%d ms | a2 t=%.3f ch=%d age=%d ms"
+                      " | dt=%+.1f ms -> %s (%lu paired / %lu refused)",
+                 pd.t1, pd.n_chan1, pd.age1_ms, pd.t2, pd.n_chan2, pd.age2_ms,
+                 (double)(pd.dt_s * 1000.0), pd.why,
+                 (unsigned long)pd.n_ok, (unsigned long)pd.n_fail);
     }
     ESP_LOGI(TAG, "SOLVE: nsat=%d ndd=%d rms=%.4f cyc (2nd %.4f @ %.0f deg) -> %s | "
                   "baseline search: hdg=%.2f pitch=%.2f (%d evals) | "
@@ -398,11 +438,13 @@ static void print_status(void)
         if (isfinite(g_hdg) && isfinite(d.mag_heading_raw_deg)) {
             const float mag_true = hc_wrap360f(d.mag_heading_raw_deg + g_cfg.declination_deg);
             const float diff = hc_wrap180f(g_hdg - mag_true);
-            ESP_LOGI(TAG, "ALIGN: GNSS baseline %7.2f deg true (%s) | compass %7.2f deg mag"
-                          " = %7.2f deg true (dec %+.1f) | GNSS - compass = %+.1f deg%s",
+            ESP_LOGI(TAG, "ALIGN: GNSS baseline %7.2f deg true (%s, %d ms old)"
+                          " | compass %7.2f deg mag = %7.2f deg true (dec %+.1f, %d ms old)"
+                          " | GNSS - compass = %+.1f deg%s",
                      (double)g_hdg, have_fix ? "accepted fix" : "best candidate",
+                     d.gnss_age_ms,
                      (double)d.mag_heading_raw_deg, (double)mag_true,
-                     (double)g_cfg.declination_deg, (double)diff,
+                     (double)g_cfg.declination_deg, d.mag_age_ms, (double)diff,
                      (have_fix && fabsf(diff) < 10.0f) ? "  <- close enough to align by" : "");
             if (fabsf(diff) > 2.0f && have_fix) {
                 ESP_LOGW(TAG, "ALIGN: the compass X axis sits %+.1f deg off the reference direction:"

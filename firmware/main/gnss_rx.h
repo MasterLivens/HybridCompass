@@ -131,6 +131,20 @@ bool hc_gnss_snapshot(int ant, hc_epoch_t *out);
  */
 bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_ms);
 
+/* Why the last pairing attempt worked or did not.  A NaN heading on the debug
+ * page is useless unless you can tell WHICH gate stopped it: no rawx from one
+ * receiver, an epoch that went stale, or the two receivers sitting on different
+ * measurement epochs.  Recorded by hc_gnss_pair() itself, read by the log and
+ * the web page. */
+typedef struct {
+    double   t1, t2, dt_s;      /* receiver measurement epochs, GPS TOW seconds */
+    int      age1_ms, age2_ms;  /* age of each receiver's newest epoch          */
+    int      n_chan1, n_chan2;  /* raw channels in each of those epochs         */
+    uint32_t n_ok, n_fail;
+    const char *why;            /* ok | no snapshot | no rawx | stale | epoch offset */
+} hc_pair_diag_t;
+void hc_gnss_pair_diag(hc_pair_diag_t *out);
+
 /** Send the SPEC §3.2 enable frames (raw carrier + NAV-SVINFO). */
 esp_err_t hc_gnss_enable_stream(int ant, bool enable);
 

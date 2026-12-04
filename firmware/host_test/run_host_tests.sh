@@ -69,6 +69,19 @@ if command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
     echo
 fi
 
+# --- the page hc_web.c serves, rendered without a browser -------------------
+# hc_web.c cannot be compiled for the host (esp_http_server), so the JavaScript
+# inside PAGE[] is only exercised on the bench. This extracts the exact bytes the
+# device serves and renders them in node against a fixture status.json: a renamed
+# JSON key, a typo in a panel id, or a row that silently disappears fails here.
+# Skipped when python or node is missing.
+if [ "${SKIP_WEB:-0}" != 1 ] && (command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1); then
+    py=python
+    command -v python >/dev/null 2>&1 || py=python3
+    "$py" "$here/web_page_check.py" || exit 1
+    echo
+fi
+
 # --- type sweep over every firmware translation unit -------------------------
 # Catches API/typo breakage without a full ESP-IDF install. The stubs are
 # minimal, so this checks declarations/signatures, not behaviour.

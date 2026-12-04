@@ -70,7 +70,9 @@ static float s_roll, s_pitch;          /* rad, measured BOARD attitude */
 static float veh_roll_rad(void)  { return s_roll  + g_cfg.mount_roll_deg  * HC_DEG2RAD; }
 static float veh_pitch_rad(void) { return s_pitch + g_cfg.mount_pitch_deg * HC_DEG2RAD; }
 static float s_rot_rads;
-static int64_t s_last_imu_us, s_last_mag_us, s_last_gnss_us;
+static int64_t s_last_imu_us, s_last_mag_us, s_last_gnss_us, s_last_magdiag_us;
+/* how many real samples each sensor has delivered - the gate for "no angle exists yet" (a timestamp alone cannot tell, host clocks start at 0) */
+static uint32_t s_n_gnss, s_n_magdiag;
 static bool  s_imu_ok, s_mag_ok, s_gnss_fix, s_ever_fixed;
 /* Diagnostic only: raw tilt-compensated compass heading (deg), computed before
  * any validity gate so the bench log can show it. Never published. */
@@ -154,8 +156,26 @@ hc_nav_t hc_solver_nav(void)
 hc_solver_diag_t hc_solver_diag(void)
 {
     hc_solver_diag_t d = s_diag;
+    const int64_t now = esp_timer_get_time();
     d.mag_heading_raw_deg = s_psi_mag_raw_deg;
     d.mag_calibrated = g_cfg.mag_calibrated;
+    d.gnss_age_ms = (s_n_gnss && now >= s_last_gnss_us)
+                      ? (int)((now - s_last_gnss_us) / 1000) : -1;
+    d.mag_age_ms  = (s_n_magdiag && now >= s_last_magdiag_us)
+                      ? (int)((now - s_last_magdiag_us) / 1000) : -1;
+    d.imu_age_ms  = (s_imu_ok && s_last_imu_us && now > s_last_imu_us)
+                      ? (int)((now - s_last_imu_us) / 1000) : -1;
+    /* s_diag is zero-initialised, and a zero is a perfectly plausible angle.
+     * Until the first real solve / magnetometer sample there is no angle to
+     * report, so the debug rows must say NaN, not 0.00. */
+    if (s_n_gnss == 0) {
+        d.best_heading_deg = d.best_pitch_deg = d.rms_cycles = NAN;
+        d.second_rms_cycles = d.second_sep_deg = NAN;
+        d.worst_res_cycles  = d.dd_sigma_cycles = NAN;
+    }
+    if (s_n_magdiag == 0) {
+        d.mag_heading_raw_deg = NAN;
+    }
     return d;
 }
 
@@ -259,6 +279,8 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
      * heading is?" even while the fusion path is (correctly) refusing it.
      * Never used for output - see s_mag_ok / nav_publish(). */
     if (mag && isfinite(mag[0]) && isfinite(mag[1]) && isfinite(mag[2])) {
+        s_last_magdiag_us = now_us; s_n_magdiag++;   /* freshness of the *sample*, independent of
+                                       * whether the output path accepts it */
         const float rp = veh_pitch_rad(), rr = veh_roll_rad();
         const float cp = cosf(rp), sp = sinf(rp);
         const float cr = cosf(rr),  sr = sinf(rr);
@@ -716,7 +738,7 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
 #endif
     heading = hc_wrap360f(heading + g_cfg.heading_offset_deg);
 
-    s_last_gnss_us = esp_timer_get_time();
+    s_last_gnss_us = esp_timer_get_time(); s_n_gnss++;
     const bool was_fix = s_gnss_fix;
 
     /* A baseline below ~10 cm cannot define a heading: the phase centres are

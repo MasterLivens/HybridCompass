@@ -65,7 +65,11 @@ static const char PAGE[] =
     "<div id=pos class=dim></div>"
     "<h2>Solution quality</h2><table id=sol></table>"
     "<h2>Attitude and sensors</h2><table id=att></table>"
-    "<h2>Satellites - elevation / azimuth in the antenna body frame</h2><table id=sv></table>"
+    "<h2>Raw angles &#8212; one row per sensor (debug)</h2>"
+    "<div class=dim>Ungated, unblended, no mounting offset: what each sensor actually measured. The GNSS row is the carrier-phase baseline search's best candidate <b>even while the solution is only float and no heading is published</b>. 'GNSS - compass' is the mounting-offset question in a single number - the same one the ALIGN: log line prints.</div>"
+    "<table id=raw></table>"
+    "<h2>Satellites &#8212; per-satellite look angles</h2>"
+    "<div class=dim>0x01 0x30 NAV-SVINFO. El = elevation 0-90 deg. Az is measured in the ANTENNA body frame (antenna 1's own axes), NOT in true north, until the mounting offset is measured - so it is not comparable to a compass reading.</div><table id=sv></table>"
     "<h2>Command</h2><form onsubmit='return go()'>"
     "<input id=c placeholder='STAT | CFG | SV | SET L=730 | TLM HOST=192.168.1.20 PORT=18100 RATE=5 ON'>"
     "<button>send</button></form><pre id=o>ready</pre><script>"
@@ -82,6 +86,15 @@ static const char PAGE[] =
     "document.getElementById('pos').innerHTML=(d.lat===null||d.lat===undefined)?'<span class=bad>no position fix</span> from the aft antenna (the 0183 port stays silent)':'position '+Number(d.lat).toFixed(6)+', '+Number(d.lon).toFixed(6)+' &#177; '+f(d.acc,1)+' m, alt '+f(d.alt,1)+' m MSL, '+d.posage+' ms old';"
     "document.getElementById('sol').innerHTML=row(['fix',yn(d.fix),'published',yn(d.valid),'nsat/ndd',d.nsat+'/'+d.ndd])+row(['rms [cyc]',f(d.rms,4),'dd sigma [cyc]',f(d.dds,4),'worst resid [cyc]',f(d.worst,4)])+row(['channel funnel',d.funnel.join(' > '),'inliers',d.nin,'rejected',d.nout]);"
     "document.getElementById('att').innerHTML=row(['roll',f(d.roll,2),'pitch',f(d.pitch,2),'yaw rate',f(d.rot,3),'compass heading',f(d.maghdg,2)])+row(['|B| [uT]',f(d.B,1),'mag temp [C]',f(d.magT,1),'mag cal',d.magcal,'imu/mag errors',d.imuerr+'/'+d.magerr])+row(['PPS ant1',d.pps1,'PPS ant2',d.pps2,'skew [ns]',d.skew,'wifi',d.wifi+' '+d.rssi+' dBm','udp',d.udp]);"
+    "document.getElementById('raw').innerHTML=row(['GNSS carrier phase',f(d.gnsshd,2)+'&#176; true','state',d.fix?'<span class=ok>FIXED</span>':'<span class=bad>float, no fix</span>','pitch',f(d.gnsspt,2)+'&#176;'])"
+    "+row(['  search rms',f(d.rms,4)+' cyc','2nd best',f(d.gnss2rms,4)+' cyc','separated by',f(d.gnss2sep,0)+'&#176;'])"
+    "+row(['  last accepted AR fix',f(d.gnssar,2)+'&#176;','sample age',d.gnssage+' ms','sats used',d.nsat])"
+    "+row(['  pairing',d.pairwhy,'epoch offset [ms]',f(d.pairdt,1),'channels a1/a2',(d.pairch||[]).join(' / '),'paired/refused',(d.paircnt||[]).join(' / ')])"
+    "+row(['  NAV time of the two receivers differs by',f(d.itowdiff,3)+' s','rawx epochs differ by',f(d.pairdt,1)+' ms','if NAV agrees but rawx does not, the fix is the 1PPS wires','',''])"
+    "+row(['Magnetometer',f(d.maghdg,2)+'&#176; MAGNETIC','declination',f(d.magdec,1)+'&#176;','= true',f(d.maghdgtrue,2)+'&#176;'])"
+    "+row(['  |B|',f(d.B,1)+' uT','cal',d.magcal,'sample age',d.magage+' ms'])"
+    "+row(['GNSS - compass',f(d.hdgdiff,1)+'&#176;','computed from',d.gnssbasis,'imu age',d.imuage+' ms'])"
+    "+row(['  to align: rotate the module, or','SET MYAW='+f(-d.hdgdiff,1),'(NVS key myaw)','','','']);"
     "var t=head(['SV','El','Az','C/N0','SNR','lock','signal','carr frac']),i;"
     "if(!d.svs||!d.svs.length){t+=row(['no rows: the receiver sent no look angles','-','check STAT: raw=/geo=',d.nchan||0,'-','-','-','-'])}"
     "else{for(i=0;i<d.svs.length;i++){var v=d.svs[i];t+=row([v[0],v[1],v[2],v[3],v[4],v[5],v[6],f(v[7],4)])}}"
@@ -163,6 +176,55 @@ static esp_err_t handler_status_json(httpd_req_t *req)
     jb(&b, ",\"funnel\":[%d,%d,%d,%d,%d]",
        d.n_chan_in, d.n_snr_ok, d.n_pair_ok, d.n_geo_ok, d.n_elev_ok);
     jb_num(&b, "maghdg", d.mag_heading_raw_deg, 2);
+    /* Raw angle of every sensor, separately, with its age. Nothing here is gated,
+     * blended or mounting-corrected: the GNSS number is the baseline search's best
+     * candidate even while the solution is only FLOAT and the heading output is
+     * suppressed - which is exactly what you need when compass and baseline
+     * disagree. These are NOT outputs; hdg_true above is the only published one. */
+    jb_num(&b, "gnsshd", d.best_heading_deg, 2);
+    jb_num(&b, "gnsspt", d.best_pitch_deg, 2);
+    jb_num(&b, "gnss2rms", d.second_rms_cycles, 4);
+    jb_num(&b, "gnss2sep", d.second_sep_deg, 0);
+    jb_num(&b, "gnssar", d.accepted_fix_deg, 2);
+    jb_num(&b, "magdec", g_cfg.declination_deg, 1);
+    jb_num(&b, "maghdgtrue", isfinite(d.mag_heading_raw_deg)
+             ? hc_wrap360f(d.mag_heading_raw_deg + g_cfg.declination_deg) : NAN, 2);
+    /* Same rule as the ALIGN: log line - prefer the last AR-confirmed fix, and
+     * report which of the two the difference was computed from. */
+    {
+        const float g = isfinite(d.accepted_fix_deg) ? d.accepted_fix_deg
+                                                      : d.best_heading_deg;
+        jb_num(&b, "hdgdiff", (isfinite(g) && isfinite(d.mag_heading_raw_deg))
+                 ? hc_wrap180f(g - hc_wrap360f(d.mag_heading_raw_deg
+                                               + g_cfg.declination_deg)) : NAN, 1);
+        jb(&b, ",\"gnssbasis\":\"%s\"",
+           isfinite(d.accepted_fix_deg) ? "accepted fix" : "best candidate");
+    }
+    {   /* Why there is (or is not) a GNSS angle at all. */
+        hc_pair_diag_t pd;
+        hc_gnss_pair_diag(&pd);
+        jb(&b, ",\"pairwhy\":\"%s\"", pd.why);
+        jb(&b, ",\"pairdt\":%d,\"pairage1\":%d,\"pairage2\":%d,\"pairch\":[%d,%d],\"paircnt\":[%lu,%lu]"
+           , (int)(pd.dt_s * 1000.0), pd.age1_ms, pd.age2_ms,
+           pd.n_chan1, pd.n_chan2,
+           (unsigned long)pd.n_ok, (unsigned long)pd.n_fail);
+    }
+    {   /* Do the two receivers agree on the time at which they measured?
+         * itowdiff = difference of their NAV time bases; pairdt = difference of
+         * their rawx epoch stamps. pairdt != 0 with itowdiff ~ 0 means the rawx
+         * epoch base is per-receiver, and the carrier phases simply are not
+         * simultaneous - the fix is the 1PPS lines, not the firmware. */
+        hd_pos_t p0, p1;
+        int ag0 = 0, ag1 = 0;
+        if (hc_gnss_position(0, &p0, 0, &ag0) && hc_gnss_position(1, &p1, 0, &ag1)) {
+            jb_num(&b, "itowdiff",
+                   (float)((double)p1.itow_ms / 1000.0 - (double)p0.itow_ms / 1000.0), 3);
+        } else {
+            jb(&b, ",\"itowdiff\":null");
+        }
+    }
+    jb(&b, ",\"gnssevals\":%d,\"gnssage\":%d,\"magage\":%d,\"imuage\":%d",
+       d.n_eval, d.gnss_age_ms, d.mag_age_ms, d.imu_age_ms);
     {
         /* Position of the aft antenna, from the receiver's own fix (NAV-POSLLH).
          * Published even when the heading itself is suppressed: coordinates are not

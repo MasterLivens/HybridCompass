@@ -54,7 +54,7 @@ python host_test/serial_cmd.py COM6 "IP" "WIFI MODE=STA" "SET TXP=60" "IP"
 | GNSS 链路 | ✅ | `MON-VER: 3.1509.dcaae6 HD8040D.00523ee4` ×2，`drop=0` |
 | rawx 解析 | ✅ | `rawx layout: header=540 B stride=48 B N=35 sane=35/35` |
 | 观测量 | ✅ | `TRACK: a1 35 raw-ch / 24 sv \| a2 34 raw-ch / 20 sv \| best C/N0 48 / 43 dB-Hz` |
-| 双差 + 固定解 | 🟡 偶发 | `baseline FIXED: heading 211.00 deg pitch 1.32 rms 0.0421 cyc (11 sats, 9 DD; 2nd 0.1348 @ 134 deg)`；受 0.21 cyc DD 噪声限制 |
+| 双差 + 固定解 | 🔴 **当前阻塞（已定位）** | 本次上电 `PAIR: … dt=+2200.0 ms -> receivers on different epochs (0 paired / 1090 refused)`：两台模块 rawx 历元基准各自自由计时（nav time 却完全同步），两路相位不是同一瞬间 → 双差无效。上一次能解算时 `baseline FIXED: heading 211.00 deg pitch 1.32 rms 0.0421 cyc`，且受 0.21 cyc DD 噪声限制 |
 | 磁链 | ⏸ 未校准 | `magnetometer refused: NOT CALIBRATED`；`MAGHDG: 283.8 deg (NOT CALIBRATED)` |
 | 1PPS | ⏸ 未接线 | `PPS: a1 free edges=0`（PCBA 才有） |
 | VIN 遥测 | ⏸ 禁用 | 硬件勘误：原理图把 `VIN_ADC` 接 `GPIO38`，S3 上不是 ADC 脚；`CONFIG_HC_ENABLE_VIN_ADC=n` |
@@ -62,6 +62,7 @@ python host_test/serial_cmd.py COM6 "IP" "WIFI MODE=STA" "SET TXP=60" "IP"
 | **位置（经纬度）** | ✅ **上机实测** | `STAT pos a1: 22.7096201N 114.3891640E ell 130.5 m MSL 131.7 m +-3.8/2.8 m 217 ms ago`；来自二进制 `01/02` POSLLH，不靠 NMEA |
 | 0183 口当命令口 | ✅ **上机实测** | `COM5` 发 `STAT` → 同一个口回 10 行；`STAT bus … 0183 rx=6 cmd=1`；同时 `$GNGGA` 每秒一句 |
 | Web 页面 | ✅ **上机实测** | `Cache-Control: no-store`、位置行、空表时给原因行、取数失败计数（浏览器缓存问过一轮） |
+| 调试视图：原始角度分开显示 | ✅ **上机实测** | 页面 `Raw angles` 表逐传感器一行：GNSS 基线角（float 也显示）、搜索 rms/次优候选分离度、上次 AR 解、磁力计磁北/真北/磁偏角、`GNSS - 罗盘`、配对与时间基准；日志新增 `PAIR:` / `TIME:`；页面本身由 `web_page_check.py` + `web_dom_check.js` 在 node 里渲染断言 |
 | 命令/遥测层（传输无关） | ✅ 代码 + 主机测试 | `hc_cmd`（语法/夹取/REINIT 语义）、`hc_tlm`（`$HCLP1/PI/LS/XB`）各有独立测试 |
 | Wi-Fi STA | ✅ **上机实测通过** | 关联 `LivensOffice2` → `192.168.6.164`（DHCP）、RSSI ≈ −70 dBm；首次关联 reason 201 后 15 s 退避重试成功；`net_check.py` 全项 PASS（命令服务、SET/GET、遥测 121 句全过 XOR+布局、卫星分组重组、`/status.json` 与 UDP 航向一致） |
 | Wi-Fi 软 AP（热点） | 🟡 代码完成、AP 已 up，**待笔记本连入验证** | `soft-AP up: ssid 'HCbench' ch 6, WPA2`、`NET: role=AP running=AP ip=192.168.4.1 ch=6`；但 `TXP=60/84` 会在射频启动后 ~1 ms brown-out 复位，`TXP=40`（10 dBm）才稳定；笔记本 `netsh` 扫描里还看不到该 SSID |
@@ -143,26 +144,37 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 29. **带可选 key 的命令解析器很容易把 NULL 递进去**：`HDSEND CLS=06 ID=01 PAY=012101`（没写 `ANT=`）
     在旧写法下把 `NULL` 送进 `kv()` → `LoadProhibited`（核 0）。⇒ 改成按空格分词、key 任意顺序、
     未知 key 直接报错；`hc_cmd_test.c` 专门盖“缺可选 key / 换顺序 / 乱 key”三种。
+30. **rawx 的 `t_epoch` 不是 GPS 历元，而是每台接收机自己的自由计时**：实测两台模块的导航时间
+    （POSLLH iTOW）差 `0.000 s`，rawx 历元却差恒定 `+2.200 s`（= 两台模块上电时刻之差）。
+    ⇒ 按 `t_epoch` 配对只在“两台同时上电”时凑巧成立；单独重启一台，整条载波链路会**静默**失效。
+    正确做法是接 1PPS（SPEC 本意）；绝不能改成“按到达顺序配对”——那等于把相隔 2 s 的观测相减。
+    现在日志用 `PAIR:` / `TIME:` 两行直接把这个事实说出来。
+31. **诊断结构体零初始化会撒谎**：`s_diag` 是静态零，未解算时 `best_heading_deg=0.0` 是一个完全
+    合理的艏向值，Web 上看不出任何异常（实测得到过 `hdgdiff=84.9` 这种凭空算出的数）。
+    ⇒ `hc_solver_diag()` 根据“是否真的测过”把角度/rms 置 NaN；`solver_test.c` 的第一条断言就就查这个。
+32. **`hc_web.c` 编译不进主机测试**（依赖 `esp_http_server`），所以页面 JS 以往只能上机用肉眼验。
+    ⇒ `web_page_check.py` 把 `PAGE[]` 原样抽出（并拒 C 字面量里有真换行），`web_dom_check.js` 用假 DOM
+    在 node 里渲染，断言每个面板真被填上：JSON 改键名、面板 id 打错、某行默默消失都会在此失败。
 
 ## 3. 代码地图
 
 | 文件 | 责任 |
 |---|---|
 | `main/hd_proto.c/.h` | `F1 D9` 帧、Fletcher-8、rawx 布局拟合（`hd_rawx_fit`）、`0x01 0x30` 解析、**`hd_parse_posllh()`位**置解码、**`hd_build_gga()`** 由位置造 GGA（两者都是纯函数，主机测试用真实字节） |
-| `main/gnss_rx.c/.h` | 双 UART 接收、开流（含 `01/02` POSLLH 使能帧）、历元配对、通道/几何快照、诊断（`ch funnel`、`sky table`）；**消息可观测性**：`STAT msg a1` 列实际在发的 class/id + 长度，日志倒出每种前 3 条 payload；**`hc_gnss_send_raw()`/`hc_gnss_wait_ack()`**（给 `HDSEND`）、**`hc_gnss_position()`/`hc_gnss_gga()`** |
-| `main/solver.c/.h` | EKF(航向,陀螺零偏)、mod-1 基线搜索（`search_best`）、残差剔星、AR 确认门、安全发布 `nav_publish()` |
+| `main/gnss_rx.c/.h` | 双 UART 接收、开流（含 `01/02` POSLLH 使能帧）、历元配对、通道/几何快照、诊断（`ch funnel`、`sky table`）；**消息可观测性**：`STAT msg a1` 列实际在发的 class/id + 长度，日志倒出每种前 3 条 payload；**`hc_gnss_send_raw()`/`hc_gnss_wait_ack()`**（给 `HDSEND`）、**`hc_gnss_position()`/`hc_gnss_gga()`**、**`hc_gnss_pair_diag()`**（配对为何失败：无 rawx / 历元过期 / 历元不同） |
+| `main/solver.c/.h` | EKF(航向,陀螺零偏)、mod-1 基线搜索（`search_best`）、残差剔星、AR 确认门、安全发布 `nav_publish()`；**`hc_solver_diag()`** 输出原始角度（float 候选、次优 rms 与分离度）+ 各传感器样本龄期，未测过的量一律 NaN 而不是 0 |
 | `main/imu_mag.c/.h` | LSM6DS3TR-C/ISM330DHCX + MMC5983MA 驱动、I2C 扫描/恢复/重探 |
 | `main/hc_cfg.c/.h` | NVS 参数：`bl hofs myaw mroff mpoff dec mogx.. mscx.. magcal` |
 | `main/hc_bsp.c/.h` | 引脚审计、LED、BOOT 键、VIN ADC（含勘误处理） |
 | `main/hc_pps.c/.h` | 1PPS：MCPWM 捕获（首选）/ GPIO ISR + esp_timer（备用） |
 | `main/nav_out.c/.h` | NMEA2000(TWAI) + NMEA0183；真航向安全门；**`hc_nmea0183_poll()`** 排空 0183 RX 并把命令送进同一个解释器（`CONFIG_HC_CMD_ENABLE_0183`）；GGA 只在刷新时发一次 |
-| `main/app_main.c` | 任务拓扑、状态日志（`PPS/TRACK/SOLVE/NAV/MAGHDG/ALIGN/SENS/NET/BUSY/POS`）、**0183 口 GGA 供号（接收机自己的 NMEA → 没有就用 POSLLH 现搭）**、传感器健康自动重配、任务栈高水位 |
+| `main/app_main.c` | 任务拓扑、状态日志（`PPS/TRACK/SOLVE/PAIR/TIME/NAV/MAGHDG/ALIGN/SENS/NET/BUSY/POS`）、**0183 口 GGA 供号（接收机自己的 NMEA → 没有就用 POSLLH 现搭）**、传感器健康自动重配、任务栈高水位 |
 | `main/hc_cmd.c/.h` | **传输无关的命令解释器**（`HELP ID STAT CFG GET SET SV IMU SENS NET CAL REINIT TLM WIFI HDSEND LOG SAVE FACTORYRESET REBOOT`）；UDP / Web / USB 控台 / GNSS-UART 旁路 / NMEA0183 共用同一个 `hc_cmd_exec()` |
 | `main/hc_tlm.c/.h` | 纯报文构造：`$HCLP1` 导航+解算 / `$HCLPI` 姿态 / `$HCLS` 卫星窗口 / `$HCLXB` 计数+RF+资源 |
 | `main/hc_wifi.c/.h` | STA：事件组 + `esp_timer` 退避重连 + 运行时改凭据；`CONFIG_HC_ENABLE_WIFI=n` 时降级为 no-op（`NET` 命令会明说本构建没有无线电） |
 | `main/hc_udp.c/.h` | 推送任务（用 `hc_wifi_connected()` 门禁，不刷 EHOSTUNREACH 日志）+ 命令服务器（回复回发送方源端口） |
-| `main/hc_web.c/.h` | `esp_http_server`：`/`（单页：航向、**位置行**、解算质量、姿态、卫星表、命令框）、`/status.json`、`/cmd?c=`；`/` 与 JSON 都带 `Cache-Control: no-store`；空表/取数失败都有原因行 |
-| `host_test/` | `hd_proto_test.c`、`solver_test.c`、`hc_tlm_test.c`、`hc_cmd_test.c`+`cmd_stubs.c`、`run_host_tests.sh`、`esp_stub/`（最小 IDF 桩）、`board_monitor.py`、`udp_tool.py`、`serial_cmd.py`、`0183_listen.py`、`net_check.py`、`idf.ps1` |
+| `main/hc_web.c/.h` | `esp_http_server`：`/`（单页：发布艏向、**原始角度表（每传感器一行）**、**位置行**、解算质量、姿态、卫星表、命令框）、`/status.json`、`/cmd?c=`；`/` 与 JSON 都带 `Cache-Control: no-store`；空表/取数失败都有原因行 |
+| `host_test/` | `hd_proto_test.c`、`solver_test.c`、`hc_tlm_test.c`、`hc_cmd_test.c`+`cmd_stubs.c`、`cmd_eval.c`、`web_dom_check.js`+`web_page_check.py`（把页面的 `PAGE[]` 在 node 里渲染）、`run_host_tests.sh`、`esp_stub/`（最小 IDF 桩）、`board_monitor.py`、`udp_tool.py`、`serial_cmd.py`、`0183_listen.py`、`net_check.py`、`ap_join.ps1`、`idf.ps1` |
 
 主机测试覆盖：协议帧/checksum/rawx 布局拟合（含非 SPEC 的 2034 B 帧）、求解器（含 AR 确认门 `gate:`、
 周跳剔星 `outlier:`、EKF 40 历元收敛、失效静音）、报文（XOR 校验、字段序、被抑制航向必须是 `nan`、

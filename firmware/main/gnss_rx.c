@@ -780,25 +780,50 @@ bool hc_gnss_last_gga(int ant, char *out, size_t outcap)
     return ok;
 }
 
+static hc_pair_diag_t s_pair;
+
+void hc_gnss_pair_diag(hc_pair_diag_t *out)
+{
+    if (out) {
+        *out = s_pair;
+    }
+}
+
 bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_ms)
 {
-    if (!hc_gnss_snapshot(0, e1) || !hc_gnss_snapshot(1, e2)) {
-        return false;
-    }
-    if (!e1->have_raw || !e2->have_raw) {
-        return false;
-    }
     const int64_t now = esp_timer_get_time();
+    s_pair.why = "no snapshot";
+    if (!hc_gnss_snapshot(0, e1) || !hc_gnss_snapshot(1, e2)) {
+        s_pair.n_fail++;
+        return false;
+    }
+    s_pair.t1 = e1->t_epoch;      s_pair.t2 = e2->t_epoch;
+    s_pair.age1_ms = (int)((now - e1->stamp_us) / 1000);
+    s_pair.age2_ms = (int)((now - e2->stamp_us) / 1000);
+    s_pair.n_chan1 = e1->nchan;    s_pair.n_chan2 = e2->nchan;
+    s_pair.dt_s = e1->t_epoch - e2->t_epoch;
+
+    if (!e1->have_raw || !e2->have_raw) {
+        s_pair.why = e1->have_raw ? "ant2 has no rawx" : "ant1 has no rawx";
+        s_pair.n_fail++;
+        return false;
+    }
     if ((now - e1->stamp_us) > (int64_t)age_tol_ms * 1000 ||
         (now - e2->stamp_us) > (int64_t)age_tol_ms * 1000) {
-        return false;   /* SPEC §5.2 #2: never reuse stale observables */
+        s_pair.why = "stale epoch (SPEC 5.2 #2)";   /* never reuse stale observables */
+        s_pair.n_fail++;
+        return false;
     }
     const double dt = e1->t_epoch - e2->t_epoch;
     if (dt < -1e-3 || dt > 1e-3) {
+        s_pair.why = "receivers on different epochs";
+        s_pair.n_fail++;
         return false;   /* different 1 Hz epochs: wait for the next pair */
     }
     if (dt_epoch) {
         *dt_epoch = dt;
     }
+    s_pair.why = "ok";
+    s_pair.n_ok++;
     return true;
 }
