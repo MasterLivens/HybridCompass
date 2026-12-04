@@ -80,6 +80,13 @@ typedef struct {
      * of step with everything on the other end of the RS-422 line. */
     uint32_t nmea0183_baud;
 
+    /* Live only, never written to NVS.  'WIFI OFF' silences the radio for THIS
+     * boot without forgetting the configured role: a device that has credentials
+     * must come back up by itself after a reboot, otherwise every power cycle
+     * leaves it unreachable over IP until someone types WIFI ON.  Use
+     * 'WIFI OFF SAVE' when silence should actually stick. */
+    bool  wifi_silenced;
+
     /* live calibration session (not persisted) */
     bool  cal_running;
     float cal_min[3];
@@ -97,6 +104,10 @@ void hc_cfg_set_defaults(void);
 esp_err_t hc_cfg_load(void);     /* NVS init + load, defaults on first run */
 /** Clamp/validate every value after an external (socket-driven) change. */
 void hc_cfg_sanitize(void);
+
+/** The role the radio should actually run in right now: the stored role, or OFF
+ *  while 'WIFI OFF' is in force this boot.  Read this, not g_cfg.wifi_mode. */
+int hc_cfg_wifi_role(void);
 
 esp_err_t hc_cfg_save(void);
 

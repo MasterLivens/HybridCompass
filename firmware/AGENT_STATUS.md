@@ -153,6 +153,18 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
     连累日志里只有 6–8 s 的开机片段，`PPS` 要 8 个周期才 LOCK，于是永远看不到 `PAIR: ok`。
     brown-out 保护在第 3 次连续 brown-out 后**只在这一轮不开射频**（角色仍存 NVS）；
     调试相位/载波时直接把角色设 OFF（`WIFI MODE=OFF`）既稳又干净，用 0183 或控制台读数据。
+45. **`WIFI OFF` 曾经会把角色写进 NVS，于是“配置过的设备”重启后没有网络**。
+    为省电或为载波相位做的一次关闭，变成了永久关闭：开机 `role=OFF`，没有 IP、没有 80 端口、
+    UDP 也进不来，只能靠串口/0183 救回来。⇒ 语义改成：`WIFI MODE=STA|AP` 持久化；
+    `WIFI OFF`（不带 SAVE）只设 `g_cfg.wifi_silenced`（RAM，永不写 NVS），存储角色不动；
+    要持久关闭必须 `WIFI OFF SAVE`。所有读角色的地方走 `hc_cfg_wifi_role()`（存储角色 + 静音标）。
+    上机验证：开机 `arming the radio (role=STA, brown-out streak 2/3)`（配置过就默认 ON）、
+    `WIFI OFF` 回 `silenced for THIS boot; configured role stays STA and is still in NVS`、
+    `WIFI STATUS` 行尾带 `<- silenced this boot ... 'WIFI ON' restores it`。
+46. **加参数忘了加转换符 = 静默丢文案**：`WIFI STATUS` 的静音提示传了参数但格式串里没有 `%s`
+    （`app()` 不是 printf 族，编译器不会警告）。⇒ 提示语必须有主机测试断言（`has("silenced this boot")`），
+    不能只在设备上看一眼。
+
 44. **飞线过程中会把 9 轴模块弄丢**：`sens: I2C bus empty (0 unstable ACKs)` + `bus idles high`，
     `sensor bring-up incomplete (ESP_ERR_NOT_FOUND)`。这不是代码问题（总线是高阻态），
     但会连带 `ALIGN: ... compass no magnetometer data`，看起来像算法问题。

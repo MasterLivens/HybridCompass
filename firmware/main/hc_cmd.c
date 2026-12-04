@@ -194,7 +194,7 @@ static void cmd_cfg(out_t *o)
             (double)(*kParams[i].slot * kParams[i].scale), kParams[i].unit, kParams[i].what);
     }
     app(o, "CFG net role=%s  STA ssid='%s' sip='%s'  AP ssid='%s' pass=%s ch=%u\r\n",
-        mode_name((int)g_cfg.wifi_mode), g_cfg.wifi_ssid, g_cfg.static_ip,
+        mode_name(hc_cfg_wifi_role()), g_cfg.wifi_ssid, g_cfg.static_ip,
         g_cfg.ap_ssid[0] ? g_cfg.ap_ssid : CONFIG_HC_AP_SSID,
         g_cfg.ap_pass[0] ? "set" : "OPEN", (unsigned)g_cfg.ap_channel);
     app(o, "CFG net max TX power=%u (0.25 dBm steps, 0 = driver default)\r\n",
@@ -294,7 +294,7 @@ static void cmd_stat(out_t *o)
         hc_wifi_status(&w);
         app(o, "STAT net role=%s running=%s ip=%s ch=%d rssi=%d ap_clients=%d | web=%s | "
                "tlm pkts=%lu bytes=%lu -> %s:%u @%u Hz | cmds=%lu\r\n",
-            mode_name((int)g_cfg.wifi_mode), mode_name(w.mode), w.ip, w.channel, w.rssi, w.ap_clients,
+            mode_name(hc_cfg_wifi_role()), mode_name(w.mode), w.ip, w.channel, w.rssi, w.ap_clients,
             hc_web_running() ? "up" : "down",
             (unsigned long)hc_udp_tx_packets(), (unsigned long)hc_udp_tx_bytes(),
             tlm_target_str(), (unsigned)g_cfg.tlm_port, (unsigned)g_cfg.tlm_rate_hz,
@@ -497,9 +497,13 @@ static void wifi_report(out_t *o, const char *prefix)
 {
     hc_wifi_stat_t w;
     hc_wifi_status(&w);
-    app(o, "%s role=%s running=%s ip=%s mask=%s gw=%s mac=%s ch=%d rssi=%d ap_clients=%d\r\n",
-        prefix, mode_name((int)g_cfg.wifi_mode), mode_name(w.mode),
-        w.ip, w.mask, w.gw, w.mac, w.channel, w.rssi, w.ap_clients);
+    app(o, "%s role=%s running=%s ip=%s mask=%s gw=%s mac=%s ch=%d rssi=%d ap_clients=%d%s\r\n",
+        prefix, mode_name(hc_cfg_wifi_role()), mode_name(w.mode),
+        w.ip, w.mask, w.gw, w.mac, w.channel, w.rssi, w.ap_clients,
+        /* 'silenced' is not 'role OFF': the network is still configured and comes
+         * back after a reboot. Say so, or this line reads like a lost config. */
+        g_cfg.wifi_silenced ? "   <- silenced this boot ('WIFI OFF'): the configured role is "
+                             "still stored, 'WIFI ON' restores it" : "");
 #ifdef CONFIG_HC_ENABLE_WIFI
     if (w.mode == HC_WIFI_AP) {
         app(o, "     join '%s' (%s) and open http://%s:%u/  - commands to udp/%u\r\n",
@@ -541,6 +545,8 @@ static void cmd_ip(out_t *o)
 static void cmd_wifi(out_t *o, const char *rest)
 {
     bool changed = false;
+    bool ask_save = false;
+    bool silenced = false;
     int want = -1;
     const char *p = (rest != NULL && *rest != 0) ? rest : "STATUS";
 
@@ -599,6 +605,11 @@ static void cmd_wifi(out_t *o, const char *rest)
             p = next;
             continue;
         }
+        if ((next = word(p, "SAVE")) != NULL) {
+            ask_save = true;            /* make an OFF stick across reboots */
+            p = next;
+            continue;
+        }
         if ((next = kv(p, "MODE", val, sizeof val)) != NULL) {
             if (strcasecmp(val, "STA") == 0) {
                 want = HC_WIFI_STA;
@@ -610,6 +621,12 @@ static void cmd_wifi(out_t *o, const char *rest)
                 err(o, "WIFI MODE needs STA, AP or OFF");
                 return;
             }
+            changed = true;
+            p = next;
+            continue;
+        }
+        if ((next = word(p, "OFF")) != NULL) {
+            want = HC_WIFI_OFF;
             changed = true;
             p = next;
             continue;
@@ -626,12 +643,7 @@ static void cmd_wifi(out_t *o, const char *rest)
                 want = (g_cfg.wifi_mode != HC_WIFI_OFF) ? (int)g_cfg.wifi_mode
                        : (g_cfg.wifi_ssid[0] != '\0' ? HC_WIFI_STA : HC_WIFI_AP);
             }
-            changed = true;
-            p = next;
-            continue;
-        }
-        if ((next = word(p, "OFF")) != NULL) {
-            want = HC_WIFI_OFF;
+            g_cfg.wifi_silenced = false;   /* un-silence as well as pick a role */
             changed = true;
             p = next;
             continue;
@@ -646,7 +658,7 @@ static void cmd_wifi(out_t *o, const char *rest)
             return;
         }
         err(o, "unknown WIFI argument (MODE=STA|AP|OFF SSID= PASS= SIP= APSSID= APPASS= "
-               "APCH= ON OFF RECONNECT STATUS)");
+               "APCH= ON OFF [SAVE] RECONNECT STATUS)");
         return;
     }
 
@@ -655,13 +667,26 @@ static void cmd_wifi(out_t *o, const char *rest)
         return;
     }
 
-    if (want >= 0) {
+    /* OFF without SAVE is a bench/RF-clean request for THIS boot only. Silencing
+     * the radio must not delete the network the device was configured for: the
+     * power guard, a carrier-phase run that wants a quiet spectrum, or a 'WIFI OFF'
+     * typed to stop a brown-out loop all used to leave the box unreachable over IP
+     * after the next reboot, because OFF was stored like any other role. */
+    if (want == HC_WIFI_OFF && !ask_save) {
+        silenced = true;
+        g_cfg.wifi_silenced = true;
+    } else if (want >= 0) {
         g_cfg.wifi_mode = (uint8_t)want;
+        g_cfg.wifi_silenced = false;
     }
     hc_cfg_sanitize();
-    hc_cfg_save();                      /* role, SSID and AP settings survive a reboot */
+    if (silenced) {
+        /* Keep the credentials and the role in NVS untouched. */
+    } else {
+        hc_cfg_save();                  /* role, SSID and AP settings survive a reboot */
+    }
 #ifdef CONFIG_HC_ENABLE_WIFI
-    const esp_err_t e = hc_wifi_set_mode((int)g_cfg.wifi_mode);
+    const esp_err_t e = hc_wifi_set_mode(hc_cfg_wifi_role());
     if (e != ESP_OK) {
         /* Usually STA role with no SSID, or the driver rejecting a channel. */
         app(o, "ERR radio did not start: %s (role=%s)\r\n",
@@ -669,14 +694,20 @@ static void cmd_wifi(out_t *o, const char *rest)
         app(o, "     settings are stored anyway; WIFI STATUS shows the live state\r\n");
         return;
     }
-    app(o, "OK role set to %s - no reboot needed, persisted to NVS\r\n",
-        mode_name((int)g_cfg.wifi_mode));
+    if (silenced) {
+        app(o, "OK radio silenced for THIS boot; configured role stays %s and is still in NVS - "
+               "a reboot brings the network back. 'WIFI ON' now, or 'WIFI OFF SAVE' to make it stick\r\n",
+            mode_name((int)g_cfg.wifi_mode));
+    } else {
+        app(o, "OK role set to %s - no reboot needed, persisted to NVS\r\n",
+            mode_name((int)g_cfg.wifi_mode));
+    }
     /* The IP services hang off the radio. Arming the radio has to arm them too:
      * a device that booted with the role OFF (power guard, or a board whose
      * credentials were only just typed in) otherwise gets a station link with no
      * Web server, and 'web=down port=80' then reads like a broken server instead
      * of one that was never started. Going back to OFF closes the port. */
-    if (g_cfg.wifi_mode != HC_WIFI_OFF) {
+    if (hc_cfg_wifi_role() != HC_WIFI_OFF) {
         if (g_cfg.web_enabled && !hc_web_running() && hc_web_start() == ESP_OK) {
             app(o, "     web server started on port %u\r\n", (unsigned)g_cfg.web_port);
         }
@@ -1037,7 +1068,7 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
              * up; storing an SSID by itself never kills the link. */
             hc_wifi_apply_config();
             app(&o, "OK %s stored and applied (role=%s - WIFI MODE=STA|AP|OFF to switch)\r\n",
-                key, mode_name((int)g_cfg.wifi_mode));
+                key, mode_name(hc_cfg_wifi_role()));
             return (int)o.n;
         }
 

@@ -374,6 +374,24 @@ TWAI（NMEA2000）与 1PPS 捕获**故意不提供运行时 reinit**：它们的
 
 ## 六、Wi-Fi 角色：运行时切换（STA / 软 AP / 关闭），不必重编译
 
+**默认规则（先记住这一条）**：配置过网络（NVS 里有 `wmd`/`wpass`）的设备，开机就是 ON，
+角色取 NVS，缺省是 STA。`WIFI OFF` **默认只静音本次开机**，不写 NVS；要让“关机后也不开射频”
+成立必须写 `WIFI OFF SAVE`。这样任何一次为省电/为 RF 干净而做的关闭，都不会把设备变成
+“重启之后没有 IP、没有 80 端口、UDP 也连不上”的哑巴。
+
+```text
+WIFI OFF                      本次开机静音；NVS 角色保持（实测）
+OK radio silenced for THIS boot; configured role stays STA and is still in NVS -
+a reboot brings the network back. 'WIFI ON' now, or 'WIFI OFF SAVE' to make it stick
+WIFI STATUS                   role=OFF running=OFF ... ap_clients=0
+      <- silenced this boot ('WIFI OFF'): the configured role is still stored, 'WIFI ON' restores it
+WIFI ON                       解除静音（角色不变）
+WIFI MODE=OFF SAVE            真的要持久关闭时才用
+```
+
+代码里 `g_cfg.wifi_mode` 是**存储角色**（总是写 NVS），`g_cfg.wifi_silenced` 是**本次开机的静音标**
+（永远不写 NVS）；两者合成 `hc_cfg_wifi_role()`，所有读“现在该跑什么角色”的地方都用后者。
+
 编译期只需要 `CONFIG_HC_ENABLE_WIFI=y`（默认构建已经编入射频驱动，且**角色默认 STA**；
 RF 干净 / 功耗严格时用 `CONFIG_HC_WIFI_BOOT_MODE_OFF`）；角色、SSID、AP 名/密码/信道、发射功率
 全部是运行时参数，改完存 NVS：

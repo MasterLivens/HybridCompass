@@ -307,6 +307,14 @@ bool hc_magcal_finish(void)
 
 /* Every value that can arrive from a socket must be clamped: a typo in
  * 'SET L=730000' would otherwise hand a 730 km baseline to the mod-1 search. */
+int hc_cfg_wifi_role(void)
+{
+    if (g_cfg.wifi_silenced) {
+        return HC_WIFI_OFF;
+    }
+    return (int)g_cfg.wifi_mode;
+}
+
 void hc_cfg_sanitize(void)
 {
     /* A corrupt NVS byte here would take the RS-422 port out of step with

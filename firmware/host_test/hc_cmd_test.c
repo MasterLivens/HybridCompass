@@ -270,10 +270,28 @@ int main(void)
     CHECK(g_cfg.wifi_mode == HC_WIFI_AP);
     run("WIFI RECONNECT");
     CHECK(out[0] == 'O' && t_wifi_apply >= 1);
+    /* OFF without SAVE is a request for THIS boot only. A device that has been
+     * configured must never lose its network because somebody silenced the radio
+     * (brown-out guard, RF-clean carrier-phase run) - the role stays in NVS and a
+     * reboot brings it back. 'WIFI OFF SAVE' is the explicit, persisting form. */
     run("WIFI OFF");
-    CHECK(g_cfg.wifi_mode == HC_WIFI_OFF && t_wifi_mode_last == HC_WIFI_OFF);
+    CHECK(t_wifi_mode_last == HC_WIFI_OFF);          /* the driver is silenced   */
+    CHECK(g_cfg.wifi_silenced);                      /* live flag, never stored  */
+    CHECK(g_cfg.wifi_mode == HC_WIFI_AP);            /* NVS role untouched       */
+    CHECK(hc_cfg_wifi_role() == HC_WIFI_OFF);        /* what the boot would do   */
+    CHECK(has("silenced for THIS boot"));
+    CHECK(has("configured role stays AP"));
     run("WIFI STATUS");
     CHECK(has("running=OFF"));
+    CHECK(has("silenced this boot"));      /* the format must carry the note */
+    run("WIFI ON");
+    CHECK(!g_cfg.wifi_silenced);
+    CHECK(g_cfg.wifi_mode == HC_WIFI_AP);
+    CHECK(t_wifi_mode_last == HC_WIFI_AP);
+    run("WIFI MODE=OFF SAVE");                       /* the stick-across-reboots form */
+    CHECK(g_cfg.wifi_mode == HC_WIFI_OFF);
+    CHECK(!g_cfg.wifi_silenced);
+    CHECK(hc_cfg_wifi_role() == HC_WIFI_OFF);
 
     /* ------------------------------------------------- grammar and hygiene */
     CHECK(hc_cmd_looks_like_command("STAT"));

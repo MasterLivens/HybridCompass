@@ -499,7 +499,7 @@ static void print_status(void)
     hc_wifi_status(&ws);
     ESP_LOGI(TAG, "NET: role=%s running=%s ip=%s ch=%d rssi=%d ap_cli=%d | udp push %s -> %s:%u @%u Hz "
                   "(%lu pkts, %lu B) | cmd udp/%u (%lu) | web %s:%u | internal heap %u kB",
-             wmode_name((int)g_cfg.wifi_mode), wmode_name(ws.mode), ws.ip, ws.channel, ws.rssi, ws.ap_clients,
+             wmode_name(hc_cfg_wifi_role()), wmode_name(ws.mode), ws.ip, ws.channel, ws.rssi, ws.ap_clients,
              hc_udp_tlm_running() ? "on" : "off",
              g_cfg.tlm_host[0] ? g_cfg.tlm_host
                                : ((ws.mode == HC_WIFI_AP) ? "auto-ap" : "-"),
@@ -615,7 +615,7 @@ void app_main(void)
      * it (persisted). Compiling the driver in is what makes that switch possible
      * without reflashing; nothing in the navigation path depends on any of it. */
 #if CONFIG_HC_ENABLE_WIFI
-    if (g_cfg.wifi_mode != HC_WIFI_OFF) {
+    if (hc_cfg_wifi_role() != HC_WIFI_OFF) {
         /* Measured on this dev board from a USB supply: RF bring-up (phy_init)
          * trips the brown-out detector and the board reset-loops, with two GNSS
          * modules and PSRAM already loaded - and a soft-AP that dies a few
@@ -650,6 +650,13 @@ void app_main(void)
                 hc_web_start();
             }
         }
+    } else if (g_cfg.wifi_silenced) {
+        /* 'WIFI OFF' without SAVE: the network configuration is intact, only this
+         * boot is quiet. Say so, because the alternative reading is "the device
+         * forgot its Wi-Fi". */
+        ESP_LOGW(TAG, "radio silenced for THIS boot ('WIFI OFF'); configured role is %s and is "
+                      "still in NVS - a reboot brings it back, 'WIFI ON' does it right now",
+                 wmode_name((int)g_cfg.wifi_mode));
     } else {
         ESP_LOGI(TAG, "Wi-Fi role OFF - 'WIFI MODE=AP' (own network, Web on 192.168.4.1) or "
                       "'WIFI MODE=STA SSID=... PASS=...' to udp/%u brings it up without a reboot",

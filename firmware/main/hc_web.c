@@ -447,8 +447,9 @@ esp_err_t hc_web_start(void)
     }
     ESP_LOGI(TAG, "Web UI: http://%s:%u/   (radio role: %s)",
              hc_wifi_ip(), (unsigned)cfg.server_port,
-             (g_cfg.wifi_mode == HC_WIFI_AP) ? "soft-AP"
-             : (g_cfg.wifi_mode == HC_WIFI_STA) ? g_cfg.wifi_ssid : "off");
+             (hc_cfg_wifi_role() == HC_WIFI_AP) ? "soft-AP"
+             : (hc_cfg_wifi_role() == HC_WIFI_STA) ? g_cfg.wifi_ssid
+             : (g_cfg.wifi_silenced ? "silenced this boot" : "off"));
     return ESP_OK;
 }
 

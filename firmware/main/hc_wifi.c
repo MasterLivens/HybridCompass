@@ -437,14 +437,14 @@ static esp_err_t apply_role(int mode)
 
 esp_err_t hc_wifi_start(void)
 {
-    return apply_role((int)g_cfg.wifi_mode);
+    return apply_role(hc_cfg_wifi_role());
 }
 
 esp_err_t hc_wifi_set_mode(int mode)
 {
-    if (mode != (int)g_cfg.wifi_mode) {
-        g_cfg.wifi_mode = (uint8_t)mode;
-    }
+    /* Arms or silences the driver. It deliberately does NOT touch the stored
+     * role: the command layer decides whether a change is persisted, and writing
+     * OFF into g_cfg here is what made 'WIFI OFF' survive a reboot. */
     return apply_role(mode);
 }
 
