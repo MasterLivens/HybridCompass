@@ -41,6 +41,14 @@ void hc_n2k_tick(const hc_nav_t *nav, bool send_attitude);
 
 esp_err_t hc_nmea0183_init(uint32_t baud);
 bool      hc_nmea0183_enabled(void);
+
+/** Change the 0183 line rate while running (uart_setattr on the installed
+ *  driver): 'SET BAUD0183=' should not need a reboot. Returns ESP_ERR_NOT_FOUND
+ *  when there is no driver to re-time (0183 output disabled in this build). */
+esp_err_t hc_nmea0183_set_baud(uint32_t baud);
+
+/** The rate the driver is actually running at (not merely what NVS holds). */
+uint32_t  hc_nmea0183_baud(void);
 uint32_t  hc_nmea0183_tx_lines(void);
 uint32_t  hc_nmea0183_rx_bytes(void);
 

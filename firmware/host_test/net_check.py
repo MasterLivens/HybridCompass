@@ -197,6 +197,21 @@ def main(argv):
         missing = [k for k in rawk if k not in js]
         check(not missing, "JSON carries the raw per-sensor angles",
               "missing: " + ",".join(missing) if missing else "ok")
+        # With no bandwidth excuse on the receiver UARTs, the page shows BOTH
+        # modules' own fixes; the load figures belong to the same debug surface.
+        posk = ("posa", "posb", "f2f", "gnssbaud", "gnsskbps", "gnssbus")
+        missing = [k for k in posk if k not in js]
+        check(not missing, "JSON carries both modules' positions and the UART load",
+              "missing: " + ",".join(missing) if missing else "ok")
+        f2f = js.get("f2f") or [None, None]
+        print("  positions: a1 %s m(h) | a2 %s m(h) | fix-to-fix %s m @ %s deg "
+              "(code-level, not the baseline)"
+              % ((js.get("posa") or [None] * 6)[4], (js.get("posb") or [None] * 6)[4],
+                 f2f[0], f2f[1]))
+        print("  receiver UART load: %s kB/s = %s%% | %s kB/s = %s%% of %s bps"
+              % (js.get("gnsskbps"), js.get("gnssbus"),
+                 (js.get("gnsskbps") or [0, 0])[1], (js.get("gnssbus") or [0, 0])[1],
+                 js.get("gnssbaud")))
         print("  raw angles: GNSS %s deg | compass %s mag = %s true | GNSS-compass %s"
               " | pairing %s (%s ms) | nav-time diff %s s"
               % (js.get("gnsshd"), js.get("maghdg"), js.get("maghdgtrue"),

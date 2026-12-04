@@ -136,7 +136,19 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
     会把同一个坐标每秒呰 10 遍，把航向句淹没（实测：`COM5` 上同一句连打 4–5 次）。
     ⇒ `s_gga_new` 脏标：定位刷新时只发一次。
 26. **4800 bit/s 会饱和**（不是抱怨，是算术）：≈480 B/s，HDT/HDM/ROT@10 Hz + GGA@1 Hz 已经接近上限，
-    700 B 的 `STAT` 回复要 1.5–2 s 才排完。⇒ `SET BAUD0183=38400` + `REBOOT`（UART 已初始化，改不了）。
+    700 B 的 `STAT` 回复要 1.5–2 s 才排完。⇒ `SET BAUD0183=`（现在 `uart_set_baudrate()` 立即生效，
+    不用重启；测试阶段设 115200）。别按 baud 当字节率算：8N1 是 baud/10。
+37. **`SET BAUD0183=115200` 当场有效，重启后变成 49664**：`hc_cfg_t.nmea0183_baud` 是 `uint16_t`，
+    115200 > 65535，写 NVS 前被截成 `115200 - 65536 = 49664`，而 49664 又落在 1200–115200 的合法区间里，
+    所以没有任何一层报警。⇒ 字段改 `uint32_t`，命令层 `(uint32_t)v`，`hc_cfg_sanitize()` 补上**上下界**
+    （以前只有下界，注释写着“uint16_t 所以不用查上界”——正是这句话把 bug 藏住了）。
+    回归测试：`SET BAUD0183=115200` 之后断言 `g_cfg.nmea0183_baud == 115200u`。
+    上机验证：`config from NVS: ... NMEA0183=115200 bit/s` + `navout: NMEA0183 (RS-422) up @ 115200 bps`。
+38. **启动横幅里打印运行时配置会打 0**：那条横幅在 `hc_cfg_load()` **之前**，`g_cfg` 还没读出来，
+    于是打出 `NMEA0183=0 baud`，一秒后同一串口跑在 115200。⇒ 横幅只打 Kconfig 默认并标明
+    “(Kconfig defaults)”，`hc_cfg_load()` 之后单独一行 `config from NVS: ...` 打真正生效的值。
+39. **`STAT bus` 的 `cmd=` 少 1**：计数器在 `hc_cmd_exec()` 之后才加，而回复正是在 `exec()` 里生成的，
+    所以每条回复都少报一条命令。⇒ 先计数再生成回复。
 27. **esptool 的 Python loader API 在 v6.1 自带的版本里变了**：`ESPLoader.detect_chip` 没了，于是
     `board_monitor.py COM6 25 reset` 静默降级成“不复位、只抓半段日志”，看起来像日志丢线。
     ⇒ 硬复位走 CLI（`python -m esptool --chip esp32s3 -p COMx --after hard-reset read_mac`）；
@@ -285,7 +297,25 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
 - **Web 页面**：`/` 加 `Cache-Control: no-store`（不重刷页面看不到新字段，实测坑过）、位置行、
   卫星表空时给原因行、轮询失败计数 + 提示查链路（现在 RSSI −74…−80 dBm，会随机失败）。
   验证方法（不需要浏览器）：把页面的 JS 用 node 跑真实 `status.json`，六个面板都必须非空。
-- **新参数**：`SET BAUD0183=`（NVS `nmbd`，1200–115200，REBOOT 后生效）；4800 下这个句集已经接近饱和。
+- **新参数**：`SET BAUD0183=`（NVS `nmbd`，1200–115200）**立即生效**：`hc_nmea0183_set_baud()` 先
+  `uart_wait_tx_done(500ms)` + `uart_flush()` 再 `uart_set_baudrate()`；`GET BAUD0183` 回的是 NVS 值，
+  命令回复里额外打印驱动当前真实速率。测试阶段 115200（实测 `STAT` 回复 0.4 s 内到齐）。
+- **网页显示两台模块各自的定位**（`posa`/`posb`：lat、lon、hMSL、hEll、hAcc、vAcc、age）+ `f2f`
+  两个 fix 之间的距离/方位，页面上明写它是「两次独立 code 级定位的差，不是基线」：0.73 m 基线上
+  两个 fix 差 2–5 m，这正是必须用载波相位的原因。`net_check.py` 断言这些键存在。
+- 顺带修：`STAT bus` 里 `cmd=` 少 1（计数器在生成回复之后才加，于是每条回复都少报一条命令）；
+  `hc_cfg_t.nmea0183_baud` 由 `uint16_t` 改 `uint32_t`（见坑 37，115200 会被截成 49664）；
+  启动横幅与 `config from NVS:` 分开（见坑 38）。
+- 上机复验（全部实测，非推断）：
+  ```text
+  config from NVS: baseline=730 mm  N2K SA=4  NMEA0183=115200 bit/s  declination=-3.0 deg
+  navout: NMEA0183 (RS-422) up @ 115200 bps on GPIO40/GPIO39
+  COM5 @ 115200:  BAUD0183=115200 (driver currently at 115200 bit/s)
+                  STAT bus ... 0183 tx=1 rx=24 cmd=2        (两条命令都计到了)
+  net_check: JSON carries both modules' positions and the UART load  PASS
+             positions: a1 5.9 m(h) | a2 6.3 m(h) | fix-to-fix 1.9 m @ 229.1 deg (code-level, not the baseline)
+             receiver UART load: [4.1, 3.5] kB/s = [35, 30]%  -> ALL CHECKS PASSED
+  ```
 - 工具：`host_test/0183_listen.py [--baud=NN] COM5 <秒> ["命令"…]`；`board_monitor.py`/`serial_cmd.py`
   的硬复位改走 esptool CLI（见坑 27）。
 

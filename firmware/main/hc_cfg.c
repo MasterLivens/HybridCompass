@@ -163,7 +163,7 @@ esp_err_t hc_cfg_load(void)
         g_cfg.n2k_src_addr = (uint8_t)u;
     }
     if (nvs_get_u32(h, "nmbd", &u) == ESP_OK && u >= 1200 && u <= 115200) {
-        g_cfg.nmea0183_baud = (uint16_t)u;
+        g_cfg.nmea0183_baud = u;   /* u32 in NVS: no narrowing, see the struct */
     }
     nvs_close(h);
 
@@ -311,7 +311,9 @@ void hc_cfg_sanitize(void)
 {
     /* A corrupt NVS byte here would take the RS-422 port out of step with
      * whatever plotter is on the other end, so it gets a legal default. */
-    if (g_cfg.nmea0183_baud < 1200u) {          /* uint16_t, so the top end is bounded by the type */
+    /* Both ends of the range, now that the field is wide enough to hold 115200:
+     * a corrupt byte must not leave the RS-422 port out of step with the plotter. */
+    if (g_cfg.nmea0183_baud < 1200u || g_cfg.nmea0183_baud > 115200u) {
         g_cfg.nmea0183_baud = CONFIG_HC_NMEA0183_BAUD;
     }
     if (!isfinite(g_cfg.baseline_m) || g_cfg.baseline_m < 0.02f || g_cfg.baseline_m > 2.0f) {

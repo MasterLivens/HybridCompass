@@ -178,7 +178,7 @@ flowchart LR
 > - 115200 **8N1** 的实际字节率 = baud/10 = **11.5 kB/s**；两台模块在 rawx(1 Hz、单帧最大 2308 B)
 >   + SVINFO + 导航报文下各跑 3.6–4.3 kB/s，**~3 倍余量**，`drop=0 ckerr=0`；
 > - 紧的是 **NMEA0183 输出侧**：4800 bit/s = 480 B/s，比 GNSS 入口小 24 倍；它的波特率有运行时
->   旋钮 `SET BAUD0183=`（NVS `nmbd`，REBOOT 后生效）；
+>   旋钮 `SET BAUD0183=`（NVS `nmbd`，立即生效，测试阶段设 115200，出厂 4800）；
 > - 这台接收机**不响应 CFG-UART**：`HDSEND ANT=1 CLS=06 ID=00`（CFG-UART 查询）没有任何回复
 >   （既无 ACK-OK 也无 ACK-NAK），同理 `CFG-MSG` 的 `0x0E` 目标全部 ACK-NAK、`01/07`、`01/09` 直接 NAK。
 >   所以它的波特率**不能从固件改**；`CONFIG_HC_GNSS_BAUD`（默认 115200）只用于匹配已用 PC 工具

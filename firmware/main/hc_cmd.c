@@ -1048,9 +1048,11 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
             case 4: what = "max TX power";   lo = 0; hi = 84;     live = true; break;
             /* The 0183 line rate is worth a key: 4800 baud carries about 480 B/s and
              * the sentence set (HDT/HDM/ROT at the HDT rate plus GGA) is already
-             * close to that, so a STAT reply queues for seconds. Plotsters and a
-             * comfortable bench normally run 38400. */
-            case 5: what = "0183 baud";      lo = 1200; hi = 115200;          break;
+             * close to that, so a STAT reply queues for seconds. Shipping default
+             * stays 4800 (marine standard - that is what a plotter expects on the
+             * wire); the bench runs the maximum, 115200, so the line is never the
+             * thing under test. Applied in place with uart_setattr(): no reboot. */
+            case 5: what = "0183 baud";      lo = 1200; hi = 115200; live = true; break;
             }
             if (v < lo || v > hi) {
                 char m[64];
@@ -1065,18 +1067,30 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
             case 2: g_cfg.web_port     = (uint16_t)v; break;
             case 3: g_cfg.cmd_port     = (uint16_t)v; break;
             case 4: g_cfg.max_tx_power = (uint8_t)v;  break;
-            case 5: g_cfg.nmea0183_baud = (uint16_t)v; break;
+            case 5: g_cfg.nmea0183_baud = (uint32_t)v; break;   /* not uint16_t! */
             }
             hc_cfg_sanitize();
             hc_cfg_save();
             if (nk == 4) {
                 hc_wifi_apply_config();
+            } else if (nk == 5) {
+                const esp_err_t e = hc_nmea0183_set_baud((uint32_t)v);
+                if (e == ESP_OK) {
+                    app(&o, "OK 0183 baud = %s applied on the fly, no reboot "
+                           "(line now running at %lu bit/s)\r\n",
+                        vbuf, (unsigned long)hc_nmea0183_baud());
+                } else {
+                    /* Nothing to re-time: the 0183 output is disabled in this build.
+                     * The stored value is still right and will be used at boot. */
+                    app(&o, "OK 0183 baud = %s stored; not applied now: %s "
+                           "(used at the next boot)\r\n", vbuf, esp_err_to_name(e));
+                }
+                return (int)o.n;
             } else {
                 hc_udp_notify_config_changed();
             }
             app(&o, "OK %s = %s (%s)\r\n%s\r\n", key, vbuf, what,
-                live ? "" : (nk == 5 ? "   stored - takes effect after REBOOT, the UART is already initialised"
-                                    : "   stored - takes effect after REBOOT, the socket is already bound"));
+                live ? "" : "   stored - takes effect after REBOOT, the socket is already bound");
             return (int)o.n;
         }
 
@@ -1124,7 +1138,11 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
         else if (strcasecmp(k, "WEBP")   == 0) { app(&o, "WEBP=%u\r\n", (unsigned)g_cfg.web_port); }
         else if (strcasecmp(k, "CMDP")   == 0) { app(&o, "CMDP=%u\r\n", (unsigned)g_cfg.cmd_port); }
         else if (strcasecmp(k, "TXP")    == 0) { app(&o, "TXP=%u\r\n", (unsigned)g_cfg.max_tx_power); }
-        else if (strcasecmp(k, "BAUD0183") == 0) { app(&o, "BAUD0183=%u\r\n", (unsigned)g_cfg.nmea0183_baud); }
+        else if (strcasecmp(k, "BAUD0183") == 0) {
+            app(&o, "BAUD0183=%lu (driver currently at %lu bit/s)\r\n",
+                (unsigned long)g_cfg.nmea0183_baud,
+                (unsigned long)hc_nmea0183_baud());
+        }
         else if (strcasecmp(k, "APCH")   == 0) { app(&o, "APCH=%u\r\n", (unsigned)g_cfg.ap_channel); }
         else if (strcasecmp(k, "SSID")   == 0) { app(&o, "SSID=%s\r\n", g_cfg.wifi_ssid); }
         else if (strcasecmp(k, "APSSID") == 0) { app(&o, "APSSID=%s\r\n", g_cfg.ap_ssid); }

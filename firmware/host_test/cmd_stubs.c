@@ -144,6 +144,13 @@ uint32_t hc_nmea0183_tx_lines(void) { return 500; }
 uint32_t hc_nmea0183_rx_bytes(void) { return 0; }
 uint32_t hc_nmea0183_cmd_count(void) { return 7; }
 
+/* The 0183 line rate is applied on the fly now; the stub records it so a test can
+ * assert the command actually reached the driver instead of only NVS. */
+static uint32_t g_nmea_baud = 4800;
+esp_err_t  hc_nmea0183_set_baud(uint32_t baud) { g_nmea_baud = baud; return ESP_OK; }
+uint32_t   hc_nmea0183_baud(void) { return g_nmea_baud; }
+uint32_t   nmea0183_stub_baud(void) { return g_nmea_baud; }
+
 bool hc_gnss_snapshot(int ant, hc_epoch_t *out)
 {
     (void)ant;

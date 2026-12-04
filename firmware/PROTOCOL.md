@@ -18,7 +18,7 @@
 | UDP 命令服务 | PC → 设备 | `udp/CONFIG_HC_UDP_CMD_PORT`（默认 `18101`） | 端口 ≠ 0（`0` = 关闭） |
 | Web UI | 浏览器 → 设备 | `http://<设备IP>:CONFIG_HC_WEB_PORT/`（默认 `80`） | `CONFIG_HC_ENABLE_WIFI=y` 且已配 SSID |
 | GNSS UART 旁路 | 串口 → 设备 | 在 GNSS1/GNSS2 的 RX 线上发 `$<命令>` + CR | `CONFIG_HC_CMD_ENABLE_UART=y`（默认 n） |
-| **NMEA0183（RS-422）口** | 双向 | `GPIO40` TX / `GPIO39` RX，默认 `4800 8N1`（`SET BAUD0183=`）；台架上就是那个 USB↔TTL 适配器（`COM5`） | 输出侧由 `CONFIG_HC_ENABLE_NMEA0183` 决定；命令侧 `CONFIG_HC_CMD_ENABLE_0183=y`（台架 overlay 打开，出厂默认 n） |
+| **NMEA0183（RS-422）口** | 双向 | `GPIO40` TX / `GPIO39` RX，默认 `4800 8N1`（`SET BAUD0183=` 立即生效，不用重启）；台架上就是那个 USB↔TTL 适配器（`COM5`） | 输出侧由 `CONFIG_HC_ENABLE_NMEA0183` 决定；命令侧 `CONFIG_HC_CMD_ENABLE_0183=y`（台架 overlay 打开，出厂默认 n） |
 
 - **控制台是唯一不依赖网络的通道**，也就是“设备走投无路时的把手”：软 AP 角色下设备不在办公网里，
   udp/18101 不可达，这时只有 USB 可谈。`WIFI MODE=STA|AP|OFF`、`SET TXP=`、`TLM HOST=` 全部能在
@@ -39,7 +39,7 @@
   需要 RF 干净 / 严格限流的场合用 `CONFIG_HC_WIFI_BOOT_MODE_OFF`（或 `WIFI MODE=OFF`）。
 - Wi-Fi 打开方式见 §6。
 
-### 1.1 报文帧格式（设备 → PC）
+报文帧格式（设备 → PC）
 
 ```
 $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
@@ -73,8 +73,18 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
   同时 `tx` 计数每秒增加约 21（10 Hz HDT/HDM/ROT + 1 Hz GGA）。
 - **4800 会饱和，这不是估计而是算术**：4800 bit/s ≈ 480 B/s，而 HDT/HDM/ROT@10 Hz + GGA@1 Hz
   已经接近上限，一条 700 B 的 `STAT` 回复要 1.5–2 s 才排完（实测行间隔 0.3 s）。
-  台架上 `SET BAUD0183=38400` + `REBOOT` 后同一批报文瞬间完成（`0183_listen.py --baud=38400`）。
-  出厂默认仍用 4800（海事标准），不要拿 38400 当默认去写用户手册。
+  `SET BAUD0183=` 现在**立即生效**（`uart_set_baudrate()`，先 `uart_wait_tx_done` 再改，避免半字节
+  被重新计时打乱），不需要 `REBOOT`：
+
+  ```text
+  SET BAUD0183=115200
+  I (58850) navout: NMEA0183 line rate set to 115200 bit/s (no reboot needed)
+  OK 0183 baud = 115200 applied on the fly, no reboot (line now running at 115200 bit/s)
+  ```
+
+  测试阶段台架就设在 **115200**：同一条 `STAT` 回复在 0.4 s 内分块到齐（4800 下要 1.5–2 s），
+  `0183_listen.py COM5 12 "STAT pos a1" --baud=115200` 同时看到 `$GNGGA` 与命令回复。
+  **出厂默认仍是 4800**（海事标准，船上接到海图机就是它），不要用 115200 去写用户手册。
 - **带宽瓶颈不在 GNSS 串口，改接收机波特率也改不了它**。实测（日志 `GNSS bus:`）：
 
   ```text
@@ -145,9 +155,23 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 | `UDPP` / `WEBP` / `CMDP` | 端口 | 推送端口 / Web 端口 / 命令端口 | `udpp`/`webp`/`cmdp` | 1–65535；`WEBP==CMDP` 会被挪开 |
 | `UDPR` | Hz | 推送速率 | `udpr` | 1–20（立即生效） |
 | `TXP` | 0.25 dBm 档 | 射频最大发射功率（0=驱动默认） | `wtxp` | 8–84（立即生效） |
-| `BAUD0183` | bit/s | NMEA0183（RS-422）口波特率 | `nmbd` | 1200–115200；**REBOOT 后生效**（UART 已初始化） |
+| `BAUD0183` | bit/s | NMEA0183（RS-422）口波特率 | `nmbd` | 1200–115200；**立即生效**（`uart_set_baudrate`） |
 
-端口类参数改动会写 NVS，但要 **`REBOOT`** 才生效（socket 已经绑定）；速率与发射功率是立即生效。
+端口类参数（`UDPP`/`WEBP`/`CMDP`）改动会写 NVS，但要 **`REBOOT`** 才生效（socket 已经绑定）；
+速率（`UDPR`、`BAUD0183`）与发射功率是立即生效。`GET BAUD0183` 会同时回 NVS 值和**驱动当前真实速率**，
+因为这两者曾经不一致（`uint16_t` 把 115200 截成 49664）：
+
+```text
+GET BAUD0183
+BAUD0183=115200 (driver currently at 115200 bit/s)
+```
+
+启动日志也分两行：横幅只说 Kconfig 默认，`hc_cfg_load()` 之后一行说本次真正生效的值——
+```text
+I (6587) app:  baseline=730 mm  N2K SA=4  NMEA0183=4800 bit/s (Kconfig defaults)
+I (6630) app:  config from NVS: baseline=730 mm  N2K SA=4  NMEA0183=115200 bit/s  declination=-3.0 deg
+I (6794) navout: NMEA0183 (RS-422) up @ 115200 bps on GPIO40/GPIO39
+```
 `GET` 不会把密码吐出来：`GET WPASS` / `GET APPASS` 只回 `set (not echoed)`。
 
 数值文法：`-?数字(.数字)?`，**值里不能有空格**；`SET L = 730`（空格在 `=` 两边）是错的，
@@ -265,6 +289,14 @@ stack_free_words, wifi_rssi, web_clients, n_chan[2], best_cno[2], best_snr[2]`
 页面每 1 s 轮询 `status.json`；无 WebSocket、无服务端推送，RAM 代价可忽略。
 打开页面**不能**让设备发布它本来会抑制的航向（见 §2.1 第 1 条）。
 
+### 4.1 两台模块各自的定位（debug）
+
+`posa` / `posb` 是两台 GNSS 模块各自的 `NAV-POSLLH` fix：
+`[lat, lon, hMSL, hEll, hAcc, vAcc, age_ms]`；缺 fix 时是 `null`，绝不填一个看着像的 0。
+`f2f = [距离 m, 方位 deg]` 是这两个 fix 之间的差 —— **它是诊断量，不是基线**：730 mm 基线上两次独立
+code 级定位差 1.9–5 m（实测 `1.9 m @ 229.1 deg`），这正是航向必须来自载波相位、而不是坐标相减的原因。
+页面上这句话是写出来的，不是靠读文档才知道。
+
 - `GET /` 与 `GET /status.json` 都带 `Cache-Control: no-store`。**这条不是装饰**：固件刷完之后，
   浏览器如果拿的还是旧页面，新字段（卫星表、位置行）永远不会出现，实测浪费过一轮排查。
 - 位置行（`#pos`）来自接收机自己的定位（§七）：`position 22.709614, 114.389175 ± 5.4 m, alt 132.1 m MSL, 516 ms old`；
@@ -275,7 +307,7 @@ stack_free_words, wifi_rssi, web_clients, n_chan[2], best_cno[2], best_snr[2]`
 - `status.json` 里与位置相关的字段：`lat`、`lon`、`alt`(MSL)、`acc`(水平)、`posage`(ms，`-1`=无)。
   注意卫星表里的方位角是**天线体系（body frame）**的，不是真北方位角。
 
-### 4.1 原始角度面板（调试用，每个传感器一行）
+### 4.2 原始角度面板（调试用，每个传感器一行）
 
 页面上半部是**发布结果**（`HDG`，经过 §2.1 安全门），紧接着是 **Raw angles** 表：
 每个传感器**自己测到的角**，不门限、不融合、不加安装偏移。它们**不是输出**，

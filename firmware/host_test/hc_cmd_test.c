@@ -60,6 +60,7 @@ static int hasnt(const char *needle)
 
 /* from cmd_stubs.c: did the command layer arm/close the Web server? */
 int web_stub_starts(void);
+unsigned nmea0183_stub_baud(void);   /* what the 0183 driver was last set to */
 int web_stub_stops(void);
 void web_stub_reset(void);
 
@@ -193,6 +194,22 @@ int main(void)
     run("TLM FOO=1");
     CHECK(out[0] == 'E');
 
+    /* ------------------------------- the NMEA0183 line rate is a live setting */
+    run("SET BAUD0183=115200");
+    CHECK(out[0] == 'O');                                   /* OK */
+    CHECK(nmea0183_stub_baud() == 115200u);                 /* reached the driver */
+    /* and the stored value must survive as 115200: stored in a uint16_t it came
+     * back as 49664 after the next boot (115200 - 65536). */
+    CHECK(g_cfg.nmea0183_baud == 115200u);
+    CHECK(has("applied on the fly"));                       /* and says so */
+    run("SET BAUD0183=4800");
+    CHECK(nmea0183_stub_baud() == 4800u);                   /* back to marine default */
+    run("SET BAUD0183=600");                                /* below the 1200 floor */
+    CHECK(out[0] == 'E');
+    CHECK(nmea0183_stub_baud() == 4800u);                   /* rejected: unchanged */
+    run("GET BAUD0183");
+    CHECK(has("BAUD0183=4800"));
+
     /* --------------------------------------------------------------- Wi-Fi */
     /* The whole point of the role switch: no recompile to go between joining an
      * AP and being one. */
@@ -303,8 +320,11 @@ int main(void)
     /* The 0183 line rate is a key too: at 4800 baud the sentence set and a STAT
      * reply queue for seconds, so retuning it without a rebuild matters. */
     run("SET BAUD0183=38400");
-    CHECK(has("OK BAUD0183 = 38400"));
-    CHECK(has("REBOOT"));
+    /* Applied in place now (uart_setattr): the bench runs 115200 during testing and
+     * a reboot in the middle of an alignment session would be silly. */
+    CHECK(has("applied on the fly"));
+    CHECK(!has("REBOOT"));
+    CHECK(nmea0183_stub_baud() == 38400u);
     run("GET BAUD0183");
     CHECK(has("BAUD0183=38400"));
     run("SET BAUD0183=600");

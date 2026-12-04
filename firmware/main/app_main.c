@@ -521,8 +521,13 @@ void app_main(void)
 
     ESP_LOGI(TAG, "=========================================================");
     ESP_LOGI(TAG, " HybridCompass firmware — ESP32-S3-WROOM-1-N16R8");
-    ESP_LOGI(TAG, " baseline=%d mm  N2K SA=%d  NMEA0183=%d baud",
-             CONFIG_HC_BASELINE_MM, CONFIG_HC_N2K_SRC_ADDR, CONFIG_HC_NMEA0183_BAUD);
+    /* Kconfig defaults only: this banner is printed before hc_cfg_load(), so
+     * g_cfg is still zeroed here - printing it showed "NMEA0183=0 baud" while the
+     * port came up at 115200 a second later. What this boot actually uses is
+     * logged right after the NVS load below. */
+    ESP_LOGI(TAG, " baseline=%d mm  N2K SA=%d  NMEA0183=%lu bit/s (Kconfig defaults)",
+             CONFIG_HC_BASELINE_MM, CONFIG_HC_N2K_SRC_ADDR,
+             (unsigned long)CONFIG_HC_NMEA0183_BAUD);
     ESP_LOGI(TAG, "=========================================================");
 
     hc_bsp_log_system_info();
@@ -545,6 +550,13 @@ void app_main(void)
     }
 
     hc_cfg_load();
+    /* The effective configuration, i.e. what NVS overrode: worth one line, because
+     * 'SET ...' from the console changes these without any rebuild and the banner
+     * above cannot show them. */
+    ESP_LOGI(TAG, " config from NVS: baseline=%d mm  N2K SA=%d  NMEA0183=%lu bit/s  "
+                  "declination=%.1f deg",
+             CONFIG_HC_BASELINE_MM, (int)g_cfg.n2k_src_addr,
+             (unsigned long)g_cfg.nmea0183_baud, (double)g_cfg.declination_deg);
     hc_bsp_init();
     hc_bsp_adc_init();
 

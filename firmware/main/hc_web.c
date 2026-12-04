@@ -83,7 +83,8 @@ static const char PAGE[] =
     "document.getElementById('id').textContent=d.id+' at '+d.ip+', up '+d.up+'s';"
     "document.getElementById('hdg').innerHTML='HDG '+f(d.hdg_true,2)+'&#176; true <span class=dim>/</span> '+f(d.hdg_mag,2)+'&#176; mag';"
     "document.getElementById('why').innerHTML=(d.valid?'<span class=ok>heading published</span>':'<span class=bad>OUTPUT SUPPRESSED</span>')+' &nbsp; src='+d.src+' &nbsp; rms='+f(d.rms,4)+' cyc';"
-    "document.getElementById('pos').innerHTML=(d.lat===null||d.lat===undefined)?'<span class=bad>no position fix</span> from the aft antenna (the 0183 port stays silent)':'position '+Number(d.lat).toFixed(6)+', '+Number(d.lon).toFixed(6)+' &#177; '+f(d.acc,1)+' m, alt '+f(d.alt,1)+' m MSL, '+d.posage+' ms old';"
+    "function pc(p){if(p===null||p===undefined)return '<span class=bad>no fix</span>';return Number(p[0]).toFixed(6)+', '+Number(p[1]).toFixed(6)+' &#8212; alt '+f(p[2],1)+' m MSL ('+f(p[3],1)+' m ell) &#177; '+f(p[4],1)+' m h / '+f(p[5],1)+' m v, '+p[6]+' ms old';}"
+    "document.getElementById('pos').innerHTML='antenna 1 (aft/stern) '+pc(d.posa)+'<br>antenna 2 (bow) '+pc(d.posb)+(d.f2f===null||d.f2f===undefined?'':'<br><span class=dim>fix-to-fix '+f(d.f2f[0],2)+' m apart, bearing '+f(d.f2f[1],1)+' deg &#8212; code-level noise between two independent fixes, NOT the baseline: two code fixes on a 0.73 m baseline sit metres apart, which is why the heading comes from carrier phase</span>')+(d.posa===null&&d.posb===null?' <span class=bad>(the 0183 port stays silent)</span>':'');"
     "document.getElementById('sol').innerHTML=row(['fix',yn(d.fix),'published',yn(d.valid),'nsat/ndd',d.nsat+'/'+d.ndd])+row(['rms [cyc]',f(d.rms,4),'dd sigma [cyc]',f(d.dds,4),'worst resid [cyc]',f(d.worst,4)])+row(['channel funnel',d.funnel.join(' > '),'inliers',d.nin,'rejected',d.nout]);"
     "document.getElementById('att').innerHTML=row(['roll',f(d.roll,2),'pitch',f(d.pitch,2),'yaw rate',f(d.rot,3),'compass heading',f(d.maghdg,2)])+row(['|B| [uT]',f(d.B,1),'mag temp [C]',f(d.magT,1),'mag cal',d.magcal,'imu/mag errors',d.imuerr+'/'+d.magerr])+row(['PPS ant1',d.pps1,'PPS ant2',d.pps2,'skew [ns]',d.skew,'wifi',d.wifi+' '+d.rssi+' dBm','udp',d.udp]);"
     "document.getElementById('raw').innerHTML=row(['GNSS carrier phase',f(d.gnsshd,2)+'&#176; true','state',d.fix?'<span class=ok>FIXED</span>':'<span class=bad>float, no fix</span>','pitch',f(d.gnsspt,2)+'&#176;'])"
@@ -129,6 +130,16 @@ static void jb_num(jb_t *b, const char *key, float v, int digits)
     } else {
         jb(b, "null");
     }
+}
+
+/* One receiver's own fix as a JSON array: lat, lon, hMSL, hEll, hAcc, vAcc, age_ms.
+ * null when that receiver has no fix - never a plausible-looking zero. */
+static void jb_posarr(jb_t *b, const char *key, bool have, const hd_pos_t *p, int age)
+{
+    if (!have) { jb(b, ",\"%s\":null", key); return; }
+    jb(b, ",\"%s\":[%.7f,%.7f,%.1f,%.1f,%.1f,%.1f,%d]", key,
+       p->lat_deg, p->lon_deg, (double)p->hmsl_m, (double)p->alt_m,
+       (double)p->hacc_m, (double)p->vacc_m, age);
 }
 
 static esp_err_t handler_status_json(httpd_req_t *req)
@@ -231,19 +242,42 @@ static esp_err_t handler_status_json(httpd_req_t *req)
     jb(&b, ",\"gnssevals\":%d,\"gnssage\":%d,\"magage\":%d,\"imuage\":%d",
        d.n_eval, d.gnss_age_ms, d.mag_age_ms, d.imu_age_ms);
     {
-        /* Position of the aft antenna, from the receiver's own fix (NAV-POSLLH).
-         * Published even when the heading itself is suppressed: coordinates are not
-         * a heading, and the safety policy is about heading. */
-        hd_pos_t p;
-        int age = 0;
-        if (hc_gnss_position(0, &p, 0, &age)) {
-            jb_num(&b, "lat", (float)p.lat_deg, 7);
-            jb_num(&b, "lon", (float)p.lon_deg, 7);
-            jb_num(&b, "alt", p.hmsl_m, 1);
-            jb_num(&b, "acc", p.hacc_m, 1);
-            jb(&b, ",\"posage\":%d", age);
+        /* Position of EACH receiver's own fix (NAV-POSLLH), both antennas. Shown on
+         * the page as two rows because the two modules are separate receivers with
+         * separate antennas and separate code-level fixes.
+         *
+         * 'f2f' is the offset between those two fixes. It is a DIAGNOSTIC, not the
+         * baseline: on a 0.73 m bench baseline the two code-level fixes sit metres
+         * apart, which is exactly why the heading comes from carrier phase and not
+         * from subtracting coordinates. Both are published even while the heading
+         * itself is suppressed: coordinates are not a heading. */
+        hd_pos_t pa, pb;
+        int agea = 0, ageb = 0;
+        const bool ha = hc_gnss_position(0, &pa, 0, &agea);
+        const bool hb = hc_gnss_position(1, &pb, 0, &ageb);
+        if (ha) {
+            jb_num(&b, "lat", (float)pa.lat_deg, 7);
+            jb_num(&b, "lon", (float)pa.lon_deg, 7);
+            jb_num(&b, "alt", pa.hmsl_m, 1);
+            jb_num(&b, "acc", pa.hacc_m, 1);
+            jb(&b, ",\"posage\":%d", agea);
         } else {
             jb(&b, ",\"lat\":null,\"posage\":-1");
+        }
+        jb_posarr(&b, "posa", ha, &pa, agea);
+        jb_posarr(&b, "posb", hb, &pb, ageb);
+        if (ha && hb) {
+            /* Local ENU between the two fixes - flat earth is exact enough over a
+             * few metres, and anything larger is a fault, not a baseline. */
+            const double lat0 = (pa.lat_deg + pb.lat_deg) * 0.5;
+            const double dn = (pb.lat_deg - pa.lat_deg) * 111320.0;
+            const double de = (pb.lon_deg - pa.lon_deg) * 111320.0
+                            * cos(lat0 * 0.0174532925199433);
+            float brg = (float)(atan2(de, dn) * 57.29577951308232);
+            if (brg < 0.0f) brg += 360.0f;
+            jb(&b, ",\"f2f\":[%.2f,%.1f]", (double)sqrt(dn * dn + de * de), (double)brg);
+        } else {
+            jb(&b, ",\"f2f\":null");
         }
     }
     jb_num(&b, "B", sqrtf(s->mag_last[0] * s->mag_last[0] +

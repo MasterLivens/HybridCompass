@@ -32,6 +32,9 @@ const status = {
   pairwhy: 'ok', pairdt: 0, pairage1: 210, pairage2: 215, pairch: [33, 37],
   paircnt: [120, 3], itowdiff: 0.0,
   lat: 22.709612, lon: 114.389179, alt: 130.7, acc: 4.9, posage: 480,
+  posa: [22.7096340, 114.3891550, 127.2, 131.9, 4.7, 6.0, 483],
+  posb: [22.7096180, 114.3891350, 128.4, 133.1, 7.7, 9.4, 492],
+  f2f: [2.87, 224.6],
   B: 167.8, magT: 26.6, magcal: 'none', imuerr: 0, magerr: 0,
   pps1: '0 edges / 0 ns', pps2: '0 edges / 0 ns', skew: 0,
   rssi: -73, wifi: 'STA up', udp: 'off',
@@ -86,8 +89,12 @@ setTimeout(function () {
         /0.6796/.test(els.sv.innerHTML));
   check('heading panel shows the published heading',
         els.hdg.innerHTML.indexOf('211.55') >= 0);
-  check('position panel shows the coordinates',
-        els.pos.innerHTML.indexOf('22.709612') >= 0);
+  check('position panel shows both receivers own fixes',
+        els.pos.innerHTML.indexOf('antenna 1 (aft/stern) 22.709634, 114.389155') >= 0 &&
+        els.pos.innerHTML.indexOf('antenna 2 (bow) 22.709618, 114.389135') >= 0);
+  check('position panel labels fix-to-fix as code-level noise, not the baseline',
+        els.pos.innerHTML.indexOf('fix-to-fix 2.87 m apart, bearing 224.6 deg') >= 0 &&
+        els.pos.innerHTML.indexOf('NOT the baseline') >= 0);
   if (bad) { console.log(bad + ' failure(s)'); process.exit(1); }
   console.log('web page renders every panel from a full status.json: ok');
 }, 40);

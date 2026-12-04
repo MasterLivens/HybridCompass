@@ -75,7 +75,10 @@ typedef struct {
 
     /* bus */
     uint8_t  n2k_src_addr;
-    uint16_t nmea0183_baud;
+    /* 32-bit on purpose. 'SET BAUD0183=115200' stored as uint16_t came back as
+     * 49664 (115200 - 65536): the port worked for the session and then booted out
+     * of step with everything on the other end of the RS-422 line. */
+    uint32_t nmea0183_baud;
 
     /* live calibration session (not persisted) */
     bool  cal_running;

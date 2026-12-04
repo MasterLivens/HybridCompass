@@ -192,6 +192,7 @@ static uint32_t s_nmea_tx, s_nmea_rx;
 static uint32_t s_nmea_cmd;      /* command lines answered on this port */
 static uart_port_t s_nmea_port = HC_NMEA0183_UART;
 static char     s_gga[120];
+static uint32_t s_nmea_baud;      /* what the installed driver runs at right now */
 static bool     s_gga_new;      /* emit each fix once, not at the HDT rate */
 
 esp_err_t hc_nmea0183_init(uint32_t baud)
@@ -215,11 +216,39 @@ esp_err_t hc_nmea0183_init(uint32_t baud)
     ESP_RETURN_ON_ERROR(uart_driver_install(s_nmea_port, 1024, 512, 0, NULL, 0),
                         TAG, "install");
     s_nmea_ok = true;
+    s_nmea_baud = baud;
     ESP_LOGI(TAG, "NMEA0183 (RS-422) up @ %lu bps on GPIO%d/GPIO%d",
              (unsigned long)baud, PIN_NMEA_TX, PIN_NMEA_RX);
     return ESP_OK;
 #endif
 }
+
+#if CONFIG_HC_ENABLE_NMEA0183
+esp_err_t hc_nmea0183_set_baud(uint32_t baud)
+{
+    /* Same limits as the 'SET BAUD0183=' command; the RS-422 part and the
+     * receiving plotter are both fine anywhere in this range. */
+    if (!s_nmea_ok || baud < 1200u || baud > 115200u) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    /* Re-timing a port that still has bits on the wire garbles whatever is in
+     * flight, so let the TX FIFO drain and drop the RX side before switching. */
+    uart_wait_tx_done(s_nmea_port, pdMS_TO_TICKS(500));
+    uart_flush(s_nmea_port);
+    const esp_err_t e = uart_set_baudrate(s_nmea_port, baud);
+    if (e == ESP_OK) {
+        s_nmea_baud = baud;
+        ESP_LOGI(TAG, "NMEA0183 line rate set to %lu bit/s (no reboot needed)",
+                 (unsigned long)baud);
+    }
+    return e;
+}
+
+uint32_t hc_nmea0183_baud(void) { return s_nmea_baud; }
+#else
+esp_err_t hc_nmea0183_set_baud(uint32_t baud) { (void)baud; return ESP_ERR_NOT_FOUND; }
+uint32_t  hc_nmea0183_baud(void) { return 0; }
+#endif
 
 bool hc_nmea0183_enabled(void) { return s_nmea_ok; }
 uint32_t hc_nmea0183_tx_lines(void) { return s_nmea_tx; }
@@ -258,10 +287,13 @@ void hc_nmea0183_poll(void)
         if (c == '\r' || c == '\n') {
             line[ln] = '\0';
             if (ln > 0 && hc_cmd_looks_like_command(line)) {
+                /* Counted BEFORE the reply is built: 'STAT bus' answers with
+                 * cmd=N, and the reply you are reading is command N. Counting it
+                 * afterwards made every answer report one fewer command. */
+                s_nmea_cmd++;        /* not navigation output: counted apart */
                 const int w = hc_cmd_exec(line, rep, sizeof rep);
                 uart_write_bytes(s_nmea_port, rep, (size_t)w);
                 uart_wait_tx_done(s_nmea_port, pdMS_TO_TICKS(100));
-                s_nmea_cmd++;        /* not navigation output: counted apart */
             }
             ln = 0;
             continue;
