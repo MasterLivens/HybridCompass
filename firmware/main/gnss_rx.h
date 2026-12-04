@@ -86,6 +86,13 @@ typedef struct {
     volatile uint16_t rawx_stride;  /* record stride it uses (bytes)            */
     volatile uint8_t  rawx_logged;  /* how often the layout has been logged     */
     volatile uint32_t n_bytes;      /* raw UART bytes received (bring-up)     */
+    /* UART load over the last window, published by the RX task: bytes/s and the
+     * share of CONFIG_HC_GNSS_BAUD. Answers "is the serial link the bottleneck?"
+     * from the log/page instead of by arithmetic. */
+    volatile float bus_kbps;
+    volatile int   bus_pct;
+    int64_t  bus_t0;                /* window start (us)                       */
+    uint32_t bus_n0;                /* n_bytes at window start                 */
     /* Optional text-command tap on the same lines (CONFIG_HC_CMD_ENABLE_UART):
      * '$STAT' (plus CR) typed into the GNSS RX pin answers on its TX pin. */
     bool     cmd_active;

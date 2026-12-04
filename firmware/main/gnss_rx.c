@@ -516,6 +516,23 @@ static void gnss_rx_task(void *arg)
         }
 
         g->n_bytes += (uint32_t)n;
+        {   /* UART load window (~2 s): what share of the line rate the receiver
+             * stream actually eats. 32-bit readers, so no lock is needed. */
+            const int64_t now_us = esp_timer_get_time();
+            if (g->bus_t0 == 0) {
+                g->bus_t0 = now_us;
+                g->bus_n0 = g->n_bytes;
+            } else if (now_us - g->bus_t0 >= 2000000LL) {
+                const float dt = (float)(now_us - g->bus_t0) * 1e-6f;
+                g->bus_kbps = (float)(g->n_bytes - g->bus_n0) / dt / 1000.0f;
+                /* 8N1 = 10 bits on the wire per byte, so the line carries
+                 * baud/10 bytes/s: 115200 bps is 11.5 kB/s, not 115 kB/s. */
+                g->bus_pct  = (int)((double)g->bus_kbps * 1000.0 * 100.0
+                                    / ((double)CONFIG_HC_GNSS_BAUD / 10.0) + 0.5);
+                g->bus_t0 = now_us;
+                g->bus_n0 = g->n_bytes;
+            }
+        }
         if (g->n_peek < sizeof g->peek) {
             const uint32_t room = (uint32_t)sizeof g->peek - g->n_peek;
             const uint32_t take = ((uint32_t)n < room) ? (uint32_t)n : room;
@@ -568,7 +585,7 @@ esp_err_t hc_gnss_start(int ant)
     hd_rx_init(&g->rx, g->paybuf, HD_MAX_PAYLOAD);
 
     uart_config_t uc = {
-        .baud_rate = 115200,
+        .baud_rate = CONFIG_HC_GNSS_BAUD,
         .data_bits = UART_DATA_8_BITS,
         .parity    = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,

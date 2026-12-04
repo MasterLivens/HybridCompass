@@ -287,7 +287,14 @@ static void print_status(void)
              p1->locked ? "LOCK" : "free", (unsigned)p1->n_edges,
              (long)p1->jitter_ns, p2->locked ? "LOCK" : "free",
              (unsigned)p2->n_edges, (long)p2->jitter_ns, (long)p1->skew_ns);
-    ESP_LOGI(TAG, "GNSS: a1 rx=%u B raw=%u geo=%u nmea=%u ckerr=%u drop=%u | a2 rx=%u B raw=%u geo=%u nmea=%u ckerr=%u drop=%u",
+    ESP_LOGI(TAG, "GNSS bus: a1 %.1f kB/s = %d%% of %d bps | a2 %.1f kB/s = %d%% of %d bps "
+                  "(the 0183 output line, not this one, is the tight one)"
+                  " || GNSS: a1 rx=%u B raw=%u geo=%u nmea=%u ckerr=%u drop=%u"
+                  " | a2 rx=%u B raw=%u geo=%u nmea=%u ckerr=%u drop=%u",
+             (double)g_gnss[0].bus_kbps, g_gnss[0].bus_pct,
+             (int)CONFIG_HC_GNSS_BAUD,
+             (double)g_gnss[1].bus_kbps, g_gnss[1].bus_pct,
+             (int)CONFIG_HC_GNSS_BAUD,
              (unsigned)g_gnss[0].n_bytes, (unsigned)g_gnss[0].n_raw, (unsigned)g_gnss[0].n_geo,
              (unsigned)g_gnss[0].n_nmea, (unsigned)g_gnss[0].n_ckerr,
              (unsigned)(g_gnss[0].rx.n_lenerr + g_gnss[0].rx.n_over),

@@ -28,6 +28,7 @@ const status = {
   gnsshd: 197.20, gnsspt: -8.60, gnss2rms: 0.1705, gnss2sep: 77,
   gnssar: 211.55, magdec: -3.0, maghdgtrue: 275.09, hdgdiff: -77.9,
   gnssbasis: 'accepted fix', gnssevals: 1992, gnssage: 320, magage: 12, imuage: 8,
+  gnssbaud: 115200, gnsskbps: [3.9, 3.4], gnssbus: [34, 30],
   pairwhy: 'ok', pairdt: 0, pairage1: 210, pairage2: 215, pairch: [33, 37],
   paircnt: [120, 3], itowdiff: 0.0,
   lat: 22.709612, lon: 114.389179, alt: 130.7, acc: 4.9, posage: 480,
@@ -74,6 +75,8 @@ setTimeout(function () {
    ['compass magnetic', '278.09'], ['declination', '-3.0'],
    ['compass true', '275.09'], ['GNSS - compass', '-77.9'],
    ['pairing reason', 'ok'], ['epoch offset', '0'],
+   ['UART load kB/s', '3.9 / 3.4'], ['UART load share', '34 / 30'],
+   ['UART line rate', '115200 bps'],
    ['nav time agreement', '0.000']].forEach(function (p) {
     check('raw panel is missing ' + p[0] + " '" + p[1] + "'", raw.indexOf(p[1]) >= 0);
   });

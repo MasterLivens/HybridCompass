@@ -91,6 +91,7 @@ static const char PAGE[] =
     "+row(['  last accepted AR fix',f(d.gnssar,2)+'&#176;','sample age',d.gnssage+' ms','sats used',d.nsat])"
     "+row(['  pairing',d.pairwhy,'epoch offset [ms]',f(d.pairdt,1),'channels a1/a2',(d.pairch||[]).join(' / '),'paired/refused',(d.paircnt||[]).join(' / ')])"
     "+row(['  NAV time of the two receivers differs by',f(d.itowdiff,3)+' s','rawx epochs differ by',f(d.pairdt,1)+' ms','if NAV agrees but rawx does not, the fix is the 1PPS wires','',''])"
+    "+row(['  receiver UART load a1/a2',(d.gnsskbps||[]).join(' / ')+' kB/s','share of the line',(d.gnssbus||[]).join(' / ')+' %','line rate',d.gnssbaud+' bps','',''])"
     "+row(['Magnetometer',f(d.maghdg,2)+'&#176; MAGNETIC','declination',f(d.magdec,1)+'&#176;','= true',f(d.maghdgtrue,2)+'&#176;'])"
     "+row(['  |B|',f(d.B,1)+' uT','cal',d.magcal,'sample age',d.magage+' ms'])"
     "+row(['GNSS - compass',f(d.hdgdiff,1)+'&#176;','computed from',d.gnssbasis,'imu age',d.imuage+' ms'])"
@@ -223,6 +224,10 @@ static esp_err_t handler_status_json(httpd_req_t *req)
             jb(&b, ",\"itowdiff\":null");
         }
     }
+    jb(&b, ",\"gnssbaud\":%d,\"gnsskbps\":[%.1f,%.1f],\"gnssbus\":[%d,%d]",
+       (int)CONFIG_HC_GNSS_BAUD,
+       (double)g_gnss[0].bus_kbps, (double)g_gnss[1].bus_kbps,
+       g_gnss[0].bus_pct, g_gnss[1].bus_pct);
     jb(&b, ",\"gnssevals\":%d,\"gnssage\":%d,\"magage\":%d,\"imuage\":%d",
        d.n_eval, d.gnss_age_ms, d.mag_age_ms, d.imu_age_ms);
     {

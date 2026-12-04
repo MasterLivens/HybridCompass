@@ -52,6 +52,7 @@ python host_test/serial_cmd.py COM6 "IP" "WIFI MODE=STA" "SET TXP=60" "IP"
 | I2C 9 轴 | ✅ | `IMU: ISM330DHCX @0x6B who=0x6B \| MAG: MMC5983MA`，自动扫描/幽灵地址抑制/总线恢复/掉线重探 |
 | MMC5983MA | ✅ | `PRODUCT_ID(0x2F)=0x30`，100 Hz 连续 + 芯片级周期 SET，`T=` 介质温度 |
 | GNSS 链路 | ✅ | `MON-VER: 3.1509.dcaae6 HD8040D.00523ee4` ×2，`drop=0` |
+| GNSS 串口带宽 | ✅ 实测有余量 | `GNSS bus: a1 4.1 kB/s = 36% of 115200 bps | a2 3.7 kB/s = 32%`（8N1 ⇒ baud/10 = 11.5 kB/s）；真正紧的是 0183 出口（4800 = 480 B/s）。模块不实现 CFG-UART：`HDSEND CLS=06 ID=00` 连 ACK 都不回 ⇒ 波特率无法从固件改 |
 | rawx 解析 | ✅ | `rawx layout: header=540 B stride=48 B N=35 sane=35/35` |
 | 观测量 | ✅ | `TRACK: a1 35 raw-ch / 24 sv \| a2 34 raw-ch / 20 sv \| best C/N0 48 / 43 dB-Hz` |
 | 双差 + 固定解 | 🔴 **当前阻塞（已定位）** | 本次上电 `PAIR: … dt=+2200.0 ms -> receivers on different epochs (0 paired / 1090 refused)`：两台模块 rawx 历元基准各自自由计时（nav time 却完全同步），两路相位不是同一瞬间 → 双差无效。上一次能解算时 `baseline FIXED: heading 211.00 deg pitch 1.32 rms 0.0421 cyc`，且受 0.21 cyc DD 噪声限制 |
@@ -170,6 +171,10 @@ GNSS 固定解集中在 **211–213°**，磁（未校准）= 283.8°磁 = 280.8
     `277.9°`——差 249° 没人看得懂。⇒ 与 `heading_true_deg` 同受 `true_ok` 门限（抑制时 NaN），
     诊断页上只留 `maghdg`（原始带龄期）；`net_check.py` 现在要求 Web 与 UDP **要么同时发布、
     要么同时抑制**，一边有数一边没数算 FAIL。
+36. **日志格式串与参数数量差一个，整行数据右移**：新加 `GNSS bus:` 时多传了一个 baud 参数，
+    于是 `rx=115200 B`（那其实是波特率）、`raw=102388`、`a2 rx=0`——编译不报错、主机测试也看不出来。
+    ⇒ 改日志行时把 `%%` 排除后**数一遇**转换与参数；同时记住 `baud` 是 **bit/s**，8N1 要 `/10`
+    才是字节率（第一次算出 3%，实际 36%）。
 
 ## 3. 代码地图
 

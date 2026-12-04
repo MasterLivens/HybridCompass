@@ -169,6 +169,23 @@ flowchart LR
 > 固件现在把这件事写成两行日志（`PAIR:` 配对被哪道门挡住、`TIME:` 导航时间 vs rawx 历元基准）
 > 并在 Web 原始角度面板里给出 `pairwhy` / `pairdt` / `itowdiff`。
 
+> **⚠️ 2026-12-04 实测：GNSS 串口带宽不是瓶颈，提模块波特率也解决不了输出问题**
+>
+> ```text
+> GNSS bus: a1 4.1 kB/s = 36% of 115200 bps | a2 3.7 kB/s = 32% of 115200 bps
+> ```
+>
+> - 115200 **8N1** 的实际字节率 = baud/10 = **11.5 kB/s**；两台模块在 rawx(1 Hz、单帧最大 2308 B)
+>   + SVINFO + 导航报文下各跑 3.6–4.3 kB/s，**~3 倍余量**，`drop=0 ckerr=0`；
+> - 紧的是 **NMEA0183 输出侧**：4800 bit/s = 480 B/s，比 GNSS 入口小 24 倍；它的波特率有运行时
+>   旋钮 `SET BAUD0183=`（NVS `nmbd`，REBOOT 后生效）；
+> - 这台接收机**不响应 CFG-UART**：`HDSEND ANT=1 CLS=06 ID=00`（CFG-UART 查询）没有任何回复
+>   （既无 ACK-OK 也无 ACK-NAK），同理 `CFG-MSG` 的 `0x0E` 目标全部 ACK-NAK、`01/07`、`01/09` 直接 NAK。
+>   所以它的波特率**不能从固件改**；`CONFIG_HC_GNSS_BAUD`（默认 115200）只用于匹配已用 PC 工具
+>   改过波特率的模块，两侧必须同步，否则只会变成 `ckerr` 计数。
+> - 固件把这份负载直接打出来（日志 `GNSS bus:`、`status.json` 的 `gnssbaud/gnsskbps/gnssbus`、
+>   Web 原始角度面板里的 “receiver UART load” 行），免得再靠算术猜。
+
 - **帧头关键字段（前 ~500 字节）**：
   - `offset 0` (`double`, 8B)：`t_epoch` — 历元时间（s，**0.1 s 网格**）。❗ **每台接收机自己的自由计时基准**，
     所以下一步必须先接 `1PPS` 把两台锁到同一个上升沿，才能做同历元配对（见上方 2026-12-04 更正）

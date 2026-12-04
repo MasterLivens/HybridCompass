@@ -51,6 +51,23 @@ menu "HybridCompass application"
             is fixed at 80 MHz (12.5 ns) — the driver reports it through
             mcpwm_capture_timer_get_resolution(), no Kconfig needed here.
 
+    config HC_GNSS_BAUD
+        int "Baud rate of the two GNSS receiver UARTs"
+        default 115200
+        help
+            The ESP side of GNSS1/GNSS2. Measured load on the bench receiver
+            (rawx 1 Hz + SVINFO + nav, multi-frequency, up to 2308 B per frame):
+            3.9 kB/s on antenna 1 = 34 % of 115200, 3.4 kB/s on antenna 2 = 30 %,
+            with drop=0 ckerr=0 - so this link has ~3x headroom and is NOT the
+            bandwidth problem. The line that does saturate is the NMEA0183 output
+            (4800 bit/s = 480 B/s), which has its own runtime knob ('SET BAUD0183=').
+
+            This receiver does not implement CFG-UART: 'HDSEND ANT=1 CLS=06 ID=00'
+            (a CFG-UART poll) is answered with nothing at all - no ACK-OK, no
+            ACK-NAK - so its baud cannot be changed from firmware. Set this option
+            only to match a module that was configured with a PC tool, and change
+            both sides together or the stream just turns into checksum errors.
+
     config HC_GNSS_RX_BUFSIZE
         int "Per-UART DMA RX buffer (bytes)"
         default 8192
