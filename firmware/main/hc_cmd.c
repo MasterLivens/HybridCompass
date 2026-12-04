@@ -254,7 +254,7 @@ static void cmd_stat(out_t *o)
         hc_pair_diag_t pd;
         hc_gnss_pair_diag(&pd);
         app(o, "STAT time pair=%s key=%s dt_1pps=%+.3f ms edge_diff=%ld"
-              " dt_epoch=%+.1f ms (%lu paired / %lu refused)\r\n",
+              " dt_epoch=%+.1f ms (%lu epoch pairs / %lu refused)\r\n",
             pd.why, pd.used_pps ? "1PPS" : "none", (double)pd.dt_pps_ms, pd.edge_diff,
             (double)(pd.dt_s * 1000.0), (unsigned long)pd.n_ok, (unsigned long)pd.n_fail);
         app(o, "STAT time epoch-base a1 %s (%lu ok / %lu bad, resid %+.1f ms,"

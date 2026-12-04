@@ -246,6 +246,8 @@ static esp_err_t imu_attach(uint8_t addr)
 #define MMC_PROD_ID        0x30
 
 #define MMC_CTR0_AUTO_SR   0x20   /* automatic SET/RESET around measurements */
+#define MMC_CTR0_TM_M      0x01   /* trigger one magnetic measurement (self-clearing) */
+#define MMC_STATUS_M_RDY   0x20   /* M_DATA_READY */
 #define MMC_CTR0_TM_T      0x02   /* temperature measurement enable (T_OUT) */
 #define MMC_CTR0_SET       0x08
 #define MMC_CTR0_RESET     0x10
@@ -275,6 +277,11 @@ static esp_err_t imu_attach(uint8_t addr)
 #endif
 
 static uint8_t s_mag_ctr0;        /* shadow: CTR0 is not readable back */
+
+/* SET/RESET differential state (see hc_mag_set_reset). Counts are uT. */
+static float s_bridge_off[3];     /* sensor's own zero-field error, subtracted */
+static float s_bdiff[3];          /* the field itself, for the log */
+static bool  s_bridge_valid;
 
 static esp_err_t mag_attach(uint8_t addr)
 {
@@ -317,21 +324,98 @@ static esp_err_t mag_configure(void)
     return ESP_OK;
 }
 
+/** A pair of readings taken in continuous mode, 25 ms apart.
+ *  Continuous mode is left running: at 100 Hz the next sample arrives inside the
+ *  25 ms window, and re-using the read path that is known to work avoids the
+ *  single-shot trigger, which on this part does not set M_DATA_READY the way the
+ *  datasheet implies it should. */
+static esp_err_t mag_sample_cont(int32_t out[3])
+{
+    uint8_t b[8];
+    ESP_RETURN_ON_ERROR(reg_read(s_mag_dev, MMC_REG_XOUT, b, sizeof b), TAG, "M burst");
+    out[0] = ((int32_t)(((uint32_t)b[0] << 8) | b[1]) << 2) + (b[6] >> 6) - (int32_t)MMC_MID;
+    out[1] = ((int32_t)(((uint32_t)b[2] << 8) | b[3]) << 2) + ((b[6] >> 4) & 3u) - (int32_t)MMC_MID;
+    out[2] = ((int32_t)(((uint32_t)b[4] << 8) | b[5]) << 2) + ((b[6] >> 2) & 3u) - (int32_t)MMC_MID;
+    s_stat.mag_temp_c = MMC_TEMP_OFF_C + MMC_TEMP_LSB_C * (float)b[7];
+    return ESP_OK;
+}
+
 esp_err_t hc_mag_set_reset(void)
 {
     if (!s_mag_dev) {
         return ESP_ERR_INVALID_STATE;
     }
-    /* Explicit SET then RESET pulse on top of AUTO_SR_EN + periodic SET: this is
-     * what to issue after the part has been near a strong field.  CTR0 is written
-     * whole (with the shadowed AUTO_SR bit) because it does not read back. */
-    ESP_RETURN_ON_ERROR(reg_write(s_mag_dev, MMC_REG_CTR0, s_mag_ctr0 | MMC_CTR0_SET),
-                        TAG, "SET");
-    vTaskDelay(pdMS_TO_TICKS(2));
-    ESP_RETURN_ON_ERROR(reg_write(s_mag_dev, MMC_REG_CTR0, s_mag_ctr0 | MMC_CTR0_RESET),
-                        TAG, "RESET");
-    vTaskDelay(pdMS_TO_TICKS(2));
-    ESP_RETURN_ON_ERROR(reg_write(s_mag_dev, MMC_REG_CTR0, s_mag_ctr0), TAG, "CTR0 restore");
+    /* Take the field twice: once with the AMR bridge pulsed one way (SET) and once
+     * the other (RESET). A magnetic field reverses between the two; the bridge's
+     * own zero-field offset does not. So
+     *     field  = (M_set - M_reset)/2      offset = (M_set + M_reset)/2
+     * separates the part's inherent error (datasheet: tens of uT, and the reason
+     * an uncalibrated |B| of 154 uT looked plausible) from a field that is really
+     * sitting next to the board (nickel-plated headers, a shield can, a magnetised
+     * screw). Only the first term is removed by subtracting the offset below; the
+     * second is real and no amount of software should remove it.
+     *
+     * The chip's own AUTO_SR_EN is dropped for the duration: with it enabled the
+     * part applies its own SET/RESET around every conversion, so "a sample taken
+     * after SET" and "a sample taken after RESET" are not what they say they are
+     * and the split below measures nothing. Continuous conversion keeps running so
+     * the samples come from the same read path that produced the reading in the
+     * first place. */
+    reg_write(s_mag_dev, MMC_REG_CTR0, (uint8_t)(s_mag_ctr0 & ~MMC_CTR0_AUTO_SR));
+    vTaskDelay(pdMS_TO_TICKS(6));
+
+    int32_t m_set[3], m_rst[3];
+    esp_err_t e = ESP_OK;
+    e |= reg_write(s_mag_dev, MMC_REG_CTR0,
+                   (uint8_t)((s_mag_ctr0 & ~MMC_CTR0_AUTO_SR) | MMC_CTR0_SET));
+    vTaskDelay(pdMS_TO_TICKS(25));
+    e |= mag_sample_cont(m_set);
+    e |= reg_write(s_mag_dev, MMC_REG_CTR0,
+                   (uint8_t)((s_mag_ctr0 & ~MMC_CTR0_AUTO_SR) | MMC_CTR0_RESET));
+    vTaskDelay(pdMS_TO_TICKS(25));
+    e |= mag_sample_cont(m_rst);
+    /* Leave the part polarised in the SET state. After a RESET pulse the response
+     * is inverted until the next SET, and with the periodic SET suspended that
+     * inverted state is what the 100 Hz task would then read: a heading computed
+     * from it is 180 degrees wrong, silently. */
+    e |= reg_write(s_mag_dev, MMC_REG_CTR0,
+                   (uint8_t)((s_mag_ctr0 & ~MMC_CTR0_AUTO_SR) | MMC_CTR0_SET));
+    vTaskDelay(pdMS_TO_TICKS(25));
+    e |= reg_write(s_mag_dev, MMC_REG_CTR0, s_mag_ctr0);   /* AUTO_SR back on */
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "SET/RESET pair failed: %s", esp_err_to_name(e));
+        return ESP_FAIL;
+    }
+
+    for (int i = 0; i < 3; i++) {
+        s_bdiff[i] = 0.5f * (float)(m_set[i] - m_rst[i]) * MMC_LSB_UT;
+        s_bridge_off[i] = 0.5f * (float)(m_set[i] + m_rst[i]) * MMC_LSB_UT;
+    }
+    s_bridge_valid = true;
+    s_stat.bridge_valid = true;
+    for (int i = 0; i < 3; i++) {
+        s_stat.bdiff_uT[i] = s_bdiff[i];
+        s_stat.bridge_off_uT[i] = s_bridge_off[i];
+    }
+    const float mb = sqrtf(s_bdiff[0] * s_bdiff[0] + s_bdiff[1] * s_bdiff[1] +
+                           s_bdiff[2] * s_bdiff[2]);
+    const float mo = sqrtf(s_bridge_off[0] * s_bridge_off[0] +
+                           s_bridge_off[1] * s_bridge_off[1] +
+                           s_bridge_off[2] * s_bridge_off[2]);
+    ESP_LOGI(TAG, "SET/RESET pair: field %+.1f/%+.1f/%+.1f uT (|B|=%.1f),"
+                  " bridge offset %+.1f/%+.1f/%+.1f uT (|O|=%.1f)",
+             (double)s_bdiff[0], (double)s_bdiff[1], (double)s_bdiff[2], (double)mb,
+             (double)s_bridge_off[0], (double)s_bridge_off[1], (double)s_bridge_off[2],
+             (double)mo);
+    if (mo > 0.5f * mb) {
+        ESP_LOGW(TAG, "most of the measured field is the sensor's own bridge offset"
+                      " (|O|=%.1f uT) - subtracted from every reading from now on", (double)mo);
+    } else {
+        ESP_LOGI(TAG, "bridge offset is small: |B|=%.1f uT is a REAL field near the"
+                      " board (earth field here is ~45 uT) - look for a magnet, a"
+                      " plated header, a shield can or a steel screw, not for a scaling bug",
+                 (double)mb);
+    }
     s_stat.n_setreset++;
     return ESP_OK;
 }
@@ -560,9 +644,9 @@ esp_err_t hc_mag_read(float mag[3])
     const int32_t z = ((int32_t)(((uint32_t)b[4] << 8) | b[5]) << 2) + ((b[6] >> 2) & 3u) - (int32_t)MMC_MID;
     if (mag) {
         const float sc = (MMC_LSB_UT > 0.0f) ? MMC_LSB_UT : 1.0f;   /* counts or uT */
-        mag[0] = (float)x * sc;
-        mag[1] = (float)y * sc;
-        mag[2] = (float)z * sc;
+        mag[0] = (float)x * sc - (s_bridge_valid ? s_bridge_off[0] : 0.0f);
+        mag[1] = (float)y * sc - (s_bridge_valid ? s_bridge_off[1] : 0.0f);
+        mag[2] = (float)z * sc - (s_bridge_valid ? s_bridge_off[2] : 0.0f);
     }
     if (!isfinite(mag[0]) || !isfinite(mag[1]) || !isfinite(mag[2])) {
         s_stat.n_mag_read_err++;

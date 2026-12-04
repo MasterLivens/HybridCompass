@@ -842,8 +842,23 @@ bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_
     const int64_t now = esp_timer_get_time();
     s_pair.why = "no snapshot";
     if (!hc_gnss_snapshot(0, e1) || !hc_gnss_snapshot(1, e2)) {
-        s_pair.n_fail++;
+        /* Nothing to pair yet. Counted once rather than at the solver's 50 Hz: an
+         * absent snapshot is one condition, not fifty refusals a second. */
+        if (s_pair.n_ok + s_pair.n_fail == 0) {
+            s_pair.n_fail++;
+        }
         return false;
+    }
+    /* Count once per epoch, not once per solver iteration. task_solver runs at
+     * 50 Hz and the receivers deliver at 1 Hz, so an ungated counter grows fifty
+     * times faster than reality - 5455 "pairs" in 130 s of bench time, which made
+     * the refused/paired ratio useless exactly where it mattered. Same stamp_us on
+     * both sides means the same two blocks, so the answer is the same answer. */
+    static int64_t s_seen1, s_seen2;
+    const bool fresh = (e1->stamp_us != s_seen1) || (e2->stamp_us != s_seen2);
+    if (fresh) {
+        s_seen1 = e1->stamp_us;
+        s_seen2 = e2->stamp_us;
     }
     s_pair.t1 = e1->t_epoch;      s_pair.t2 = e2->t_epoch;
     s_pair.age1_ms = (int)((now - e1->stamp_us) / 1000);
@@ -853,13 +868,17 @@ bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_
 
     if (!e1->have_raw || !e2->have_raw) {
         s_pair.why = e1->have_raw ? "ant2 has no rawx" : "ant1 has no rawx";
-        s_pair.n_fail++;
+        if (fresh) {
+            s_pair.n_fail++;
+        }
         return false;
     }
     if ((now - e1->stamp_us) > (int64_t)age_tol_ms * 1000 ||
         (now - e2->stamp_us) > (int64_t)age_tol_ms * 1000) {
         s_pair.why = "stale epoch (SPEC 5.2 #2)";   /* never reuse stale observables */
-        s_pair.n_fail++;
+        if (fresh) {
+            s_pair.n_fail++;
+        }
         return false;
     }
     /* The decision itself is pure and host-tested (hc_timebase.c): both blocks
@@ -896,7 +915,9 @@ bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_
     s_pair.why        = tb.why;
 
     if (!ok) {
-        s_pair.n_fail++;
+        if (fresh) {
+            s_pair.n_fail++;
+        }
         return false;
     }
     if (dt_epoch) {
@@ -904,6 +925,8 @@ bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_
          * enters the double difference, not the counter mismatch. */
         *dt_epoch = tb.used_pps ? tb.dt_pps_ms / 1000.0 : tb.dt_epoch_s;
     }
-    s_pair.n_ok++;
+    if (fresh) {
+        s_pair.n_ok++;
+    }
     return true;
 }

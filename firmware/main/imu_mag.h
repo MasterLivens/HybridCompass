@@ -37,6 +37,13 @@ typedef struct {
     uint32_t n_setreset;
     float    mag_last[3];        /* last field read (uT, mid-scale removed) */
     float    mag_temp_c;         /* MMC5983MA on-chip temperature */
+    /* AMR bridge offset, measured by taking the field twice: once after a SET
+     * pulse and once after a RESET pulse. A real magnetic field reverses between
+     * the two, the bridge offset does not - so the sum/difference separates the
+     * sensor's own zero-field error from a field that is actually there. */
+    float    bridge_off_uT[3];   /* subtracted from every reading once valid  */
+    float    bdiff_uT[3];        /* (M_set - M_reset)/2: the field, no bridge  */
+    bool     bridge_valid;
 } hc_sensor_stat_t;
 
 /** Create the I2C0 master bus on GPIO4/GPIO5 (speed = CONFIG_HC_I2C_KHZ). */

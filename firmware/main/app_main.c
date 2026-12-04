@@ -389,7 +389,7 @@ static void print_status(void)
         hc_pair_diag_t pd;
         hc_gnss_pair_diag(&pd);
         ESP_LOGI(TAG, "PAIR: a1 t=%.3f ch=%d age=%d ms | a2 t=%.3f ch=%d age=%d ms"
-                      " | dt_epoch=%+.1f ms -> %s (%lu paired / %lu refused)",
+                      " | dt_epoch=%+.1f ms -> %s (%lu epoch pairs / %lu refused)",
                  pd.t1, pd.n_chan1, pd.age1_ms, pd.t2, pd.n_chan2, pd.age2_ms,
                  (double)(pd.dt_s * 1000.0), pd.why,
                  (unsigned long)pd.n_ok, (unsigned long)pd.n_fail);
@@ -445,6 +445,17 @@ static void print_status(void)
              (double)s->mag_temp_c,
              (unsigned long)s->n_setreset,
              (unsigned long)s->n_imu_read_err, (unsigned long)s->n_mag_read_err);
+    /* SET/RESET split: `field` is what survived a bridge reversal, `bridge` is what
+     * did not. If `bridge` is the big one, the reading was the sensor's own error
+     * and subtracting it is legitimate. If `field` is the big one, 150 uT is really
+     * sitting next to the chip and calibration must not be used to hide it. */
+    if (s->bridge_valid) {
+        ESP_LOGI(TAG, "MAG SET/RESET: field %+.1f/%+.1f/%+.1f uT | bridge offset"
+                      " %+.1f/%+.1f/%+.1f uT",
+                 (double)s->bdiff_uT[0], (double)s->bdiff_uT[1], (double)s->bdiff_uT[2],
+                 (double)s->bridge_off_uT[0], (double)s->bridge_off_uT[1],
+                 (double)s->bridge_off_uT[2]);
+    }
     /* What the magnetometer itself thinks, independent of whether the safety
      * gates accept it. Uncalibrated or disturbed readings are printed anyway -
      * labelled, never published. */

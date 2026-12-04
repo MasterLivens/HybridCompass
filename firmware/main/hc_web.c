@@ -90,7 +90,7 @@ static const char PAGE[] =
     "document.getElementById('raw').innerHTML=row(['GNSS carrier phase',f(d.gnsshd,2)+'&#176; true','state',d.fix?'<span class=ok>FIXED</span>':'<span class=bad>float, no fix</span>','pitch',f(d.gnsspt,2)+'&#176;'])"
     "+row(['  search rms',f(d.rms,4)+' cyc','2nd best',f(d.gnss2rms,4)+' cyc','separated by',f(d.gnss2sep,0)+'&#176;'])"
     "+row(['  last accepted AR fix',f(d.gnssar,2)+'&#176;','sample age',d.gnssage+' ms','sats used',d.nsat])"
-    "+row(['  pairing',d.pairwhy,'epoch offset [ms]',f(d.pairdt,1),'channels a1/a2',(d.pairch||[]).join(' / '),'paired/refused',(d.paircnt||[]).join(' / ')])"
+    "+row(['  pairing',d.pairwhy,'epoch offset [ms]',f(d.pairdt,1),'channels a1/a2',(d.pairch||[]).join(' / '),'epoch pairs/refused',(d.paircnt||[]).join(' / ')])"
     "+row(['  NAV time of the two receivers differs by',f(d.itowdiff,3)+' s','rawx epochs differ by',f(d.pairdt,1)+' ms','if NAV agrees but rawx does not, the fix is the 1PPS wires','',''])"
     "+row(['  pairing key',d.pairkey,'1PPS edge offset [ms]',f(d.pairpps,3),'1PPS second diff',(d.pairedge===undefined?'':d.pairedge)])"
     "+row(['  a1 epoch base follows its 1PPS',(d.pairlock||[])[0]?'yes':'NO','a2',(d.pairlock||[])[1]?'yes':'NO','ok/bad checks a1',(d.pairlok||[]).join('/')+' ok, '+(d.pairlbad||[]).join('/')+' bad','residual a1/a2 [ms]',(d.pairresid||[]).map(function(v){return f(v,1)}).join(' / ')])"
