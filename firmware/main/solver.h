@@ -86,8 +86,11 @@ void hc_solver_imu(const float acc[3], const float gyro[3], float dt, int64_t no
 /** Tilt-compensated magnetic heading measurement (may be rejected). */
 void hc_solver_mag(const float mag[3], int64_t now_us);
 
-/** 1 Hz: full baseline solve on a paired epoch set. */
+/** 1 Hz: full baseline solve on a paired epoch set (RAW_SOLVER backend). */
 void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch);
+
+/** External RTK heading input (e.g. Quectel LC29H(EA) $PQTMTAR / $xxHDT). */
+void hc_solver_ext_heading(const hc_ext_heading_t *h);
 
 /** Thread-safe copy of the published solution. */
 hc_nav_t hc_solver_nav(void);

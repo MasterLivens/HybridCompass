@@ -101,6 +101,26 @@ typedef struct {
     uint32_t seq;
 } hc_nav_t;
 
+/**
+ * External dual-antenna heading measurement from an RTK-capable GNSS module
+ * (e.g. Quectel LC29H(EA) Moving-Base/Rover via $PQTMTAR or $xxHDT).
+ * Fed into hc_solver_ext_heading() when CONFIG_HC_GNSS_BACKEND_LC29HEA=y.
+ */
+typedef struct {
+    bool    valid;            /* sentence parsed and heading finite            */
+    bool    fixed;            /* meets fixed-heading quality gate (e.g. Q==4)  */
+    uint8_t quality;          /* $PQTMTAR quality (0..5) or 4 for $xxHDT       */
+    uint8_t used_sv;          /* satellites used in heading solution           */
+    float   heading_deg;      /* 0..360 deg true north (raw from receiver)     */
+    float   pitch_deg;        /* deg, NAN if unavailable (e.g. HDT-only)       */
+    float   roll_deg;         /* deg, NAN if unavailable                       */
+    float   baseline_m;       /* measured baseline length in m, NAN if unknown */
+    float   acc_heading_deg;  /* 1-sigma heading accuracy, deg (NAN=unknown)   */
+    float   acc_pitch_deg;    /* 1-sigma pitch accuracy, deg (NAN=unknown)     */
+    int64_t stamp_us;         /* esp_timer_get_time() when received            */
+    bool    from_tar;         /* true = $PQTMTAR, false = $xxHDT               */
+} hc_ext_heading_t;
+
 /** Bounded string copy. Always NUL-terminates. snprintf(dst, cap, "%s")
  *  of a longer field into a shorter one is a warning (-Wformat-truncation)
  *  and a truncated SSID or passphrase is a field-service bug, so the copy is

@@ -27,10 +27,12 @@ static double urand(void)          /* uniform [-1,1] */
 /* independent copy of the model, to generate ground truth */
 static void model_baseline(double h_deg, double p_deg, double r_deg, double *bx, double *by, double *bz)
 {
-    const double h = h_deg * HC_DEG2RAD, p = p_deg * HC_DEG2RAD, r = r_deg * HC_DEG2RAD;
-    *bx = sin(h) * cos(p) + cos(h) * sin(p) * sin(r);
-    *by = cos(h) * cos(p) - sin(h) * sin(p) * sin(r);
-    *bz = sin(p) * cos(r);
+    /* Codex review 2026-12-05: spherical ENU direction of the body X axis. */
+    const double h = h_deg * HC_DEG2RAD, p = p_deg * HC_DEG2RAD;
+    (void)r_deg;
+    *bx = sin(h) * cos(p);
+    *by = cos(h) * cos(p);
+    *bz = sin(p);
 }
 
 static void build_epochs(double heading_deg, double pitch_deg, double noise_cyc,
@@ -468,7 +470,7 @@ int main(void)
     printf("with healthy IMU+fix: valid=%d src=%d hdg=%.2f hdg_mag=%.2f", n1.valid, (int)n1.src,
            (double)n1.heading_true_deg, (double)n1.heading_mag_deg); puts("");
     CHECK(n1.valid);
-    CHECK(!isnan(n1.heading_mag_deg));
+    CHECK(isnan(n1.heading_mag_deg)); /* Codex review 2026-12-04: variation is unknown. */
     acc[0] = NAN;
     g_now += 20000;
     hc_solver_imu(acc, gyr, 0.01f, g_now);
@@ -483,6 +485,128 @@ int main(void)
      * as "magnetic heading" is a number nothing measured. */
     CHECK(isnan(n2.heading_true_deg));
     CHECK(isnan(n2.heading_mag_deg));
+
+    /* Codex review 2026-12-04: regression tests for validity and hold expiry. */
+    hc_solver_init();
+    CHECK(hc_solver_diag().gnss_age_ms == -1);
+    for (int k = 0; k < 2; k++) {
+        hc_epoch_t e1, e2;
+        build_epochs(60, 0, 0.001, 12, &e1, &e2);
+        feed_multi(&e1, &e2, 100000000LL + k * 1000000LL);
+    }
+    CHECK(hc_solver_nav().gnss_fix);
+    for (int k = 1; k <= 62; k++) {
+        hc_epoch_t e1, e2;
+        /* Alternate plausible but unconfirmed solutions; neither renews hold. */
+        build_epochs(k % 2 ? 160 : 260, 0, 0.001, 12, &e1, &e2);
+        feed_multi(&e1, &e2, 101000000LL + k * 1000000LL);
+        CHECK(!hc_solver_nav().gnss_fix);
+    }
+    CHECK(!hc_solver_nav().valid);
+    CHECK(isnan(hc_solver_nav().heading_true_deg));
+    for (int axis = 0; axis < 6; axis++) {
+        float a[3] = {0, 0, 9.81f}, g[3] = {0, 0, 0};
+        hc_epoch_t e1, e2;
+        hc_solver_init();
+        for (int k = 0; k < 2; k++) {
+            build_epochs(60, 0, 0.001, 12, &e1, &e2);
+            feed_multi(&e1, &e2, g_now + 1000000);
+        }
+        CHECK(hc_solver_nav().valid);
+        if (axis < 3) a[axis] = NAN; else g[axis - 3] = NAN;
+        g_now += 10000;
+        hc_solver_imu(a, g, 0.01f, g_now);
+        CHECK(!hc_solver_nav().valid);
+    }
+    /* Calibrated magnetic heading remains usable without inventing true north. */
+    hc_solver_init();
+    g_cfg.mag_calibrated = true;
+    g_cfg.declination_set = false;
+    g_cfg.mag_yaw_deg = 0;
+    g_cfg.mount_roll_deg = g_cfg.mount_pitch_deg = 0;
+    float ma[3] = {45, 0, 0}, aa[3] = {0, 0, 9.81f}, gg[3] = {0};
+    hc_solver_imu(aa, gg, 0.01f, ++g_now);
+    hc_solver_mag(ma, g_now);
+    CHECK(hc_solver_nav().mag_valid);
+    CHECK(!hc_solver_nav().valid);
+    CHECK(isnan(hc_solver_nav().heading_true_deg));
+    CHECK(fabsf(hc_solver_nav().heading_mag_deg) < 0.01f);
+    /* Codex review 2026-12-05: a pitched fore-aft baseline is independent
+     * of board roll. Observations come from the zero-roll reference fixture. */
+    for (int roll = -60; roll <= 60; roll += 60) {
+        hc_solver_init();
+        g_cfg.mag_calibrated = false;
+        g_cfg.mount_roll_deg = (float)roll;
+        g_cfg.mount_pitch_deg = 0;
+        g_cfg.baseline_m = 0.73f;
+        for (int k = 0; k < 2; k++) {
+            hc_epoch_t e1, e2;
+            build_epochs(123, 10, 0.0001, 12, &e1, &e2);
+            feed_multi(&e1, &e2, g_now + 1000000);
+        }
+        hc_solver_diag_t d = hc_solver_diag();
+        printf("Codex roll=%d truth=123/10 solved=%.2f/%.2f fix=%d\n",
+               roll, d.best_heading_deg, d.best_pitch_deg, d.fix);
+        CHECK(d.fix);
+        CHECK(ang_err(d.best_heading_deg, 123) < 0.5);
+        CHECK(fabsf(d.best_pitch_deg - 10) < 0.5);
+    }
+    /* Codex review 2026-12-05: observations outside the IMU search window
+     * must never drag the moving refinement centre past that window. */
+    for (int pitch = -25; pitch <= 25; pitch += 50) {
+        for (int heading = 0; heading < 360; heading += 30) {
+            hc_solver_init();
+            g_cfg.mount_roll_deg = g_cfg.mount_pitch_deg = 0;
+            hc_epoch_t e1, e2;
+            build_epochs(heading, pitch, 0.0001, 12, &e1, &e2);
+            feed_multi(&e1, &e2, g_now + 1000000);
+            hc_solver_diag_t d = hc_solver_diag();
+            CHECK(isfinite(d.best_pitch_deg));
+            CHECK(fabsf(d.best_pitch_deg) <= 15.001f);
+        }
+    }
+
+    /* 11. External RTK heading path (LC29H(EA) $PQTMTAR / $xxHDT) */
+    {
+        printf("ext:    LC29H external heading (float suppressed, fixed fused, offset applied)\n");
+        hc_solver_init();
+        g_cfg.heading_offset_deg = 5.0f;
+        g_cfg.declination_deg    = -3.0f;
+        g_cfg.declination_set    = true;
+        g_now = 10000000;
+        const float acc[3] = { 0.0f, 0.0f, 9.81f };
+        const float gyr[3] = { 0.0f, 0.0f, 0.0f };
+        hc_solver_imu(acc, gyr, 0.01f, g_now);
+
+        /* Float heading (quality=5, fixed=false) must NOT publish heading */
+        hc_ext_heading_t h = {
+            .valid = true, .fixed = false, .quality = 5, .used_sv = 16,
+            .heading_deg = 210.0f, .pitch_deg = 1.2f, .roll_deg = NAN,
+            .baseline_m = 0.73f, .acc_heading_deg = 2.0f, .acc_pitch_deg = 1.0f,
+            .stamp_us = g_now, .from_tar = true,
+        };
+        hc_solver_ext_heading(&h);
+        hc_nav_t nav = hc_solver_nav();
+        hc_solver_diag_t d = hc_solver_diag();
+        CHECK(!nav.valid && !nav.gnss_fix && nav.src == HC_SRC_NONE);
+        CHECK(!isfinite(nav.heading_true_deg));
+        CHECK(isfinite(d.best_heading_deg) && fabsf(d.best_heading_deg - 210.0f) < 0.01f);
+
+        /* Fixed heading (quality=4, fixed=true) must publish heading + offset */
+        g_now += 1000000;
+        hc_solver_imu(acc, gyr, 0.01f, g_now);
+        h.fixed = true;
+        h.quality = 4;
+        h.acc_heading_deg = 0.15f;
+        h.stamp_us = g_now;
+        hc_solver_ext_heading(&h);
+        nav = hc_solver_nav();
+        d = hc_solver_diag();
+        CHECK(nav.valid && nav.gnss_fix && nav.src == HC_SRC_GNSS);
+        CHECK(fabsf(hc_ang_diff_deg(nav.heading_true_deg, 215.0f)) < 0.2f);
+        CHECK(isfinite(d.accepted_fix_deg) && fabsf(d.accepted_fix_deg - 210.0f) < 0.01f);
+        g_cfg.heading_offset_deg = 0.0f;
+    }
 
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;

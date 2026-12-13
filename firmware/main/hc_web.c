@@ -322,7 +322,7 @@ static esp_err_t handler_status_json(httpd_req_t *req)
      * hc_epoch_t is ~5 kB and must not sit on the httpd task stack. */
     static hc_epoch_t ep;
     jb(&b, ",\"svs\":[");
-    if (hc_gnss_snapshot(0, &ep)) {
+    if ((hc_gnss_snapshot(0, &ep) && ep.ngeo > 0) || hc_gnss_snapshot(1, &ep)) {
         for (int i = 0; i < ep.ngeo; i++) {
             int snr = 0, lock = 0;
             unsigned sig = 0;

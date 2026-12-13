@@ -286,6 +286,12 @@ bool hd_parse_rawx(const hd_msg_t *m, double *t_epoch, double *t_rx,
         /* Records shorter than 48 B cannot hold the two doubles; parse only the
          * fields that exist and leave the rest at zero. */
         const uint8_t *r = &m->pay[lay.hdr + i * lay.stride];
+        /* Codex 2026-12-05: the layout fit tolerates some junk. Keep those
+         * slots unidentifiable and unlocked even when their SNR byte is high. */
+        if (!rawx_rec_ok(r, lay.stride)) {
+            memset(&recs[i], 0, sizeof recs[i]);
+            continue;
+        }
         recs[i].sv        = ld_u16(&r[0]);
         recs[i].sig       = ld_u16(&r[2]);
         recs[i].code_frac = ld_f32(&r[8]);

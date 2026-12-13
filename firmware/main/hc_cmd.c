@@ -36,6 +36,7 @@
 #include "hc_board.h"
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_capture.h" /* Codex 2026-12-05 */
 #include "hc_pps.h"
 #include "hc_types.h"
 #include "imu_mag.h"
@@ -61,6 +62,8 @@ typedef struct {
     bool   trunc;
 } out_t;
 
+/* Codex review 2026-12-05: check every diagnostic format at compile time. */
+static void app(out_t *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void app(out_t *o, const char *fmt, ...)
 {
     va_list ap;
@@ -343,6 +346,7 @@ static void cmd_imu(out_t *o)
         (double)(n.rot_rads * HC_RAD2DEG));
     app(o, "IMU mag uT: %+.2f %+.2f %+.2f (raw compass %.2f deg)  die temp %.1f C  set/reset %lu\r\n",
         (double)s->mag_last[0], (double)s->mag_last[1], (double)s->mag_last[2],
+        (double)hc_solver_diag().mag_heading_raw_deg, /* Codex review 2026-12-05: missing vararg */
         (double)s->mag_temp_c, (unsigned long)s->n_setreset);
     app(o, "IMU read errors: imu=%lu mag=%lu\r\n",
         (unsigned long)s->n_imu_read_err, (unsigned long)s->n_mag_read_err);
@@ -740,6 +744,7 @@ static void cmd_help(out_t *o)
            "  IP                               (address / mask / gw / MAC / RSSI)\r\n"
            "  HDSEND [ANT=1|2|ALL] CLS=hh ID=hh [PAY=hexhex]   raw protocol frame + ACK\r\n"
            "  HDSEND LIST                      (known class/id and what to try)\r\n"
+           "  RAWLOG ON|OFF|READ|STATUS               (Codex raw UART capture)\r\n"
            "  LOG LEVEL=<none|error|warn|info|debug|verbose>\r\n");
 }
 
@@ -929,6 +934,9 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
     } else if ((rest = word(s, "IP"))) {
         (void)rest;
         cmd_ip(&o);
+    } else if ((rest = word(s, "RAWLOG"))) {
+        /* Codex 2026-12-05: bounded polling, disabled after reboot/inactivity. */
+        return hc_capture_command(rest, out, cap);
     } else if ((rest = word(s, "HDSEND"))) {
         cmd_hdsend(&o, rest);
     } else if ((rest = word(s, "NET"))) {
@@ -1267,7 +1275,7 @@ bool hc_cmd_looks_like_command(const char *line)
     static const char *verbs[] = {
         "HELP", "ID", "STAT", "STATUS", "CFG", "GETCFG", "SET", "GET", "SV", "SAT",
         "IMU", "SENS", "NET", "CAL", "REINIT", "TLM", "TELEM", "WIFI", "LAN", "IP",
-        "HDSEND", "SAVE", "LOG",
+        "HDSEND", "SAVE", "LOG", "RAWLOG", /* Codex 2026-12-05 */
         "REBOOT", "FACTORYRESET", "RESET",
     };
     if (!line) {

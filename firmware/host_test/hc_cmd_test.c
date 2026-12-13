@@ -96,6 +96,8 @@ int main(void)
     CHECK(has("SV"));
     run("IMU");
     CHECK(has("roll") || has("ROLL"));
+    /* Codex review 2026-12-05: missing printf argument corrupted telemetry. */
+    CHECK(has("raw compass 283.76 deg") && has("die temp 31.4 C"));
     run("SENS");
     CHECK(has("ISM330DHCX"));
     run("NET");

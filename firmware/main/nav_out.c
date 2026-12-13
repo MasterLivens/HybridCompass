@@ -144,12 +144,12 @@ void hc_n2k_tick(const hc_nav_t *nav, bool send_attitude)
     const uint8_t sid = ++s_sid;
 
     /* ---- PGN 127250 Vessel Heading ------------------------------------- */
-    if (nav->valid) {
+    if (nav->valid || nav->mag_valid) { /* Codex review 2026-12-04: magnetic-only operation. */
         uint8_t d[8];
         d[0] = sid;
-        const bool use_true = (nav->src == HC_SRC_GNSS) ||
+        const bool use_true = nav->valid && ((nav->src == HC_SRC_GNSS) ||
                               (nav->src == HC_SRC_EKF)  ||
-                              (nav->src == HC_SRC_MAG && nav->declination_set);
+                              (nav->src == HC_SRC_MAG && nav->declination_set));
         const float ang = (use_true ? nav->heading_true_deg : nav->heading_mag_deg)
                           * HC_DEG2RAD;
         if (isfinite(ang)) {
@@ -178,7 +178,8 @@ void hc_n2k_tick(const hc_nav_t *nav, bool send_attitude)
     if (send_attitude && nav->valid && isfinite(nav->heading_true_deg)) {
         uint8_t d[8];
         d[0] = sid;
-        put_le16(&d[1], (uint16_t)(int16_t)lroundf(nav->heading_true_deg * HC_DEG2RAD / ANGLE_RES));
+        /* Codex review 2026-12-04: yaw uses signed radians, not 0..2*pi. */
+        put_le16(&d[1], (uint16_t)(int16_t)lroundf(hc_wrap180f(nav->heading_true_deg) * HC_DEG2RAD / ANGLE_RES));
         put_le16(&d[3], (uint16_t)(int16_t)lroundf(nav->pitch_deg * HC_DEG2RAD / ANGLE_RES));
         put_le16(&d[5], (uint16_t)(int16_t)lroundf(nav->roll_deg * HC_DEG2RAD / ANGLE_RES));
         d[7] = 0xFF;
@@ -361,14 +362,14 @@ void hc_nmea0183_tick(const hc_nav_t *nav)
 
     /* Magnetic heading is always legal when the magnetometer chain is good,
      * and MUST be used when no variation is configured. */
-    if (nav->valid && isfinite(nav->heading_mag_deg)) {
+    if ((nav->valid || nav->mag_valid) && isfinite(nav->heading_mag_deg)) { /* Codex review 2026-12-04 */
         snprintf(body, sizeof body, "HEHDM,%.1f,M", (double)nav->heading_mag_deg);
         nmea_emit(body);
     }
 
     if (nav->valid && isfinite(nav->rot_rads)) {
         snprintf(body, sizeof body, "HEROT,%.2f,A",
-                 (double)(nav->rot_rads * HC_RAD2DEG));
+                 (double)(nav->rot_rads * HC_RAD2DEG * 60.0f)); /* Codex review 2026-12-04: degrees/minute. */
         nmea_emit(body);
     }
 

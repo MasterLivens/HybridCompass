@@ -32,6 +32,7 @@
 #include "hc_bsp.h"
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_capture.h" /* Codex 2026-12-05 */
 #include "hc_pps.h"
 #include "hc_types.h"
 #include "hd_proto.h"
@@ -39,6 +40,9 @@
 #include "hc_web.h"
 #include "hc_wifi.h"
 #include "imu_mag.h"
+#if CONFIG_HC_GNSS_BACKEND_LC29HEA
+#include "lc29h_rx.h"
+#endif
 #include "nav_out.h"
 #include "solver.h"
 
@@ -134,6 +138,23 @@ static void task_sensors(void *arg)
 static void task_solver(void *arg)
 {
     (void)arg;
+#if CONFIG_HC_GNSS_BACKEND_LC29HEA
+    int64_t solved_stamp_us = 0;
+
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        hc_ext_heading_t h;
+        int ant = -1;
+        if (!hc_lc29h_heading(&h, &ant, HC_GNSS_MAX_AGE_MS)) {
+            continue;
+        }
+        if (h.stamp_us == solved_stamp_us) {
+            continue;                      /* already processed this sentence */
+        }
+        solved_stamp_us = h.stamp_us;
+        hc_solver_ext_heading(&h);
+    }
+#else
     double solved_t = -1.0;
 
     for (;;) {
@@ -152,6 +173,7 @@ static void task_solver(void *arg)
         solved_t = e1.t_epoch;
         hc_solver_gnss(&e1, &e2, (float)dt);
     }
+#endif
 }
 
 /* ------------------------------------------------------ output + status (core 0) */
@@ -192,9 +214,10 @@ static void task_navout(void *arg)
          * position sentence - a stale coordinate is worse than none. */
         if ((tick % CONFIG_HC_HDT_RATE_HZ) == 0) {
             char gga[HC_MAX_SENT_LEN];
-            if (hc_gnss_last_gga(0, gga, sizeof gga)) {
-                hc_nmea0183_set_gga(gga);
-            } else if (hc_gnss_gga(0, gga, sizeof gga)) {
+            if (hc_gnss_last_gga(0, gga, sizeof gga) ||
+                hc_gnss_gga(0, gga, sizeof gga) ||
+                hc_gnss_last_gga(1, gga, sizeof gga) ||
+                hc_gnss_gga(1, gga, sizeof gga)) {
                 hc_nmea0183_set_gga(gga);
             } else {
                 hc_nmea0183_set_gga(NULL);
@@ -242,8 +265,18 @@ static void task_cmd_console(void *arg)
         if (c == '\r' || c == '\n') {
             line[n] = '\0';
             if (n > 0) {
-                const int w = hc_cmd_exec(line, rep, sizeof rep);
-                fwrite(rep, 1, (size_t)w, stdout);
+                /* Codex 2026-12-05: drain up to one queue per USB request.
+                 * The console emits a single prompt after the whole batch. */
+                if (!strcmp(line, "RAWLOG BATCH")) {
+                    for (int i = 0; i < 32; i++) {
+                        const int w = hc_capture_command("READ", rep, sizeof rep);
+                        fwrite(rep, 1, (size_t)w, stdout);
+                        if (strncmp(rep, "RAW1 ", 5) != 0) { break; }
+                    }
+                } else {
+                    const int w = hc_cmd_exec(line, rep, sizeof rep);
+                    fwrite(rep, 1, (size_t)w, stdout);
+                }
             }
             n = 0;
             fputs("\r\nHC> ", stdout);
@@ -383,6 +416,26 @@ static void print_status(void)
             }
         }
     }
+#if CONFIG_HC_GNSS_BACKEND_LC29HEA
+    {
+        hc_ext_heading_t h;
+        int ant = -1;
+        if (hc_lc29h_heading(&h, &ant, 5000)) {
+            const int age_ms = (int)((esp_timer_get_time() - h.stamp_us) / 1000LL);
+            ESP_LOGI(TAG, "LC29H: ant%d %s qual=%u -> %s | hdg=%.2f deg pitch=%.2f deg "
+                          "bl=%.3f m acc=%.2f deg sv=%u (%d ms ago)",
+                     ant + 1, h.from_tar ? "$PQTMTAR" : "$xxHDT",
+                     (unsigned)h.quality, h.fixed ? "FIX" : "float/unfixed",
+                     (double)h.heading_deg, (double)h.pitch_deg,
+                     (double)h.baseline_m, (double)h.acc_heading_deg,
+                     (unsigned)h.used_sv, age_ms);
+        } else {
+            ESP_LOGI(TAG, "LC29H: waiting for $PQTMTAR / $xxHDT (a1 nmea=%u ckerr=%u | a2 nmea=%u ckerr=%u)",
+                     (unsigned)g_gnss[0].n_nmea, (unsigned)g_gnss[0].n_ckerr,
+                     (unsigned)g_gnss[1].n_nmea, (unsigned)g_gnss[1].n_ckerr);
+        }
+    }
+#else
     {   /* Which gate stopped the solve, printed before the solve result: a NaN
          * heading is only interpretable if you know whether the two receivers
          * ever produced a common epoch to difference. */
@@ -408,7 +461,7 @@ static void print_status(void)
                  pd.lock1 ? "follows 1PPS" : "NOT locked",
                  (unsigned long)pd.lock_ok1, (unsigned long)pd.lock_bad1,
                  (double)pd.resid1_ms,
-                 pd.lock1 ? "follows 1PPS" : "NOT locked",
+                 pd.lock2 ? "follows 1PPS" : "NOT locked",
                  (unsigned long)pd.lock_ok2, (unsigned long)pd.lock_bad2,
                  (double)pd.resid2_ms);
     }
@@ -423,6 +476,7 @@ static void print_status(void)
              d.n_inlier, d.n_outlier, (double)d.worst_res_cycles);
     ESP_LOGI(TAG, "DD noise sigma = %.4f cycle (zero-baseline target < 0.020) over %lu samples",
              (double)d.dd_sigma_cycles, (unsigned long)d.dd_sigma_n);
+#endif
     ESP_LOGI(TAG, "NAV: hdg_true=%7.2f hdg_mag=%7.2f rot=%+.3f deg/s roll=%+.1f pitch=%+.1f src=%s%s%s",
              (double)n.heading_true_deg, (double)n.heading_mag_deg,
              (double)(n.rot_rads * HC_RAD2DEG), (double)n.roll_deg, (double)n.pitch_deg,
@@ -609,6 +663,8 @@ void app_main(void)
 
     /* ---------------- solvers + receivers ---------------- */
     hc_solver_init();
+    /* Codex 2026-12-05: optional diagnostic failure must not halt navigation. */
+    if (hc_capture_init() != ESP_OK) { ESP_LOGW(TAG, "raw capture unavailable"); }
     ESP_ERROR_CHECK(hc_gnss_start(0));
     ESP_ERROR_CHECK(hc_gnss_start(1));
 

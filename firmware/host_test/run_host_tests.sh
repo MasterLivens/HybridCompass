@@ -9,6 +9,15 @@ CC=${CC:-gcc}
 here=$(cd "$(dirname "$0")" && pwd)
 main="$here/../main"
 mkdir -p "$here/build"
+# Codex 2026-12-05: capture must expose loss and never consume truncated replies.
+"$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
+    "$here/raw_capture_test.c" "$main/hc_capture.c" -o "$here/build/raw_capture_test"
+"$here/build/raw_capture_test"
+# Codex review 2026-12-04: link only exercised IO paths with captured transports.
+"$CC" -std=gnu11 -Wall -Wextra -ffunction-sections -fdata-sections \
+    -I "$here/esp_stub" -I "$main" "$here/nav_out_test.c" \
+    -Wl,--gc-sections -o "$here/build/nav_out_test"
+"$here/build/nav_out_test"
 
 # ---- 0. source hygiene ------------------------------------------------------
 # A raw CR or NUL byte inside a source file is never intentional: it is what a
@@ -25,6 +34,12 @@ fi
 "$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
       -o "$here/build/hd_proto_test" "$here/hd_proto_test.c" "$main/hd_proto.c"
 "$here/build/hd_proto_test"
+echo
+
+# ---- 1b. LC29H(EA) NMEA/PQTM/PAIR protocol layer ----------------------------
+"$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
+      -o "$here/build/lc29h_proto_test" "$here/lc29h_proto_test.c" "$main/lc29h_proto.c"
+"$here/build/lc29h_proto_test"
 echo
 
 # ---- 2. carrier-phase solver -----------------------------------------------
@@ -54,7 +69,8 @@ echo
 "$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
       -o "$here/build/hc_cmd_test" "$here/hc_cmd_test.c" "$here/cmd_stubs.c" \
       "$main/hc_cmd.c" "$main/hc_cfg.c"
-"$here/build/hc_cmd_test" 2>/dev/null | grep -v '^I (\|^W (\|^E (' || true
+# Codex review 2026-12-04: preserve the test exit code; filtering hid failures.
+"$here/build/hc_cmd_test"
 
 # The same interpreter, driven from the PC. Built here so it cannot rot, and it
 # answers grammar questions in a millisecond instead of over a radio link:
@@ -62,8 +78,7 @@ echo
 "$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
       -o "$here/build/cmd_eval" "$here/cmd_eval.c" "$here/cmd_stubs.c" \
       "$main/hc_cmd.c" "$main/hc_cfg.c"
-"$here/build/cmd_eval" "SET UDPR=7" "GET UDPR" "WIFI MODE=AP APSSID=bench APPASS=bench1234 ON" \
-    2>/dev/null | grep -v '^I (\|^W (\|^E (' || true
+"$here/build/cmd_eval" "SET UDPR=7" "GET UDPR" "WIFI MODE=AP APSSID=bench APPASS=bench1234 ON"
 
 # ---- 5. PC-side receiver must agree with the firmware's builder -------------
 # main/hc_tlm.c (C, on the device) and udp_tool.py (the operator's console) are
@@ -97,8 +112,8 @@ fi
 if [ "${SKIP_SYNTAX:-0}" = 0 ]; then
     echo
     fails=0
-    srcs="app_main gnss_rx hc_bsp hc_cfg hc_pps hd_proto imu_mag nav_out solver \
-             hc_cmd hc_tlm hc_udp hc_web hc_wifi hc_timebase"
+    srcs="app_main gnss_rx lc29h_proto lc29h_rx hc_bsp hc_cfg hc_pps hd_proto imu_mag nav_out solver \
+             hc_cmd hc_tlm hc_udp hc_web hc_wifi hc_timebase hc_capture"
     for f in $srcs; do
         if ! "$CC" -std=gnu11 -Wall -Wextra -Wno-unused-function \
                   -I "$here/esp_stub" -I "$main" -fsyntax-only "$main/$f.c" 2>"$here/build/syntax_$f.log"; then
@@ -138,6 +153,30 @@ if [ "${SKIP_SYNTAX:-0}" = 0 ]; then
         echo "same sources with CONFIG_HC_ENABLE_WIFI=n: clean"
     else
         echo "no-Wi-Fi syntax sweep: $fails file(s) failed"
+        exit 1
+    fi
+
+    # ... and syntax sweep with CONFIG_HC_GNSS_BACKEND_RAW_SOLVER=1 so the
+    # preserved TAU1201/HD8040D raw carrier-phase backend never silently rots.
+    rawstub="$here/build/stub_raw_solver"
+    mkdir -p "$rawstub"
+    cp -r "$here/esp_stub/." "$rawstub/"
+    sed -e 's/#define CONFIG_HC_GNSS_BACKEND_LC29HEA 1/#define CONFIG_HC_GNSS_BACKEND_LC29HEA 0/' \
+        -e 's/#define CONFIG_HC_GNSS_BACKEND_RAW_SOLVER 0/#define CONFIG_HC_GNSS_BACKEND_RAW_SOLVER 1/' \
+        "$here/esp_stub/sdkconfig.h" > "$rawstub/sdkconfig.h"
+    fails=0
+    for f in app_main gnss_rx hc_timebase solver hc_web hc_cmd; do
+        if ! "$CC" -std=gnu11 -Wall -Wextra -Wno-unused-function \
+                  -I "$rawstub" -I "$main" -fsyntax-only "$main/$f.c" 2>"$here/build/raw_$f.log"; then
+            echo "SYNTAX FAIL (CONFIG_HC_GNSS_BACKEND_RAW_SOLVER=y): $f.c"
+            sed -n '1,12p' "$here/build/raw_$f.log"
+            fails=$((fails + 1))
+        fi
+    done
+    if [ "$fails" = 0 ]; then
+        echo "same sources with CONFIG_HC_GNSS_BACKEND_RAW_SOLVER=y: clean"
+    else
+        echo "raw-solver syntax sweep: $fails file(s) failed"
         exit 1
     fi
 fi

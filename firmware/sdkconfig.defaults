@@ -71,6 +71,18 @@ CONFIG_ESP_WIFI_ENABLED=n
 # ---------------- mbedTLS / HTTPS not needed yet ----------------
 CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
 
+# ---- GNSS backend: Quectel LC29H(EA) Moving-Base/Rover ----
+# To switch back to dual TAU1201/HD8040D self-computed carrier-phase solver:
+#   CONFIG_HC_GNSS_BACKEND_LC29HEA=n
+#   CONFIG_HC_GNSS_BACKEND_RAW_SOLVER=y
+#   CONFIG_HC_GNSS_BAUD=115200
+CONFIG_HC_GNSS_BACKEND_LC29HEA=y
+# 115200 = LC29H factory default. Only raise it after the module side was
+# deliberately reconfigured and SAVED (power cycle restores 115200 otherwise).
+CONFIG_HC_GNSS_BAUD=115200
+CONFIG_HC_LC29H_AUTO_CONFIG=y
+CONFIG_HC_LC29H_TAR_MIN_QUALITY=4
+
 # ---- bench / dev-board stage (no PCBA soldered, module has no RESET pin) ----
 # SparkFun 9DoF (ISM330DHCX @0x6B + MMC5983MA @0x30): VDD/GND/SDA/SCL only.
 CONFIG_HC_SENS_RST_GPIO=-1

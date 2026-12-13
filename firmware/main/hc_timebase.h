@@ -11,18 +11,22 @@
  * receiver clock states.  So the pairing key is the 1PPS edge each module stamps
  * its own output to, captured locally (GPIO11 / GPIO14, hc_pps.c).
  *
- * Two checks make that legitimate:
+ * Codex review 2026-12-05: these are transport consistency checks, NOT proof
+ * of the carrier measurement instant. gnss_rx associates a received block with
+ * the most recent PPS; an unknown fixed measurement/output delay can still
+ * differ between receivers. The raw-message time semantics remain unverified.
+ * The following checks are necessary but not sufficient:
  *  1) the two blocks must be attached to the SAME 1PPS edge (whole-second match,
  *     and the edges themselves within HC_TB_PPS_PAIR_TOL_MS);
  *  2) each receiver's rawx epoch must advance by exactly one second per one of
  *     its own 1PPS edges (hc_tb_note_block()).  Without that, "same second" says
  *     nothing about which physical instant the phases belong to.
  *
- * HC_TB_PPS_PAIR_TOL_MS = 20 ms is not arbitrary: the fastest GEO/MEO range rate
- * is ~800 m/s, so 20 ms of sampling offset is 16 mm of path, 0.084 L1 cycles.
- * On a 0.73 m baseline that is a fraction of a degree of heading error - far
- * below the noise floor, while still rejecting the neighbouring second (1 s away)
- * by a factor of 50.
+ * Codex review 2026-12-05: 800 m/s * 20 ms is 16 METRES, not 16 mm.
+ * The existing 20 ms edge gate only rejects gross PPS mismatches; it is not
+ * a carrier-phase sampling-error budget. Tightening it alone would not prove
+ * simultaneity either. Validate the measurement timestamps against the receiver
+ * protocol before treating a passed pair as a proven synchronous observation.
  *
  * Pure C: no ESP-IDF, no FreeRTOS.  Host-testable (host_test/hc_timebase_test.c).
  */

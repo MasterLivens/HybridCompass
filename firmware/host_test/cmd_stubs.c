@@ -16,6 +16,11 @@
 #include "gnss_rx.h"
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_capture.h" /* Codex 2026-12-05 */
+
+/* Capture ring is exercised independently in raw_capture_test.c. */
+int hc_capture_command(const char *arg, char *out, size_t cap)
+{ (void)arg; return snprintf(out, cap, "RAWSTAT stub\r\n"); }
 #include "hc_pps.h"
 #include "hc_tlm.h"
 #include "hc_types.h"

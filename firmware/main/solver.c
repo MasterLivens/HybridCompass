@@ -113,12 +113,16 @@ static float veh_roll_rad(void)  { return s_roll  + g_cfg.mount_roll_deg  * HC_D
 static float veh_pitch_rad(void) { return s_pitch + g_cfg.mount_pitch_deg * HC_DEG2RAD; }
 static float s_rot_rads;
 static int64_t s_last_imu_us, s_last_mag_us, s_last_gnss_us, s_last_magdiag_us;
+/* Codex review 2026-12-04: only an accepted heading may renew IMU hold. */
+static int64_t s_last_fix_us;
 /* how many real samples each sensor has delivered - the gate for "no angle exists yet" (a timestamp alone cannot tell, host clocks start at 0) */
 static uint32_t s_n_gnss, s_n_magdiag;
 static bool  s_imu_ok, s_mag_ok, s_gnss_fix, s_ever_fixed;
 /* Diagnostic only: raw tilt-compensated compass heading (deg), computed before
  * any validity gate so the bench log can show it. Never published. */
 static float s_psi_mag_raw_deg = NAN;
+/* Codex review 2026-12-04: calibrated magnetic angle has its own reference. */
+static float s_heading_mag_deg = NAN;
 
 /* Epoch-to-epoch DOUBLE-difference noise statistic (Welford).
  *
@@ -151,7 +155,7 @@ static void nav_publish(void)
     const bool gnss_ok    = s_gnss_fix && gnss_fresh && imu_fresh;
     const bool mag_ok     = mag_fresh && imu_fresh && g_cfg.declination_set;
     const bool held       = imu_fresh && s_ever_fixed &&
-                            (now - s_last_gnss_us) < IMU_HOLD_MAX_US;
+                            (now - s_last_fix_us) < IMU_HOLD_MAX_US;
 
     /* SPEC §5.2 #1 — the hard rule for emitting TRUE heading (HDT / PGN127250
      * with Reference=true): only a validated carrier-phase fix, or a legal
@@ -164,22 +168,16 @@ static void nav_publish(void)
     xSemaphoreTake(s_nav_lock, portMAX_DELAY);
     s_nav.valid           = true_ok;
     s_nav.gnss_fix        = gnss_ok;
-    s_nav.mag_valid       = s_mag_ok && mag_fresh;
+    s_nav.mag_valid       = s_mag_ok && mag_fresh && imu_fresh;
     s_nav.declination_set = g_cfg.declination_set;
     s_nav.src   = gnss_ok ? HC_SRC_GNSS : (mag_ok ? HC_SRC_MAG : (held ? HC_SRC_EKF : HC_SRC_NONE));
     s_nav.heading_true_deg = true_ok ? h_true : NAN;
-    /* heading_mag_deg is not an independent measurement: it is the fused heading
-     * with the variation taken back out, so it inherits the same legality gate.
-     * Left ungated it published the raw EKF state - which, with an uncalibrated
-     * magnetometer, is a free gyro integration from whatever it started at. On the
-     * bench that showed up as "hdg_mag 28.8 deg" next to a raw compass reading of
-     * 277.9 deg: a number nothing measured. The ungated compass angle belongs to
-     * diagnostics (hc_solver_diag_t.mag_heading_raw_deg), not to the nav record. */
-    s_nav.heading_mag_deg  = true_ok
-                             ? (g_cfg.declination_set
-                                ? hc_wrap360f(h_true - g_cfg.declination_deg)
-                                : h_true)   /* no variation => the value IS magnetic */
-                             : NAN;
+    /* Codex review 2026-12-04: derive magnetic north only with known variation;
+     * otherwise use the independently calibrated, fresh magnetic measurement.
+     * The uncalibrated raw angle remains diagnostic-only. */
+    s_nav.heading_mag_deg = true_ok && g_cfg.declination_set
+                         ? hc_wrap360f(h_true - g_cfg.declination_deg)
+                         : (s_nav.mag_valid ? s_heading_mag_deg : NAN);
     s_nav.rot_rads  = s_rot_rads;
     s_nav.roll_deg  = veh_roll_rad()  * HC_RAD2DEG;
     s_nav.pitch_deg = veh_pitch_rad() * HC_RAD2DEG;
@@ -202,6 +200,7 @@ void hc_solver_init(void)
         s_diag.grp_res[i] = NAN;     /* same reason: no group, no residual */
     }
     s_psi_mag_raw_deg = NAN;
+    s_heading_mag_deg = NAN;
     s_psi = 0.0f;
     s_bias = 0.0f;
     s_P[0][0] = sq(1.0f * HC_DEG2RAD);   /* 1 deg initial uncertainty */
@@ -209,6 +208,9 @@ void hc_solver_init(void)
     s_P[1][1] = sq(0.01f * HC_DEG2RAD);
     s_roll = s_pitch = s_bias = 0.0f;
     s_imu_ok = s_mag_ok = s_gnss_fix = s_ever_fixed = false;
+    /* Codex review 2026-12-04: clear ages and counters on reinitialization. */
+    s_last_imu_us = s_last_mag_us = s_last_gnss_us = s_last_magdiag_us = s_last_fix_us = 0;
+    s_n_gnss = s_n_magdiag = 0;
     memset(s_prev_valid, 0, sizeof s_prev_valid);
     s_ws_n = 0; s_ws_mean = 0.0f; s_ws_m2 = 0.0f;
 }
@@ -307,7 +309,10 @@ void hc_solver_imu(const float acc[3], const float gyro[3], float dt, int64_t no
         nav_publish();
         return;
     }
-    if (!isfinite(acc[0]) || !isfinite(acc[2]) || !isfinite(gyro[2])) {
+    /* Codex review 2026-12-04: reject every corrupt axis and invalid timestep. */
+    if (!isfinite(acc[0]) || !isfinite(acc[1]) || !isfinite(acc[2]) ||
+        !isfinite(gyro[0]) || !isfinite(gyro[1]) || !isfinite(gyro[2]) ||
+        !isfinite(dt) || dt <= 0.0f || dt > 0.5f) {
         s_imu_ok = false;              /* SPEC §5.2 #2: NaN => fail silent  */
         nav_publish();
         return;
@@ -408,6 +413,7 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
     float psi_mag = atan2f(-Hy, Hx) - g_cfg.mag_yaw_deg * HC_DEG2RAD;  /* magnetic heading,
                                                                        * reference frame */
     psi_mag = hc_wrap_pi(psi_mag);
+    s_heading_mag_deg = hc_wrap360f(psi_mag * HC_RAD2DEG); /* Codex review 2026-12-04 */
 
     if (!g_cfg.declination_set) {
         /* SPEC §5.2 #1: without a legal variation the EKF state stays in the
@@ -433,10 +439,12 @@ static void baseline_vec(float head_rad, float pitch_rad, float roll_rad,
 {
     const float sh = sinf(head_rad), ch = cosf(head_rad);
     const float sp = sinf(pitch_rad), cp = cosf(pitch_rad);
-    const float sr = sinf(roll_rad),  cr = cosf(roll_rad);
-    *bx = sh * cp + ch * sp * sr;      /* East  */
-    *by = ch * cp - sh * sp * sr;      /* North */
-    *bz = sp * cr;                     /* Up    (pitch > 0 = bow up)         */
+    /* Codex review 2026-12-05: the baseline is the body X axis. Rotation
+     * about that axis (roll) cannot change its ENU direction. */
+    (void)roll_rad;
+    *bx = sh * cp;                     /* East */
+    *by = ch * cp;                     /* North */
+    *bz = sp;                          /* Up */
 }
 
 /* Split the usable channels into double-differencing groups, one per signal.
@@ -652,10 +660,18 @@ static void search_best(sat_t *sv, int n, const grp_t *g, int ng,
     float sh = (sj >= 0) ? sj * COARSE_STEP_DEG * HC_DEG2RAD : 0.0f;
     float sp = (si >= 0) ? (p0 + si * COARSE_STEP_DEG) * HC_DEG2RAD : 0.0f;
 
+    /* Codex review 2026-12-05: keep both refinement grids centred on their
+     * coarse candidates. Updating the grid centre as costs improved let the
+     * search walk outside the IMU window (bench: +/-26 deg for a +/-15 window).
+     * Give winner and competitor identical refinement spans and pitch bounds. */
+    const float bh0 = bh, bp0 = bp, sh0 = sh, sp0 = sp;
+    const float pmin = p0 * HC_DEG2RAD;
+    const float pmax = (p0 + 2.0f * PITCH_WINDOW_DEG) * HC_DEG2RAD;
     for (int dp = -10; dp <= 10; dp++) {
-        const float pitch = bp + dp * REFINE_STEP_DEG * HC_DEG2RAD;
+        const float pitch = bp0 + dp * REFINE_STEP_DEG * HC_DEG2RAD;
+        if (pitch < pmin || pitch > pmax) { continue; }
         for (int dh = -15; dh <= 15; dh++) {
-            const float h = hc_wrap_pi(bh + dh * REFINE_STEP_DEG * HC_DEG2RAD);
+            const float h = hc_wrap_pi(bh0 + dh * REFINE_STEP_DEG * HC_DEG2RAD);
             const float c = eval_cost(sv, n, g, ng, h, pitch, roll_rad, evals, NULL, NULL);
             if (c < bc) {
                 bc = c; bh = hc_wrap_pi(h); bp = pitch;
@@ -663,10 +679,11 @@ static void search_best(sat_t *sv, int n, const grp_t *g, int ng,
         }
     }
 
-    for (int dp = -5; dp <= 5; dp++) {
-        const float pitch = sp + dp * REFINE_STEP_DEG * HC_DEG2RAD;
+    for (int dp = -10; dp <= 10 && si >= 0; dp++) {
+        const float pitch = sp0 + dp * REFINE_STEP_DEG * HC_DEG2RAD;
+        if (pitch < pmin || pitch > pmax) { continue; }
         for (int dh = -15; dh <= 15; dh++) {
-            const float h = hc_wrap_pi(sh + dh * REFINE_STEP_DEG * HC_DEG2RAD);
+            const float h = hc_wrap_pi(sh0 + dh * REFINE_STEP_DEG * HC_DEG2RAD);
             if (fabsf(hc_wrap180f(h * HC_RAD2DEG - bh * HC_RAD2DEG)) < MIN_SEP_DEG) {
                 continue;                /* must stay a distinct solution */
             }
@@ -863,6 +880,8 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
         s_diag.dd_sigma_cycles = sqrtf(var / 2.0f);
         s_diag.dd_sigma_n = s_ws_n;
         if (s_ws_n > 2000) {          /* slide the window a little */
+            /* Codex review 2026-12-04: preserve variance when aging the count. */
+            s_ws_m2 *= 999.0f / (float)(s_ws_n - 1);
             s_ws_n = 1000;
         }
     }
@@ -1207,8 +1226,9 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
                  (double)g_cfg.baseline_m, (double)HC_MIN_BASELINE_M);
     }
     s_gnss_fix = fix && bl_ok;
-    if (fix) {
+    if (s_gnss_fix) {
         s_ever_fixed = true;
+        s_last_fix_us = s_last_gnss_us; /* Codex review 2026-12-04 */
     }
 
     static bool logged_state;
@@ -1243,7 +1263,7 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
         }
     }
 
-    if (fix) {
+    if (s_gnss_fix) { /* Codex review 2026-12-04: do not fuse rejected short baselines. */
         /* Measurement noise scales with the residual: with L metres of baseline
          * a 0.01 cycle DD residual is ~0.25 deg on a 0.5 m baseline. */
         float sig_deg = 20.0f * rms;
@@ -1276,6 +1296,88 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
     s_nav.n_sv_used = (uint8_t)n;
     s_nav.dd_rms_cycles = rms;
     s_nav.dd_sigma_cycles = s_diag.dd_sigma_cycles;
+    xSemaphoreGive(s_nav_lock);
+
+    nav_publish();
+}
+
+/* ------------------------------------------- external RTK heading (LC29H) */
+void hc_solver_ext_heading(const hc_ext_heading_t *h)
+{
+    if (!h) {
+        return;
+    }
+    const int64_t now = (h->stamp_us > 0) ? h->stamp_us : esp_timer_get_time();
+    const bool valid = h->valid && isfinite(h->heading_deg);
+    const bool fix   = valid && h->fixed;
+
+    s_diag.best_heading_deg  = valid ? hc_wrap360f(h->heading_deg) : NAN;
+    s_diag.best_pitch_deg    = isfinite(h->pitch_deg) ? h->pitch_deg : NAN;
+    s_diag.rms_cycles        = NAN;
+    s_diag.second_rms_cycles = NAN;
+    s_diag.second_sep_deg    = NAN;
+    s_diag.worst_res_cycles  = NAN;
+    s_diag.n_sat             = (int)h->used_sv;
+    s_diag.n_dd              = 0;
+    s_diag.n_inlier          = (int)h->used_sv;
+    s_diag.n_outlier         = 0;
+    s_diag.n_eval            = 0;
+    s_diag.fix               = fix;
+    if (fix) {
+        s_diag.accepted_fix_deg = s_diag.best_heading_deg;
+    }
+
+    s_last_gnss_us = now;
+    s_n_gnss++;
+    const bool was_fix = s_gnss_fix;
+    s_gnss_fix = fix;
+
+    if (fix) {
+        s_ever_fixed  = true;
+        s_last_fix_us = now;
+
+        float heading = s_diag.best_heading_deg;
+#if !CONFIG_HC_BASELINE_ALIGN_STERN_AFT
+        heading = hc_wrap360f(heading + 180.0f);
+#endif
+        heading = hc_wrap360f(heading + g_cfg.heading_offset_deg);
+
+        float sig_deg = isfinite(h->acc_heading_deg) ? h->acc_heading_deg : 0.5f;
+        if (sig_deg < 0.15f) { sig_deg = 0.15f; }
+        if (sig_deg > 15.0f) { sig_deg = 15.0f; }
+
+        const float meas  = heading * HC_DEG2RAD;
+        const float innov = hc_wrap180f(heading - hc_wrap360f(s_psi * HC_RAD2DEG));
+        if (fabsf(innov) > 10.0f || !was_fix) {
+            const float prev_hdg = hc_wrap360f(s_psi * HC_RAD2DEG);
+            s_psi      = hc_wrap_pi(meas);
+            s_P[0][0]  = sq(sig_deg * HC_DEG2RAD);
+            s_P[0][1]  = s_P[1][0] = 0.0f;
+            if (fabsf(innov) > 10.0f) {
+                ESP_LOGW(TAG, "EKF re-aligned to LC29H fix: %+.1f deg step (was %.2f, now %.2f)",
+                         (double)innov, (double)prev_hdg, (double)heading);
+            }
+        } else {
+            ekf_update_heading(meas, sq(sig_deg * HC_DEG2RAD));
+        }
+    }
+
+    static bool ext_logged_state;
+    if (fix != ext_logged_state) {
+        ext_logged_state = fix;
+        ESP_LOGI(TAG, "LC29H heading %s: raw %.2f deg  pitch %.2f deg  qual=%u  sv=%u  bl=%.3f m  acc=%.2f deg",
+                 fix ? "FIXED" : "UNFIXED",
+                 (double)s_diag.best_heading_deg, (double)s_diag.best_pitch_deg,
+                 (unsigned)h->quality, (unsigned)h->used_sv,
+                 (double)h->baseline_m, (double)h->acc_heading_deg);
+    }
+
+    xSemaphoreTake(s_nav_lock, portMAX_DELAY);
+    s_nav.gnss_fix        = fix;
+    s_nav.n_sv_used       = h->used_sv;
+    s_nav.n_sv_tracked    = h->used_sv;
+    s_nav.dd_rms_cycles   = NAN;
+    s_nav.dd_sigma_cycles = NAN;
     xSemaphoreGive(s_nav_lock);
 
     nav_publish();

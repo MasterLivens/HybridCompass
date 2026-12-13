@@ -1,6 +1,10 @@
 /**
  * gnss_rx.c — dual TAU1201 receiver collector.
  */
+#include "sdkconfig.h"
+
+#if CONFIG_HC_GNSS_BACKEND_RAW_SOLVER
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +20,7 @@
 #include "gnss_rx.h"
 #include "hc_board.h"
 #include "hc_cmd.h"
+#include "hc_capture.h" /* Codex 2026-12-05 */
 #include "hc_pps.h"
 #include "hc_timebase.h"
 #include "hc_types.h"
@@ -546,6 +551,10 @@ static void gnss_rx_task(void *arg)
             continue;
         }
 
+        /* Codex 2026-12-05: retain bytes before any parsing/filtering. This
+         * timestamp is UART read completion, not the GNSS sampling instant. */
+        hc_capture_push(g->ant, buf, (size_t)n, esp_timer_get_time(),
+                        hc_pps_status(g->ant));
         g->n_bytes += (uint32_t)n;
         {   /* UART load window (~2 s): what share of the line rate the receiver
              * stream actually eats. 32-bit readers, so no lock is needed. */
@@ -930,3 +939,5 @@ bool hc_gnss_pair(hc_epoch_t *e1, hc_epoch_t *e2, double *dt_epoch, int age_tol_
     }
     return true;
 }
+
+#endif /* CONFIG_HC_GNSS_BACKEND_RAW_SOLVER */
