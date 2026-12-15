@@ -28,8 +28,31 @@ def extract_page(text):
     if not m:
         raise SystemExit('PAGE[] not found in hc_web.c')
     body = text[m.end():]
-    end = body.index('";')
-    body = body[:end + 1]
+    # Find the terminating ';' by walking the concatenated literals: a raw
+    # index('";') trips over escaped quotes inside the page ('\";'), which
+    # silently truncates the extraction.
+    end, i, n = len(body), 0, len(body)
+    while i < n:
+        c = body[i]
+        if c == '"':
+            i += 1
+            while i < n:
+                if body[i] == '\\':
+                    i += 2
+                    continue
+                if body[i] == '"':
+                    break
+                i += 1
+            i += 1  # past the closing quote
+            j = i
+            while j < n and body[j] in ' \t\r\n':
+                j += 1
+            if j < n and body[j] == ';':
+                end = j
+                break
+            continue
+        i += 1
+    body = body[:end]
     out, i = [], 0
     while i < len(body):
         if body[i] == '"':
@@ -64,21 +87,27 @@ def main():
     if '<script>' not in page or 'status.json' not in page:
         raise SystemExit('extracted PAGE looks wrong (%d bytes, no script/fetch)'
                          % len(page))
-    if len(page) < 1500:
+    if len(page) < 1200:
         raise SystemExit('extracted PAGE is suspiciously short: %d bytes' % len(page))
+    if len(page) > 5000:
+        raise SystemExit('extracted PAGE grew past the compass budget '
+                         '(%d bytes) - every page byte is flash .rodata; the '
+                         'LC29H redesign deliberately dropped the debug panels'
+                         % len(page))
     if '\n' in page and page.count('\n') > 4:
         raise SystemExit('extracted PAGE contains raw newlines - a C literal was '
                          'probably broken by a patch script')
-    # The sky table's azimuth is a true-north (ENU) angle the receiver computes from
-    # its position and the broadcast ephemerides. The page used to describe it as an
-    # angle in "the ANTENNA body frame ... NOT in true north", which is simply not
-    # what 0x01 0x30 reports - and a wrong frame claim on a debug page is how someone
-    # "corrects" a mounting offset that was already right.
-    low = page.lower()
-    if 'body frame' in low:
-        raise SystemExit("the sky-table text calls azimuth an antenna-frame angle again")
-    if 'true north' not in low:
-        raise SystemExit('the sky-table text no longer says azimuth is referenced to true north')
+    # The compass is the point: the needle must actually rotate, and a
+    # suppressed heading must be announced rather than shown as a fake angle.
+    for must in ('rotate(', 'SUPPRESSED', '/cmd?c='):
+        if must not in page:
+            raise SystemExit('the compass page no longer contains %r' % must)
+    # The LC29H(EA) backend removed the carrier-phase debug panels from BOTH
+    # the page and the JSON. A page-side reference to those keys means one
+    # half came back and the other did not (undefined fields in the browser).
+    for dead in ('d.pairwhy', 'd.svs', 'd.funnel', 'd.gnsshd', 'd.pairdt'):
+        if dead in page:
+            raise SystemExit('the page references the removed monitor key %r' % dead)
     d = os.path.dirname(OUT)
     if not os.path.isdir(d):
         os.makedirs(d)
