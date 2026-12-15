@@ -72,15 +72,13 @@ menu "HybridCompass application"
 
     config HC_GNSS_BAUD
         int "Baud rate of the two GNSS receiver UARTs"
-        default 115200 if HC_GNSS_BACKEND_LC29HEA
+        default 460800 if HC_GNSS_BACKEND_LC29HEA
         default 115200
         help
             The ESP side of GNSS1/GNSS2.
-            - LC29H(EA/AA): 115200 bps is the FACTORY default. A mismatched rate
-              is not silent: every byte fails the NMEA checksum and ckerr floods.
-              460800 only after BOTH sides were deliberately reconfigured
-              ($PAIR120,460800 + $PQTMSAVEPAR + reboot, or QGNSS) - a module that
-              was power-cycled without SAVEPAR comes back at 115200.
+            - LC29H(EA): 460800 bps is the factory default (per module on the
+              bench). Both sides must match: a mismatch floods NMEA checksum
+              errors, and neither side auto-negotiates.
             - TAU1201/HD8040D raw solver: 115200 bps (34 % load on bench).
 
     config HC_GNSS_RX_BUFSIZE

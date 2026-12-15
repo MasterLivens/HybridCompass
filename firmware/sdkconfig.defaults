@@ -77,9 +77,9 @@ CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
 #   CONFIG_HC_GNSS_BACKEND_RAW_SOLVER=y
 #   CONFIG_HC_GNSS_BAUD=115200
 CONFIG_HC_GNSS_BACKEND_LC29HEA=y
-# 115200 = LC29H factory default. Only raise it after the module side was
-# deliberately reconfigured and SAVED (power cycle restores 115200 otherwise).
-CONFIG_HC_GNSS_BAUD=115200
+# 460800 = LC29H(EA) factory default (bench module, confirmed by owner).
+# Both sides must match exactly; the ESP32 never probes for the module's rate.
+CONFIG_HC_GNSS_BAUD=460800
 CONFIG_HC_LC29H_AUTO_CONFIG=y
 CONFIG_HC_LC29H_TAR_MIN_QUALITY=4
 
