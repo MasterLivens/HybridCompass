@@ -101,6 +101,9 @@ static SemaphoreHandle_t s_nav_lock;
  * s_psi (worst case: one tick stale). */
 static SemaphoreHandle_t s_ekf_lock;
 static hc_solver_diag_t s_diag;
+/* Last magnetic-path refusal reason ("" = accepted). Written by mag_refuse(),
+ * read by hc_solver_diag() which sits earlier in this file. */
+static char s_mag_gate[64];
 
 /* AR confirmation gate state (see hc_solver_gnss) */
 static float    s_fix_hdg;      /* last accepted fix heading, deg */
@@ -256,6 +259,7 @@ hc_solver_diag_t hc_solver_diag(void)
     const int64_t now = esp_timer_get_time();
     d.mag_heading_raw_deg = s_psi_mag_raw_deg;
     d.mag_calibrated = g_cfg.mag_calibrated;
+    memcpy(d.mag_gate, s_mag_gate, sizeof d.mag_gate);
     d.gnss_age_ms = (s_n_gnss && now >= s_last_gnss_us)
                       ? (int)((now - s_last_gnss_us) / 1000) : -1;
     d.mag_age_ms  = (s_n_magdiag && now >= s_last_magdiag_us)
@@ -422,6 +426,10 @@ void hc_solver_imu(const float acc[3], const float gyro[3], float dt, int64_t no
 static int64_t s_mag_warn_us;
 static void mag_refuse(const char *why)
 {
+    /* Store for the web/log diagnostic lines regardless of rate limiting:
+     * the log line is throttled, but "why is the compass needle dead right
+     * now" must always have a current answer. */
+    snprintf(s_mag_gate, sizeof s_mag_gate, "%s", why);
     const int64_t now = esp_timer_get_time();
     if (now - s_mag_warn_us < 10000000) {      /* at most one per 10 s */
         return;
@@ -484,6 +492,7 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
         return;
     }
     s_mag_ok = true;
+    s_mag_gate[0] = '\0';
     s_last_mag_us = now_us;
 
     /* tilt compensation into the horizontal plane */

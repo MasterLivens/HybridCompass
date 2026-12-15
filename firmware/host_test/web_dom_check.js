@@ -31,6 +31,7 @@ const fixed = {
   mod0: 'LC29HEANR11A03S_RSA', mod1: '',
   bl: 0.726, acc: 0.52, qual: 4,
   pps: [1, 0], B: 135.5, magT: 21.8, errs: [0, 0],
+  magage: 19, bvalid: true, bridge: 12.3, gate: 'gate ok',
   out: [1234, 43, 6810], baud0183: 115200,
   cfgbl: 730, dec: -3.0, myaw: -170.2, hofs: 0.0,
   heap: 116000
@@ -47,6 +48,8 @@ const suppressed = {
   mod0: 'LC29HEANR11A03S_RSA', mod1: '',
   bl: null, acc: null, qual: 0,
   pps: [0, 0], B: 135.2, magT: 21.9, errs: [0, 0],
+  magage: -1, bvalid: false, bridge: 0.0,
+  gate: 'NOT CALIBRATED - long-press BOOT to start the 3-D calibration',
   out: [0, 0, 0], baud0183: 115200,
   cfgbl: 730, dec: -3.0, myaw: -170.2, hofs: 0.0,
   heap: 116000
@@ -114,6 +117,8 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
         dx.indexOf('qual 4') >= 0 && dx.indexOf('bl 0.726 m (cfg 0.730)') >= 0);
   check('dx: sensors row PPS lock and errors',
         dx.indexOf('PPS a1 LOCK a2 free') >= 0 && dx.indexOf('imu/mag err 0/0') >= 0);
+  check('dx: compass row carries heading age, cal state, bridge, gate',
+        dx.indexOf('hdg 217.5 19ms  cal stored  bridge 12.3 uT  gate ok') >= 0);
   check('dx: output counters', dx.indexOf('N2K tx 1234 err 43') >= 0);
   check('dx: effective config values',
         dx.indexOf('bl 730 mm  dec -3  myaw -170.2') >= 0);
@@ -151,6 +156,10 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   check('dx suppressed: qual 0 and no baseline instead of zeroes',
         els.dx.textContent.indexOf('qual 0') >= 0 &&
         els.dx.textContent.indexOf('bl -- m') >= 0);
+  check('dx suppressed: compass row says WHY the needle is not trusted',
+        els.dx.textContent.indexOf('cal none') >= 0 &&
+        els.dx.textContent.indexOf('NOT CALIBRATED') >= 0 &&
+        els.dx.textContent.indexOf('bridge measuring') >= 0);
 
   /* ---- 3: transport failure ---- */
   for (const id in els) { els[id].innerHTML = ''; els[id].textContent = ''; els[id].style = {}; }

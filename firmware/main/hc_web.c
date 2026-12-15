@@ -127,6 +127,7 @@ static const char PAGE[] =
     "'Module     '+(d.mod0||'no PQTMVERNO reply on a1')+' / '+(d.mod1||'no reply on a2')+'\\n'+"
     "'TAR        qual '+d.qual+'  bl '+f(d.bl,3)+' m (cfg '+(d.cfgbl/1000).toFixed(3)+')  acc '+f(d.acc,2)+' deg  sv '+d.nsat+'\\n'+"
     "'Sensors    PPS a1 '+(d.pps[0]?'LOCK':'free')+' a2 '+(d.pps[1]?'LOCK':'free')+'  |B| '+f(d.B,1)+' uT  magT '+f(d.magT,1)+' C  imu/mag err '+d.errs[0]+'/'+d.errs[1]+'\\n'+"
+    "'Compass    hdg '+f(d.maghdg,1)+' '+(d.magage<0?'no data':d.magage+'ms')+'  cal '+d.magcal+'  bridge '+(d.bvalid?f(d.bridge,1)+' uT':'measuring')+'  '+d.gate+'\\n'+"
     "'Output     N2K tx '+d.out[0]+' err '+d.out[1]+'  0183 tx '+d.out[2]+' @'+d.baud0183+'\\n'+"
     "'Config     bl '+d.cfgbl+' mm  dec '+d.dec+'  myaw '+d.myaw+'  hofs '+d.hofs+'\\n'+"
     "'System     free heap '+(d.heap/1024|0)+' kB  up '+d.up+'s';}"
@@ -239,6 +240,29 @@ static esp_err_t handler_status_json(httpd_req_t *req)
         jb_num(&b, "magT", s->mag_temp_c, 1);
         jb(&b, ",\"errs\":[%lu,%lu]",
            (unsigned long)s->n_imu_read_err, (unsigned long)s->n_mag_read_err);
+        /* The compass chain's own vital signs, separate from raw |B| above:
+         * bridge_off is the AMR zero-field offset measured by the SET/RESET
+         * differential - a big one is sensor/mechanics, not geomagnetism. */
+        jb(&b, ",\"magage\":%d,\"bvalid\":%s,\"bridge\":%.1f",
+           d.mag_age_ms, s->bridge_valid ? "true" : "false",
+           (double)sqrtf(s->bridge_off_uT[0] * s->bridge_off_uT[0] +
+                         s->bridge_off_uT[1] * s->bridge_off_uT[1] +
+                         s->bridge_off_uT[2] * s->bridge_off_uT[2]));
+    }
+    {
+        /* gate = why the magnetic path refuses right now; "gate ok" = accepted. */
+        char gate[72];
+        if (!d.mag_gate[0]) {
+            snprintf(gate, sizeof gate, "gate ok");
+        } else {
+            size_t j = 0;
+            for (const char *p = d.mag_gate; *p && j < sizeof gate - 1; p++) {
+                gate[j++] = (*p == '"' || *p == '\\' || (unsigned char)*p < 32)
+                                ? ' ' : *p;
+            }
+            gate[j] = '\0';
+        }
+        jb(&b, ",\"gate\":\"%s\"", gate);
     }
     jb(&b, ",\"out\":[%lu,%lu,%lu],\"baud0183\":%lu",
        (unsigned long)hc_n2k_tx_frames(), (unsigned long)hc_n2k_tx_errors(),

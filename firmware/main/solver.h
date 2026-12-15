@@ -83,6 +83,10 @@ typedef struct {
      * heading accuracy estimate. NAN / quality 0 on the RAW_SOLVER backend. */
     float   ext_baseline_m, ext_acc_deg;
     int     ext_quality;
+    /* Why the magnetic path refused its last measurement ("NOT CALIBRATED",
+     * "|B|=... outside ...", ...).  Empty string = last measurement ACCEPTED.
+     * Without this the only symptom on screen is a missing needle. */
+    char    mag_gate[64];
 } hc_solver_diag_t;
 
 void hc_solver_init(void);
