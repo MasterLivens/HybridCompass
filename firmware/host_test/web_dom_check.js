@@ -23,6 +23,7 @@ const fixed = {
   ip: '192.168.6.164', up: 123,
   src: 'GNSS', valid: true, fix: true,
   hdg_true: 211.55, hdg_mag: 214.21,
+  gnsshd: 211.5, maghdg: 217.5, magdec: -3.0,
   nsat: 30, gnssage: 42,
   lat: 22.7096340, lon: 114.3891550, posage: 483,
   magcal: 'none', rssi: -73, wifi: 'STA up', udp: 'pushing (18100)'
@@ -31,6 +32,7 @@ const suppressed = {
   ip: '192.168.6.164', up: 124,
   src: 'none', valid: false, fix: false,
   hdg_true: null, hdg_mag: null,
+  gnsshd: 133.9, maghdg: 326.5, magdec: -3.0,
   nsat: 0, gnssage: -1,
   lat: null, posage: -1,
   magcal: 'none', rssi: -73, wifi: 'STA up', udp: 'off'
@@ -70,6 +72,12 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   check('needle rotates to the heading',
         els.pin.style.transform === 'rotate(211.55deg)');
   check('needle full opacity when published', els.pin.style.opacity === '1');
+  check('magnetometer needle plotted at magnetic+declination (=true est)',
+        els.pin2.style.transform === 'rotate(214.5deg)' &&
+        els.pin2.style.display !== 'none');
+  check('legend names both needles with their own angles',
+        els.lg.innerHTML.indexOf('GNSS 211.5&#176;') >= 0 &&
+        els.lg.innerHTML.indexOf('MAG 217.5&#176; magnetic') >= 0);
   check('big readout shows the heading', els.hdg.innerHTML.indexOf('211.6&#176;') >= 0);
   check('state says RTK FIXED and published',
         els.st.innerHTML.indexOf('RTK FIXED') >= 0 &&
@@ -88,8 +96,15 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   payload = suppressed;
   await ctx.__tick();
   check('suppressed: readout is blank, not 0', els.hdg.innerHTML === '--');
-  check('suppressed: needle parked', els.pin.style.transform === 'rotate(0deg)');
-  check('suppressed: needle dimmed', els.pin.style.opacity === '0.25');
+  check('suppressed: GNSS needle parks on the raw float angle, dimmed',
+        els.pin.style.transform === 'rotate(133.9deg)' &&
+        els.pin.style.opacity === '0.45');
+  check('suppressed: magnetic needle still shown (it is a measurement, not an output)',
+        els.pin2.style.display !== 'none' &&
+        els.pin2.style.transform === 'rotate(323.5deg)');
+  check('suppressed: legend still shows both raw angles',
+        els.lg.innerHTML.indexOf('GNSS 133.9&#176;') >= 0 &&
+        els.lg.innerHTML.indexOf('MAG 326.5&#176;') >= 0);
   check('suppressed: says SUPPRESSED and no source',
         els.st.innerHTML.indexOf('SUPPRESSED') >= 0 &&
         els.st.innerHTML.indexOf('no source') >= 0);
@@ -97,7 +112,7 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
         els.st.innerHTML.indexOf('no GNSS data') >= 0);
   check('suppressed: says no position',
         els.aux.innerHTML.indexOf('no position') >= 0);
-  ['hdg', 'st', 'aux', 'id'].forEach(function (id) {
+  ['hdg', 'st', 'aux', 'id', 'lg'].forEach(function (id) {
     const v = els[id].innerHTML + ' ' + els[id].textContent;
     check('suppressed: #' + id + ' renders a fabricated number',
           !/\b0\.0+\b/.test(v) && !/NaN|undefined|null/.test(v));

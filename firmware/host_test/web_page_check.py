@@ -105,7 +105,7 @@ def main():
     # The LC29H(EA) backend removed the carrier-phase debug panels from BOTH
     # the page and the JSON. A page-side reference to those keys means one
     # half came back and the other did not (undefined fields in the browser).
-    for dead in ('d.pairwhy', 'd.svs', 'd.funnel', 'd.gnsshd', 'd.pairdt'):
+    for dead in ('d.pairwhy', 'd.svs', 'd.funnel', 'd.pairdt'):
         if dead in page:
             raise SystemExit('the page references the removed monitor key %r' % dead)
     d = os.path.dirname(OUT)

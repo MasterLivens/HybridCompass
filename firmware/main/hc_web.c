@@ -63,8 +63,8 @@ static const char PAGE[] =
     "body{font:14px/1.5 system-ui,sans-serif;margin:1em;background:#101418;color:#dde;text-align:center}"
     ".dim{color:#789}.ok{color:#5d5}.bad{color:#f66}"
     "#d{width:280px;height:280px;margin:.4em auto;position:relative}"
-    "#rose,#pin{position:absolute;inset:0}"
-    "#pin{transition:transform .15s linear;transform-origin:50% 50%}"
+    "#rose,#pin,#pin2{position:absolute;inset:0}"
+    "#pin,#pin2{transition:transform .15s linear;transform-origin:50% 50%}"
     "#hdg{font-size:2.6em;font-weight:700}"
     "h3{font-size:1em;margin:.8em 0 .3em}"
     "input{width:60%;padding:.3em}"
@@ -75,7 +75,10 @@ static const char PAGE[] =
     "<div id=d><svg id=rose viewBox='0 0 100 100'></svg>"
     "<svg id=pin viewBox='0 0 100 100'>"
     "<path d='M50 14 L55 52 L50 46 L45 52 Z' fill='#e55'/>"
-    "<path d='M50 86 L45 52 L50 58 L55 52 Z' fill='#456'/></svg></div>"
+    "<path d='M50 86 L45 52 L50 58 L55 52 Z' fill='#456'/></svg>"
+    "<svg id=pin2 viewBox='0 0 100 100'>"
+    "<path d='M50 24 L54 52 L50 48 L46 52 Z' fill='#4bd'/></svg></div>"
+    "<div id=lg></div>"
     "<div id=aux class=dim></div>"
     "<h3>Command</h3><form onsubmit='return go()'>"
     "<input id=c placeholder='STAT | WIFI STATUS | SET MYAW=-170.2 | TLM HOST=192.168.6.139 ON'>"
@@ -91,9 +94,17 @@ static const char PAGE[] =
     "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';return}nb=0;"
     "document.getElementById('id').textContent=d.ip+' up '+d.up+'s';"
     "var h=d.hdg_true,ok=d.valid&&h!=null;"
+    "var g=(d.gnsshd==null||!isFinite(d.gnsshd))?null:d.gnsshd;"
     "document.getElementById('hdg').innerHTML=ok?f(h,1)+'&#176;':'--';"
-    "document.getElementById('pin').style.transform=ok?'rotate('+h+'deg)':'rotate(0deg)';"
-    "document.getElementById('pin').style.opacity=ok?'1':'0.25';"
+    "var p=document.getElementById('pin');"
+    "p.style.transform='rotate('+((ok?h:(g==null?0:g)))+'deg)';"
+    "p.style.opacity=ok?'1':(g==null?'0':'0.45');"
+    "var m=(d.maghdg==null||!isFinite(d.maghdg))?null:d.maghdg;"
+    "var p2=document.getElementById('pin2');"
+    "if(m==null){p2.style.display='none'}else{p2.style.display='block';p2.style.transform='rotate('+(m+(d.magdec||0))+'deg)';p2.style.opacity='0.9'}"
+    "document.getElementById('lg').innerHTML='<span style=color:#e55>&#9650; GNSS '+(g==null?'--':f(g,1)+'&#176;')+'</span> &middot; '+"
+    "'<span style=color:#4bd>&#9650; MAG '+(m==null?'--':f(m,1)+'&#176; magnetic')+'</span>'+"
+    "'<span class=dim> (needle plotted in true north, dec '+f(d.magdec,1)+'&#176;)</span>';"
     "document.getElementById('st').innerHTML=(d.src=='GNSS'?(d.fix?'<span class=ok>RTK FIXED</span>':'<span class=bad>RTK float</span>'):"
     "d.src=='MAG'?'<span class=ok>compass</span>':d.src=='EKF-hold'?'<span class=ok>IMU hold</span>':'<span class=bad>no source</span>')+"
     "' &middot; '+(d.valid?'<span class=ok>published</span>':'<span class=bad>SUPPRESSED</span>')+"
@@ -157,6 +168,13 @@ static esp_err_t handler_status_json(httpd_req_t *req)
        d.fix ? "true" : "false");
     jb_num(&b, "hdg_true", n.heading_true_deg, 2);
     jb_num(&b, "hdg_mag", n.heading_mag_deg, 2);
+    /* The two needles: GNSS raw solved angle (float or fixed, published or not -
+     * a float angle is still the honest direction the baseline points) and the
+     * raw compass angle (magnetic north, before any gate). Both un-gated here;
+     * the published values above stay the only navigation outputs. */
+    jb_num(&b, "gnsshd", d.best_heading_deg, 2);
+    jb_num(&b, "maghdg", d.mag_heading_raw_deg, 2);
+    jb_num(&b, "magdec", g_cfg.declination_deg, 1);
     jb(&b, ",\"nsat\":%d,\"gnssage\":%d", d.n_sat, d.gnss_age_ms);
     {
         hd_pos_t p;
