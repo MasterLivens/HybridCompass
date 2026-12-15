@@ -89,7 +89,7 @@ def main():
                          % len(page))
     if len(page) < 1200:
         raise SystemExit('extracted PAGE is suspiciously short: %d bytes' % len(page))
-    if len(page) > 5000:
+    if len(page) > 6000:
         raise SystemExit('extracted PAGE grew past the compass budget '
                          '(%d bytes) - every page byte is flash .rodata; the '
                          'LC29H redesign deliberately dropped the debug panels'

@@ -76,6 +76,13 @@ typedef struct {
      * Debug pages and the log line print these next to the angle they belong to:
      * an angle from a sensor that stopped talking is worse than no angle. */
     int     gnss_age_ms, mag_age_ms, imu_age_ms;
+    /* Moving-baseline detail of an EXTERNAL heading source (LC29H backend):
+     * module-declared RTK quality (4=Fixed, 5=Float, 0=invalid), the measured
+     * baseline length (must agree with the configured antenna spacing - it is
+     * the cheapest proof the dual-antenna link is real) and the module's own
+     * heading accuracy estimate. NAN / quality 0 on the RAW_SOLVER backend. */
+    float   ext_baseline_m, ext_acc_deg;
+    int     ext_quality;
 } hc_solver_diag_t;
 
 void hc_solver_init(void);

@@ -26,7 +26,14 @@ const fixed = {
   gnsshd: 211.5, maghdg: 217.5, magdec: -3.0,
   nsat: 30, gnssage: 42,
   lat: 22.7096340, lon: 114.3891550, posage: 483,
-  magcal: 'none', rssi: -73, wifi: 'STA up', udp: 'pushing (18100)'
+  magcal: 'stored', rssi: -73, wifi: 'STA up', udp: 'pushing (18100)',
+  gbaud: 460800, kbps: [2.3, 1.2], pct: [5, 3], nmea: [30011, 4], ckerr: [5086, 0],
+  mod0: 'LC29HEANR11A03S_RSA', mod1: '',
+  bl: 0.726, acc: 0.52, qual: 4,
+  pps: [1, 0], B: 135.5, magT: 21.8, errs: [0, 0],
+  out: [1234, 43, 6810], baud0183: 115200,
+  cfgbl: 730, dec: -3.0, myaw: -170.2, hofs: 0.0,
+  heap: 116000
 };
 const suppressed = {
   ip: '192.168.6.164', up: 124,
@@ -35,7 +42,14 @@ const suppressed = {
   gnsshd: 133.9, maghdg: 326.5, magdec: -3.0,
   nsat: 0, gnssage: -1,
   lat: null, posage: -1,
-  magcal: 'none', rssi: -73, wifi: 'STA up', udp: 'off'
+  magcal: 'none', rssi: -73, wifi: 'STA up', udp: 'off',
+  gbaud: 460800, kbps: [2.1, 1.2], pct: [4, 3], nmea: [120, 2], ckerr: [20, 0],
+  mod0: 'LC29HEANR11A03S_RSA', mod1: '',
+  bl: null, acc: null, qual: 0,
+  pps: [0, 0], B: 135.2, magT: 21.9, errs: [0, 0],
+  out: [0, 0, 0], baud0183: 115200,
+  cfgbl: 730, dec: -3.0, myaw: -170.2, hofs: 0.0,
+  heap: 116000
 };
 
 const els = {};
@@ -88,8 +102,22 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   check('aux line has mag heading, position, cal and radio',
         els.aux.innerHTML.indexOf('mag 214.2&#176;') >= 0 &&
         els.aux.innerHTML.indexOf('22.709634, 114.389155') >= 0 &&
-        els.aux.innerHTML.indexOf('magcal none') >= 0 &&
+        els.aux.innerHTML.indexOf('magcal stored') >= 0 &&
         els.aux.innerHTML.indexOf('STA up -73 dBm') >= 0);
+  /* the diagnostics block answers the classic bench questions - every row */
+  const dx = els.dx.textContent;
+  check('dx: GNSS link row carries the counts',
+        dx.indexOf('a1 2.3 kB/s (5% of 460800) nmea 30011 ckerr 5086') >= 0);
+  check('dx: module version row', dx.indexOf('LC29HEANR11A03S_RSA') >= 0 &&
+        dx.indexOf('no reply on a2') >= 0);
+  check('dx: TAR row shows measured baseline against the configured one',
+        dx.indexOf('qual 4') >= 0 && dx.indexOf('bl 0.726 m (cfg 0.730)') >= 0);
+  check('dx: sensors row PPS lock and errors',
+        dx.indexOf('PPS a1 LOCK a2 free') >= 0 && dx.indexOf('imu/mag err 0/0') >= 0);
+  check('dx: output counters', dx.indexOf('N2K tx 1234 err 43') >= 0);
+  check('dx: effective config values',
+        dx.indexOf('bl 730 mm  dec -3  myaw -170.2') >= 0);
+  check('dx: system row', dx.indexOf('free heap 113 kB') >= 0);
 
   /* ---- 2: suppressed / no data at all ---- */
   for (const id in els) { els[id].innerHTML = ''; els[id].textContent = ''; els[id].style = {}; }
@@ -117,6 +145,12 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
     check('suppressed: #' + id + ' renders a fabricated number',
           !/\b0\.0+\b/.test(v) && !/NaN|undefined|null/.test(v));
   });
+
+  /* the suppressed fixture: no baseline, qual 0, no outputs - and NO
+   * fabricated numbers hiding in the diagnostics text either */
+  check('dx suppressed: qual 0 and no baseline instead of zeroes',
+        els.dx.textContent.indexOf('qual 0') >= 0 &&
+        els.dx.textContent.indexOf('bl -- m') >= 0);
 
   /* ---- 3: transport failure ---- */
   for (const id in els) { els[id].innerHTML = ''; els[id].textContent = ''; els[id].style = {}; }

@@ -1,3 +1,4 @@
+#include <stdint.h>
 #pragma once
 
 /* Same values as the real esp_system.h: code that switches over the reasons has
@@ -25,3 +26,4 @@ esp_reset_reason_t esp_reset_reason(void);
 const char *esp_get_idf_version(void);
 
 void esp_restart(void);
+static inline uint32_t esp_get_free_heap_size(void) { return 116000u; }

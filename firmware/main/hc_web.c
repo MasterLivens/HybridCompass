@@ -23,18 +23,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "sdkconfig.h"
 
 #include "gnss_rx.h"
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_pps.h"
 #include "hc_types.h"
 #include "hc_web.h"
 #include "hc_wifi.h"
+#include "imu_mag.h"
+#include "nav_out.h"
 #include "solver.h"
+#if CONFIG_HC_GNSS_BACKEND_LC29HEA
+#include "lc29h_rx.h"
+#endif
 
 static const char *TAG = "web";
 
@@ -80,6 +88,7 @@ static const char PAGE[] =
     "<path d='M50 24 L54 52 L50 48 L46 52 Z' fill='#4bd'/></svg></div>"
     "<div id=lg></div>"
     "<div id=aux class=dim></div>"
+    "<h3>Diagnostics</h3><pre id=dx class=dim></pre>"
     "<h3>Command</h3><form onsubmit='return go()'>"
     "<input id=c placeholder='STAT | WIFI STATUS | SET MYAW=-170.2 | TLM HOST=192.168.6.139 ON'>"
     "<button>send</button></form><pre id=o>ready</pre><script>"
@@ -111,7 +120,16 @@ static const char PAGE[] =
     "' &middot; sv '+d.nsat+' &middot; '+(d.gnssage<0?'no GNSS data':d.gnssage+' ms old');"
     "document.getElementById('aux').innerHTML='mag '+f(d.hdg_mag,1)+'&#176; &middot; '+"
     "(d.lat==null?'<span class=bad>no position</span>':Number(d.lat).toFixed(6)+', '+Number(d.lon).toFixed(6)+' ('+d.posage+' ms)')+"
-    "' &middot; magcal '+d.magcal+' &middot; '+d.wifi+' '+d.rssi+' dBm';}"
+    "' &middot; magcal '+d.magcal+' &middot; '+d.wifi+' '+d.rssi+' dBm';"
+    "document.getElementById('dx').textContent="
+    "'GNSS link  a1 '+d.kbps[0]+' kB/s ('+d.pct[0]+'% of '+d.gbaud+') nmea '+d.nmea[0]+' ckerr '+d.ckerr[0]+'\\n'+"
+    "' a2 '+d.kbps[1]+' kB/s ('+d.pct[1]+'%) nmea '+d.nmea[1]+' ckerr '+d.ckerr[1]+'\\n'+"
+    "'Module     '+(d.mod0||'no PQTMVERNO reply on a1')+' / '+(d.mod1||'no reply on a2')+'\\n'+"
+    "'TAR        qual '+d.qual+'  bl '+f(d.bl,3)+' m (cfg '+(d.cfgbl/1000).toFixed(3)+')  acc '+f(d.acc,2)+' deg  sv '+d.nsat+'\\n'+"
+    "'Sensors    PPS a1 '+(d.pps[0]?'LOCK':'free')+' a2 '+(d.pps[1]?'LOCK':'free')+'  |B| '+f(d.B,1)+' uT  magT '+f(d.magT,1)+' C  imu/mag err '+d.errs[0]+'/'+d.errs[1]+'\\n'+"
+    "'Output     N2K tx '+d.out[0]+' err '+d.out[1]+'  0183 tx '+d.out[2]+' @'+d.baud0183+'\\n'+"
+    "'Config     bl '+d.cfgbl+' mm  dec '+d.dec+'  myaw '+d.myaw+'  hofs '+d.hofs+'\\n'+"
+    "'System     free heap '+(d.heap/1024|0)+' kB  up '+d.up+'s';}"
     "setInterval(tick,500);tick()"
     "</script></body></html>";
 
@@ -149,12 +167,12 @@ static esp_err_t handler_status_json(httpd_req_t *req)
      * 1536 leaves room for a long version string and IP without the old
      * PSRAM round-trip. If jb() ever overflows it stops appending (the JSON
      * degrades, it cannot run past the buffer). */
-    char *buf = malloc(1536);
+    char *buf = malloc(2560);
     if (!buf) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
         return ESP_FAIL;
     }
-    jb_t b = { buf, 0, 1536 };
+    jb_t b = { buf, 0, 2560 };
 
     const hc_nav_t n = hc_solver_nav();
     const hc_solver_diag_t d = hc_solver_diag();
@@ -188,6 +206,52 @@ static esp_err_t handler_status_json(httpd_req_t *req)
     }
     jb(&b, ",\"magcal\":\"%s\"",
        g_cfg.mag_calibrated ? "stored" : (g_cfg.cal_running ? "RUNNING" : "none"));
+
+    /* ---- bench diagnostics: the lines the bench log prints, but on screen.
+     * Each row answers one classic "why is there no heading" question. */
+    jb(&b, ",\"gbaud\":%d,\"kbps\":[%.1f,%.1f],\"pct\":[%d,%d],"
+           "\"nmea\":[%lu,%lu],\"ckerr\":[%lu,%lu]",
+       (int)CONFIG_HC_GNSS_BAUD,
+       (double)g_gnss[0].bus_kbps, (double)g_gnss[1].bus_kbps,
+       g_gnss[0].bus_pct, g_gnss[1].bus_pct,
+       (unsigned long)g_gnss[0].n_nmea, (unsigned long)g_gnss[1].n_nmea,
+       (unsigned long)g_gnss[0].n_ckerr, (unsigned long)g_gnss[1].n_ckerr);
+    {
+        char m0[48] = "", m1[48] = "";
+#if CONFIG_HC_GNSS_BACKEND_LC29HEA
+        hc_lc29h_version(0, m0, sizeof m0);
+        hc_lc29h_version(1, m1, sizeof m1);
+#endif
+        jb(&b, ",\"mod0\":\"%s\",\"mod1\":\"%s\"", m0, m1);
+    }
+    jb_num(&b, "bl", d.ext_baseline_m, 3);
+    jb_num(&b, "acc", d.ext_acc_deg, 2);
+    jb(&b, ",\"qual\":%d", d.ext_quality);
+    {
+        const hc_pps_stat_t *pa = hc_pps_status(0), *pb = hc_pps_status(1);
+        jb(&b, ",\"pps\":[%d,%d]", pa->locked ? 1 : 0, pb->locked ? 1 : 0);
+    }
+    {
+        const hc_sensor_stat_t *s = hc_sensors_status();
+        jb_num(&b, "B", sqrtf(s->mag_last[0] * s->mag_last[0] +
+                              s->mag_last[1] * s->mag_last[1] +
+                              s->mag_last[2] * s->mag_last[2]), 1);
+        jb_num(&b, "magT", s->mag_temp_c, 1);
+        jb(&b, ",\"errs\":[%lu,%lu]",
+           (unsigned long)s->n_imu_read_err, (unsigned long)s->n_mag_read_err);
+    }
+    jb(&b, ",\"out\":[%lu,%lu,%lu],\"baud0183\":%lu",
+       (unsigned long)hc_n2k_tx_frames(), (unsigned long)hc_n2k_tx_errors(),
+       (unsigned long)hc_nmea0183_tx_lines(),
+       (unsigned long)hc_nmea0183_baud());
+    jb(&b, ",\"cfgbl\":%d,\"dec\":%.1f,\"myaw\":%.1f,\"hofs\":%.1f",
+       (int)lroundf(g_cfg.baseline_m * 1000.0f),
+       (double)g_cfg.declination_deg, (double)g_cfg.mag_yaw_deg,
+       (double)g_cfg.heading_offset_deg);
+    /* INTERNAL heap - the thing that actually OOMs this firmware. The total
+     * (esp_get_free_heap_size) includes the 8 MB PSRAM and always looks safe. */
+    jb(&b, ",\"heap\":%u",
+       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     {
         char wdesc[24];
         hc_wifi_stat_t ws;

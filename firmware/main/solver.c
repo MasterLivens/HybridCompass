@@ -203,6 +203,9 @@ void hc_solver_init(void)
     memset(&s_nav, 0, sizeof s_nav);
     memset(&s_diag, 0, sizeof s_diag);
     s_diag.accepted_fix_deg = NAN;   /* 0.0 would look like a real heading */
+    s_diag.ext_baseline_m = NAN;
+    s_diag.ext_acc_deg = NAN;        /* no external source in the raw backend */
+    s_diag.ext_quality = 0;
     s_fix_hdg = NAN;                 /* the AR gate must not remember a fix this
                                       * solver never made */
     s_pend_hdg = NAN;
@@ -1405,6 +1408,9 @@ void hc_solver_ext_heading(const hc_ext_heading_t *h)
     s_diag.n_inlier          = (int)h->used_sv;
     s_diag.n_outlier         = 0;
     s_diag.n_eval            = 0;
+    s_diag.ext_quality       = (int)h->quality;
+    s_diag.ext_baseline_m    = isfinite(h->baseline_m) ? h->baseline_m : NAN;
+    s_diag.ext_acc_deg       = isfinite(h->acc_heading_deg) ? h->acc_heading_deg : NAN;
     s_diag.fix               = fix;
     if (fix) {
         s_diag.accepted_fix_deg = s_diag.best_heading_deg;
