@@ -608,6 +608,41 @@ int main(void)
         g_cfg.heading_offset_deg = 0.0f;
     }
 
+    /* ---- EKF covariance stability (regression: the update used p10-K1*p10 /
+     * p11-K1*p11 instead of K*(H*P); P11 grew unbounded and P10 self-amplified
+     * to -inf within seconds on the bench, exact signature every update). */
+    {
+        hc_solver_init();
+        memset(&g_cfg, 0, sizeof g_cfg);
+        g_cfg.baseline_m = 0.73f;
+        const float acc[3] = { 0.0f, 0.0f, 9.81f }, gyr[3] = { 0, 0, 0 };
+        g_now = 10000000;
+        for (int i = 0; i < 6000; i++) {              /* 60 simulated seconds */
+            g_now += 10000;
+            hc_solver_imu(acc, gyr, 0.01f, g_now);
+            if ((i % 10) == 0) {
+                hc_ext_heading_t h;
+                memset(&h, 0, sizeof h);
+                h.valid = true; h.fixed = true; h.quality = 4;
+                h.heading_deg = 136.0f; h.pitch_deg = 0.0f; h.roll_deg = NAN;
+                h.baseline_m = 0.73f; h.acc_heading_deg = 0.4f;
+                h.acc_pitch_deg = 0.5f; h.stamp_us = g_now; h.from_tar = true;
+                hc_solver_ext_heading(&h);
+            }
+        }
+        float P[4];
+        hc_solver_ekf_cov(P);
+        printf("EKF cov after 60 s steady: P00=%.3e P01=%.3e P10=%.3e P11=%.3e\n",
+               P[0], P[1], P[2], P[3]);
+        CHECK(isfinite(P[0]) && isfinite(P[1]) && isfinite(P[2]) && isfinite(P[3]));
+        CHECK(P[0] > 0.0f && P[0] < 1e-2f);           /* heading var < (3.4 deg)^2 */
+        CHECK(P[3] > 0.0f && P[3] < 1e-4f);           /* gyro-bias var bounded (rad/s)^2 */
+        CHECK(P[2] > -1e-3f && P[2] < 1e-3f);         /* cross-cov bounded */
+        hc_nav_t nav = hc_solver_nav();
+        CHECK(nav.valid && nav.gnss_fix);
+        CHECK(fabsf(hc_ang_diff_deg(nav.heading_true_deg, 136.0f)) < 0.3f);
+    }
+
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }

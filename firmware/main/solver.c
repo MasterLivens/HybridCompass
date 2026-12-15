@@ -92,6 +92,14 @@ typedef struct {
 
 static hc_nav_t        s_nav;
 static SemaphoreHandle_t s_nav_lock;
+/* EKF state is written from THREE tasks: hc_solver_imu predicts at 100 Hz,
+ * the GNSS/LC29H fix path updates at 1-10 Hz, hc_solver_mag updates when GNSS
+ * is not fixing.  Unlocked interleaving of the read-modify-write sequences
+ * corrupts the covariance (observed on the bench: P[1][1] diverging to 1e37,
+ * P[1][0] = -inf, psi/bias NaN, heading suppressed forever).  Every EKF
+ * access is under this lock; nav_publish only does an atomic float read of
+ * s_psi (worst case: one tick stale). */
+static SemaphoreHandle_t s_ekf_lock;
 static hc_solver_diag_t s_diag;
 
 /* AR confirmation gate state (see hc_solver_gnss) */
@@ -102,6 +110,8 @@ static int64_t  s_pend_us;
 /* EKF state: [heading (rad), gyro_z bias (rad/s)] */
 static float s_psi, s_bias;
 static float s_P[2][2];
+static float s_psi_ok;                /* last finite EKF heading, for recovery */
+static int64_t s_ekf_recover_us;
 static float s_roll, s_pitch;          /* rad, measured BOARD attitude */
 /* Board attitude -> vehicle (antenna baseline) attitude. The IMU sits on a board
  * that is bolted/glued at some small angle to the baseline plane; the magnetic
@@ -189,6 +199,7 @@ static void nav_publish(void)
 void hc_solver_init(void)
 {
     s_nav_lock = xSemaphoreCreateMutex();
+    s_ekf_lock = xSemaphoreCreateMutex();
     memset(&s_nav, 0, sizeof s_nav);
     memset(&s_diag, 0, sizeof s_diag);
     s_diag.accepted_fix_deg = NAN;   /* 0.0 would look like a real heading */
@@ -202,6 +213,8 @@ void hc_solver_init(void)
     s_psi_mag_raw_deg = NAN;
     s_heading_mag_deg = NAN;
     s_psi = 0.0f;
+    s_psi_ok = 0.0f;
+    s_ekf_recover_us = 0;
     s_bias = 0.0f;
     s_P[0][0] = sq(1.0f * HC_DEG2RAD);   /* 1 deg initial uncertainty */
     s_P[0][1] = s_P[1][0] = 0.0f;
@@ -224,6 +237,14 @@ hc_nav_t hc_solver_nav(void)
         xSemaphoreGive(s_nav_lock);
     }
     return out;
+}
+
+void hc_solver_ekf_cov(float out[4])
+{
+    xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
+    out[0] = s_P[0][0]; out[1] = s_P[0][1];
+    out[2] = s_P[1][0]; out[3] = s_P[1][1];
+    xSemaphoreGive(s_ekf_lock);
 }
 
 hc_solver_diag_t hc_solver_diag(void)
@@ -262,6 +283,45 @@ void hc_solver_invalidate_imu(void)
 }
 
 /* ------------------------------------------------------------------- EKF */
+/* SPEC 5.2 #2 for the filter itself: if the state ever becomes non-finite
+ * (corrupt input that slipped past the guards, a race, or memory damage) it
+ * must not latch: every later innovation compares NaN, fabsf(NaN)>10 is
+ * false, and the re-alignment branch never runs again - the published
+ * heading then stays NaN forever even while the sensor keeps fixing.  The
+ * tripwire snaps the state back to the last finite heading and says so. */
+static bool ekf_sane(void)
+{
+    return isfinite(s_psi) && isfinite(s_bias) &&
+           isfinite(s_P[0][0]) && isfinite(s_P[0][1]) &&
+           isfinite(s_P[1][0]) && isfinite(s_P[1][1]);
+}
+
+static void ekf_recover(const char *where)
+{
+    const int64_t now = esp_timer_get_time();
+    if (now - s_ekf_recover_us > 5000000) {
+        s_ekf_recover_us = now;
+        ESP_LOGE(TAG, "EKF state corrupted at %s: psi=%g bias=%g P=[%g %g; %g %g] "
+                 "- recovered to %.2f deg (check what fed it)",
+                 where, (double)s_psi, (double)s_bias,
+                 (double)s_P[0][0], (double)s_P[0][1], (double)s_P[1][0], (double)s_P[1][1],
+                 (double)(s_psi_ok * HC_RAD2DEG));
+    }
+    s_psi  = s_psi_ok;
+    s_bias = 0.0f;
+    s_P[0][0] = sq(5.0f * HC_DEG2RAD);   /* loose but not silly */
+    s_P[0][1] = s_P[1][0] = 0.0f;
+    s_P[1][1] = sq(0.1f * HC_DEG2RAD);
+}
+
+/* Update the recovery snapshot; call only when the state is finite. */
+static void ekf_snapshot(void)
+{
+    if (ekf_sane()) {
+        s_psi_ok = s_psi;
+    }
+}
+
 static void ekf_predict(float dt, float gyro_z)
 {
     if (dt <= 0.0f || dt > 0.5f) {
@@ -278,6 +338,12 @@ static void ekf_predict(float dt, float gyro_z)
     s_P[0][1] = p01;
     s_P[1][0] = p10;
     s_P[1][1] = p11 + 1.0e-8f * dt;    /* gyro bias random walk            */
+
+    if (ekf_sane()) {
+        ekf_snapshot();
+    } else {
+        ekf_recover("predict");
+    }
 }
 
 /** Scalar measurement of heading (rad, true). */
@@ -295,10 +361,21 @@ static void ekf_update_heading(float meas_rad, float r_var)
     s_psi = hc_wrap_pi(s_psi);
 
     const float p00 = s_P[0][0], p01 = s_P[0][1], p10 = s_P[1][0], p11 = s_P[1][1];
+    /* P <- P - K*(H*P), H = [1 0] => (H*P) is the FIRST ROW of P. Using the
+     * same-column diagonal (the previous code) is wrong: P11 then never
+     * shrinks (process noise accumulates to 1e38) and P10 self-amplifies
+     * (diverges to -inf within milliseconds once |P10| ~ r_var). Bench
+     * evidence: P=[0 0; -inf 2e38] recurring exactly every update. */
     s_P[0][0] = p00 - K0 * p00;
     s_P[0][1] = p01 - K0 * p01;
-    s_P[1][0] = p10 - K1 * p10;
-    s_P[1][1] = p11 - K1 * p11;
+    s_P[1][0] = p10 - K1 * p00;
+    s_P[1][1] = p11 - K1 * p01;
+
+    if (ekf_sane()) {
+        ekf_snapshot();
+    } else {
+        ekf_recover("update");
+    }
 }
 
 /* -------------------------------------------------- 100 Hz IMU tick */
@@ -329,8 +406,10 @@ void hc_solver_imu(const float acc[3], const float gyro[3], float dt, int64_t no
     s_roll  += a * hc_wrap_pi(roll_meas - s_roll);
     s_pitch += a * hc_wrap_pi(pitch_meas - s_pitch);
 
+    xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
     s_rot_rads = gyro[2] - s_bias;
     ekf_predict(dt, gyro[2]);
+    xSemaphoreGive(s_ekf_lock);
     nav_publish();
 }
 
@@ -428,7 +507,9 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
      * otherwise the 1-2 cm baseline beats a magnetometer by an order of
      * magnitude and would only inject local interference. */
     if (!s_gnss_fix) {
+        xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
         ekf_update_heading(psi_true, sq(15.0f * HC_DEG2RAD));
+        xSemaphoreGive(s_ekf_lock);
     }
     nav_publish();
 }
@@ -1269,6 +1350,7 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
         float sig_deg = 20.0f * rms;
         if (sig_deg < 0.15f) { sig_deg = 0.15f; }
         if (sig_deg > 15.0f) { sig_deg = 15.0f; }
+        xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
         const float meas = heading * HC_DEG2RAD;
         const float innov = hc_wrap180f(heading - hc_wrap360f(s_psi * HC_RAD2DEG));
 
@@ -1289,6 +1371,7 @@ void hc_solver_gnss(const hc_epoch_t *e1, const hc_epoch_t *e2, float dt_epoch)
         } else {
             ekf_update_heading(meas, sq(sig_deg * HC_DEG2RAD));
         }
+        xSemaphoreGive(s_ekf_lock);
     }
 
     xSemaphoreTake(s_nav_lock, portMAX_DELAY);
@@ -1336,12 +1419,17 @@ void hc_solver_ext_heading(const hc_ext_heading_t *h)
         s_ever_fixed  = true;
         s_last_fix_us = now;
 
+        xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
         float heading = s_diag.best_heading_deg;
 #if !CONFIG_HC_BASELINE_ALIGN_STERN_AFT
         heading = hc_wrap360f(heading + 180.0f);
 #endif
         heading = hc_wrap360f(heading + g_cfg.heading_offset_deg);
-
+        if (!isfinite(heading)) {
+            /* only way: corrupt config (NVS/cmd wrote NaN past the load-time
+             * sanitiser).  Do not feed the filter - it would poison s_psi. */
+            mag_refuse("heading measurement non-finite (config?)");
+        } else {
         float sig_deg = isfinite(h->acc_heading_deg) ? h->acc_heading_deg : 0.5f;
         if (sig_deg < 0.15f) { sig_deg = 0.15f; }
         if (sig_deg > 15.0f) { sig_deg = 15.0f; }
@@ -1359,6 +1447,8 @@ void hc_solver_ext_heading(const hc_ext_heading_t *h)
             }
         } else {
             ekf_update_heading(meas, sq(sig_deg * HC_DEG2RAD));
+        }
+        xSemaphoreGive(s_ekf_lock);
         }
     }
 

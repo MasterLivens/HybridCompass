@@ -95,6 +95,10 @@ void hc_solver_ext_heading(const hc_ext_heading_t *h);
 /** Thread-safe copy of the published solution. */
 hc_nav_t hc_solver_nav(void);
 hc_solver_diag_t hc_solver_diag(void);
+/* Row-major EKF covariance [P00 P01; P10 P11] (rad^2 / rad^2/s).
+ * Diagnostics + host tests: an unstable update shows up here long before
+ * the published heading visibly breaks. */
+void hc_solver_ekf_cov(float out[4]);
 
 /** Set by app_main when the IMU chain goes stale (SPEC §5.2 #2). */
 void hc_solver_invalidate_imu(void);
