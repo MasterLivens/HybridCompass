@@ -332,6 +332,30 @@ menu "HybridCompass application"
             relevant only on a USB 500 mA bench supply, where the GNSS load
             matters far more anyway. n = restore driver power saving.
 
+    config HC_ENABLE_MDNS
+        bool "Advertise the device as <name>.local (mDNS/DNS-SD)"
+        default y
+        depends on HC_ENABLE_WIFI
+        help
+            The bench IP changes with every hotspot; remembering 10.11.x.y is
+            how people end up back on the USB cable. With mDNS the device is
+            always http://hybridcompass.local/ , and the _http._tcp
+            announcement makes it show up in network browsers too.
+
+    config HC_MDNS_HOSTNAME
+        string "mDNS hostname (use <name>.local to reach the device)"
+        default "hybridcompass"
+        depends on HC_ENABLE_MDNS
+
+    config HC_LOG_RING_KB
+        int "In-RAM log mirror size, kB (readable via /log and 'LOG')"
+        default 16
+        range 2 64
+        help
+            esp_log output is mirrored into this ring so the Web page and the
+            command interface can show device logs with no serial cable.
+            Overflow drops the oldest lines and counts them.
+
     # These options always exist (hc_cfg.c reads them unconditionally),
     # even when the radio is compiled out - only the radio is optional.
 

@@ -33,6 +33,7 @@
 #include "gnss_rx.h"
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_log.h"
 #include "hc_pps.h"
 #include "hc_types.h"
 #include "hc_web.h"
@@ -97,7 +98,9 @@ static const char PAGE[] =
     "<h3>Diagnostics</h3><pre id=dx class=dim></pre>"
     "<h3>Command</h3><form onsubmit='return go()'>"
     "<input id=c placeholder='STAT | WIFI STATUS | SET MYAW=-170.2 | TLM HOST=192.168.6.139 ON'>"
-    "<button>send</button></form><pre id=o>ready</pre><script>"
+    "<button>send</button></form><pre id=o>ready</pre>"
+    "<h3>Logs <span class=dim id=lgn></span> <label><input type=checkbox id=fol>follow</label></h3>"
+    "<pre id=log class=dim>(open follow to tail the device log)</pre><script>"
     "var r=\"<circle cx=50 cy=50 r=40 fill=none stroke=#2a3138 stroke-width=2/>\";r+=(function(){var s='';"
     "for(var a=0;a<360;a+=10){var b=a%90==0;s+='<line x1=50 y1=10 x2=50 y2='+(b?18:14)+' transform=rotate('+a+' 50 50) stroke='+(b?'#8fc':'#567')+' stroke-width='+(b?1.2:0.6)+'/>'}"
     "s+=\"<text x=50 y=26 text-anchor=middle fill='#8fc' font-size=7>N</text>\";return s})();"
@@ -110,7 +113,7 @@ static const char PAGE[] =
     "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';busy=0;return}nb=0;busy=0;render(d)}"
     "function render(d){"
     "if(!hz0&&d.hz){document.getElementById('hz').value=String(d.hz);hz0=1}"
-    "document.getElementById('id').textContent=d.ip+' up '+d.up+'s';"
+    "document.getElementById('id').textContent=d.ip+' up '+d.up+'s'+(d.url?' | http://'+d.url+'/':'');"
     "var h=d.hdg_true,ok=d.valid&&h!=null;"
     "var g=(d.gnsshd==null||!isFinite(d.gnsshd))?null:d.gnsshd;"
     "document.getElementById('hdg').innerHTML=ok?f(h,1)+'&#176;':'--';"
@@ -144,6 +147,12 @@ static const char PAGE[] =
     "var ws=null;function wc(){if(typeof WebSocket=='undefined')return;try{ws=new WebSocket('ws://'+location.host+'/ws')}catch(e){return}"
     "ws.onmessage=function(e){try{render(JSON.parse(e.data));nb=0;stopP()}catch(x){}};"
     "ws.onclose=function(){ws=null;if(!pT)pT=setInterval(tick,200)}};"
+    "var lseq=0,lt=0;"
+    "async function logt(){var q=await fetch('/log?since='+lseq);var t=await q.text();var k=t.indexOf('\\n');"
+    "var hd=t.slice(0,k).split(' ');lseq=Number(hd[0].slice(1));var body=t.slice(k+1);"
+    "if(body){var el=document.getElementById('log');el.textContent=(el.textContent+'\\n'+body).split('\\n').slice(-300).join('\\n');el.scrollTop=el.scrollHeight}"
+    "document.getElementById('lgn').textContent=hd[1]+' dropped'}"
+    "document.getElementById('fol').onchange=function(){if(lt){clearInterval(lt);lt=0}if(this.checked){lt=setInterval(logt,1000);logt()}};"
     "pT=setInterval(tick,200);wc();tick()"
     "</script></body></html>";
 
@@ -297,6 +306,11 @@ static size_t build_json(char *buf, size_t cap)
         jb(&b, ",\"rssi\":%d,\"wifi\":\"%s\",\"udp\":\"%s (%u)\",\"hz\":%d",
            hc_wifi_rssi(), wdesc,
            s_udp_running ? "pushing" : "off", (unsigned)s_udp_port, s_push_hz);
+#if CONFIG_HC_ENABLE_MDNS
+        jb(&b, ",\"url\":\"%s.local\"", CONFIG_HC_MDNS_HOSTNAME);
+#else
+        jb(&b, ",\"url\":\"\"");
+#endif
     }
     jb(&b, "}");
     return b.n;
@@ -398,7 +412,41 @@ int hc_web_push_hz(void)
     return s_push_hz;
 }
 
-/* --------------------------------------------------------------------- /cmd */
+/* --------------------------------------------------------------- /log tail
+ * Text protocol: first line "#<next_seq> <dropped>", then the raw captured
+ * lines. The page asks again with since=next_seq, so follow-mode costs one
+ * small delta per second instead of re-sending the whole ring. */
+static esp_err_t handler_log(httpd_req_t *req)
+{
+    char *buf = malloc(3200);
+    if (!buf) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+        return ESP_FAIL;
+    }
+    uint32_t since = 0, next = 0;
+    const size_t ql = httpd_req_get_url_query_len(req);
+    if (ql > 0 && ql < 64) {
+        char q[64];
+        if (httpd_req_get_url_query_str(req, q, sizeof q) == ESP_OK) {
+            const char *p = strstr(q, "since=");
+            if (p) {
+                since = (uint32_t)strtoul(p + 6, NULL, 10);
+            }
+        }
+    }
+    size_t n = hc_log_tail(since, buf + 48, 3152, &next);
+    const int h = snprintf(buf, 48, "#%lu %lu\n", (unsigned long)next,
+                           (unsigned long)hc_log_dropped());
+    /* Close the gap between header and body: leaving it uninitialized sent a
+     * strip of heap garbage as the first line of every /log response. */
+    memmove(buf + h, buf + 48, n);
+    n = (size_t)h + n;
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_send(req, buf, (long)n);
+    free(buf);
+    return ESP_OK;
+}
 static void url_decode(const char *src, char *dst, size_t cap)
 {
     size_t i = 0;
@@ -469,7 +517,7 @@ esp_err_t hc_web_start(void)
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = (uint16_t)(g_cfg.web_port ? g_cfg.web_port : 80);
-    cfg.max_uri_handlers = 4;
+    cfg.max_uri_handlers = 6;
     cfg.stack_size = 6144;
 
     const esp_err_t e = httpd_start(&s_srv, &cfg);
@@ -483,6 +531,7 @@ esp_err_t hc_web_start(void)
         { .uri = "/",            .method = HTTP_GET, .handler = handler_page },
         { .uri = "/status.json", .method = HTTP_GET, .handler = handler_status_json },
         { .uri = "/cmd",         .method = HTTP_GET, .handler = handler_cmd },
+        { .uri = "/log",         .method = HTTP_GET, .handler = handler_log },
 #if CONFIG_HTTPD_WS_SUPPORT
         { .uri = "/ws", .method = HTTP_GET, .handler = handler_ws, .is_websocket = true },
 #endif

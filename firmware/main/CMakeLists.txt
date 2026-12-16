@@ -16,6 +16,7 @@ set(HC_SRCS
     # host_test/ compiles them natively, no sockets here.
     "hc_cmd.c"
     "hc_tlm.c"
+    "hc_log.c"
     # Network carriers. hc_udp/hc_web need only lwIP, which is
     # always configured in; the Wi-Fi driver stays optional.
     "hc_wifi.c"
@@ -38,7 +39,7 @@ idf_component_register(SRCS ${HC_SRCS}
                                     esp_driver_gpio esp_driver_mcpwm
                                     esp_adc nvs_flash esp_timer
                                     esp_hw_support esp_common log
-                                    esp_netif lwip esp_http_server esp_wifi)
+                                    esp_netif lwip esp_http_server esp_wifi mdns)
 
 # Wi-Fi is deliberately off by default (SPEC §1.4: the 500 mA bench budget, and an
 # extra 2.4 GHz transmitter next to a GNSS LNA is a variable we do not want during

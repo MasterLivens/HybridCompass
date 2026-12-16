@@ -11,7 +11,6 @@ typedef void *httpd_handle_t;
 typedef struct httpd_req {
     void *user_ctx;
     const char *uri;
-    const char *query;
 } httpd_req_t;
 
 typedef enum { HTTP_GET = 0, HTTP_POST, HTTP_PUT, HTTP_DELETE, HTTP_HEAD, HTTP_OPTIONS } httpd_method_t;

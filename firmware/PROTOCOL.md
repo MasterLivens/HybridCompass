@@ -129,6 +129,8 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 | `IMU` | 姿态、角速度、加速度、磁力原始值 | — |
 | `SENS` | 九轴型号/地址/温度/读错误计数/SET-RESET 次数 | — |
 | `NET` | Wi-Fi 角色/IP/RSSI/信道、Web、UDP 推送与命令端口 | — |
+| `LOG [CLEAR]` | 读设备 RAM 日志环（开机起的全部 ESP_LOG），或清空 | — |
+| `WS [HZ=n]` | 网页 WebSocket 推送速率 0/1/2/5/10/20 Hz | 立即 |
 | `IP` | 同 `WIFI STATUS`：角色、实际在跑的角色、IP/掩码/网关/MAC/信道/RSSI、AP 已连入的站点 | — |
 | `CAL START \| STOP \| STATUS` | 3-D 磁校准（等价于长按 BOOT） | 立即开始/结束 |
 | `REINIT SENS \| GNSS \| ALL` | 见 §5 | 立即 |
@@ -498,3 +500,14 @@ HD8040D（实测固件 `3.1509.dcaae6`）**不接受**打开 NMEA 输出：所�
 | `udph udpp udpr udpe cmdp webp` | 推送目标/端口/速率/使能、命令端口、Web 端口 | `TLM` / `SET` |
 
 `FACTORYRESET` 擦掉以上全部，回到 Kconfig/`sdkconfig.defaults` 的编译期值。
+
+### 2.3 免 USB 的三条网络调试路
+
+1. **mDNS**：设备固定宣告 `http://hybridcompass.local/`（`_http._tcp`），
+   换热点/换 IP 都不用重新发现。（注意：手机热点常拦 mDNS 组播；
+   跑 Clash 等代理的电脑会把 `.local` 解析成 fake-ip——把 `*.local`
+   加进 fake-ip-filter 或直连设备 IP。）
+2. **`GET /log?since=<seq>`**（Web）或 `LOG`（任意命令通道）：
+   设备把每条 ESP_LOG 镜像进 16 kB RAM 环（`HC_LOG_RING_KB`），
+   溢出丢最旧并计数。网页 Logs/follow 面板直接滚动看。
+3. **`/cmd?c=...`**（Web）+ UDP 18101：与控制台同一解释器同一语法。

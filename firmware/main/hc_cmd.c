@@ -36,6 +36,7 @@
 #include "hc_board.h"
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_log.h"
 #include "hc_capture.h" /* Codex 2026-12-05 */
 #include "hc_pps.h"
 #include "hc_types.h"
@@ -730,7 +731,7 @@ static void cmd_wifi(out_t *o, const char *rest)
 static void cmd_help(out_t *o)
 {
     app(o, "HC command protocol v1 (see firmware/PROTOCOL.md)\r\n"
-           "  HELP ID STAT CFG SV [ant] IMU SENS NET WS [HZ=n]\r\n"
+           "  HELP ID STAT CFG SV [ant] IMU SENS NET WS [HZ=n] LOG [CLEAR]\r\n"
            "  SET <K>=<V>   K: L(mm) HOF MYAW MRR MRP DEC (deg) UDPH UDPP UDPR WEBP CMDP\r\n"
            "               TXP SSID SIP APSSID APCH BAUD0183 (see GET for the full list)\r\n"
            "               CMDP TXP SSID SIP WPASS APSSID APCH APPASS\r\n"
@@ -934,6 +935,27 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
     } else if ((rest = word(s, "IP"))) {
         (void)rest;
         cmd_ip(&o);
+    } else if ((rest = word(s, "LOG"))) {
+        /* Read the device's own log ring over any transport. This plus the
+         * Web panel is what replaces the USB serial monitor. */
+        if (rest && word(rest, "CLEAR")) {
+            hc_log_capture_clear();
+            app(&o, "OK log ring cleared (seq stays %lu)\r\n",
+                (unsigned long)hc_log_seq());
+        } else {
+            char *tmp = malloc(1600);
+            if (!tmp) {
+                err(&o, "no memory for log tail");
+            } else {
+                uint32_t next = 0;
+                const size_t n = hc_log_tail(0, tmp, 1600, &next);
+                app(&o, "LOG seq=%lu dropped=%lu last %u bytes (LOG CLEAR to empty)\r\n",
+                    (unsigned long)next, (unsigned long)hc_log_dropped(), (unsigned)n);
+                app(&o, "%s", tmp);
+                free(tmp);
+            }
+            (void)rest;
+        }
     } else if ((rest = word(s, "WS"))) {
         /* WebSocket status-push rate for the Web page. Same interpreter, so it
          * works over the serial console and UDP too, not just the dropdown. */

@@ -19,3 +19,4 @@ __pycache__/
 # the committed template is sdkconfig.local.defaults.example
 sdkconfig.local.defaults
 !sdkconfig.local.defaults.example
+managed_components/

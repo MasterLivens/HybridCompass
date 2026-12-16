@@ -42,6 +42,12 @@ echo
 "$here/build/lc29h_proto_test"
 echo
 
+# ---- 1c. log ring mirror (the no-USB-cable debug path) ----------------------
+"$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
+      -o "$here/build/hc_log_test" "$here/hc_log_test.c" "$main/hc_log.c"
+"$here/build/hc_log_test"
+echo
+
 # ---- 2. carrier-phase solver -----------------------------------------------
 "$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
       -o "$here/build/solver_test" "$here/solver_test.c" "$main/solver.c" "$main/hd_proto.c"

@@ -28,6 +28,9 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#if CONFIG_HC_ENABLE_MDNS
+#include "mdns.h"                 /* after sdkconfig.h: the guard needs it */
+#endif
 
 #include "hc_cfg.h"
 #include "hc_types.h"
@@ -386,6 +389,9 @@ static esp_err_t apply_role(int mode)
 {
     ESP_RETURN_ON_ERROR(ensure_driver(), TAG, "driver");
 
+#if CONFIG_HC_ENABLE_MDNS
+    mdns_free();                           /* not running: fine */
+#endif
     esp_wifi_stop();                       /* ESP_ERR_WIFI_NOT_STARTED: fine   */
     xEventGroupClearBits(s_ev, BIT_STA_UP | BIT_GOT_IP | BIT_AP_UP);
     snprintf(s_ip, sizeof s_ip, "0.0.0.0");
@@ -443,6 +449,19 @@ static esp_err_t apply_role(int mode)
         ESP_LOGI(TAG, "station starting, joining '%s' (scan left to the driver)...",
                  g_cfg.wifi_ssid);
     }
+#if CONFIG_HC_ENABLE_MDNS
+    /* The bench stops knowing the IP the moment the hotspot re-dials, and that
+     * is how people end up back on the USB cable. <name>.local never changes.
+     * _http._tcp so network browsers/discovery tools list it too. */
+    if (mdns_init() == ESP_OK) {
+        mdns_hostname_set(CONFIG_HC_MDNS_HOSTNAME);
+        mdns_instance_name_set("HybridCompass GNSS compass");
+        mdns_service_add(NULL, "_http", "_tcp", (uint16_t)(g_cfg.web_port ? g_cfg.web_port : 80),
+                         NULL, 0);
+        ESP_LOGI(TAG, "mDNS: http://%s.local/ (role=%s)", CONFIG_HC_MDNS_HOSTNAME,
+                 mode == HC_WIFI_AP ? "AP" : "STA");
+    }
+#endif
     return ESP_OK;
 }
 

@@ -408,6 +408,11 @@ I app:    TIME: nav time a1 434660.000 s  a2 434660.000 s  agree to +0.000 s
 ```text
 WIFI MODE=STA SSID=LivensOffice2 PASS=xxxx            # 加入路由器（DHCP），日志里会打 IP
 WIFI MODE=AP  APSSID=HCbench APPASS=bench1234 APCH=6   # 设备自建网络，固定 192.168.4.1
+
+免 USB 调试（v0.5 起）：设备宣告 **http://hybridcompass.local/**（mDNS，
+`_http._tcp`）；网页有 20 Hz 指南针、诊断区、命令框、日志 follow 面板；
+`GET /log?since=N` / `LOG` 读 16 kB RAM 日志环（含开机 banner）。
+热点拦 mDNS 组播或本机代理劫持 .local 时，退回 status.json 里报的 IP。
 WIFI MODE=OFF                                          # 关射频（RF 干净测量 / 功耗红线）
 IP                                                     # 角色、实际在跑的角色、IP/掩码/网关/MAC/信道/RSSI/AP 站点
 ```

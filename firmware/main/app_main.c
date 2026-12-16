@@ -32,6 +32,7 @@
 #include "hc_bsp.h"
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_log.h"
 #include "hc_capture.h" /* Codex 2026-12-05 */
 #include "hc_pps.h"
 #include "hc_types.h"
@@ -601,6 +602,11 @@ void app_main(void)
     if (CONFIG_HC_BOOT_LOG_DELAY_MS > 0) {
         vTaskDelay(pdMS_TO_TICKS(CONFIG_HC_BOOT_LOG_DELAY_MS));
     }
+
+    /* Mirror every ESP_LOG line into the RAM ring first: 'LOG' and the Web
+     * Logs panel then cover the whole session, which is the point - the USB
+     * serial cable should no longer be required to debug this device. */
+    hc_log_capture_init(CONFIG_HC_LOG_RING_KB);
 
     ESP_LOGI(TAG, "=========================================================");
     ESP_LOGI(TAG, " HybridCompass firmware — ESP32-S3-WROOM-1-N16R8");

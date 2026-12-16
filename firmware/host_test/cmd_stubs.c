@@ -381,3 +381,14 @@ esp_err_t hc_wifi_start(void)
     s_wifi_running = (int)g_cfg.wifi_mode;
     return ESP_OK;
 }
+
+/* --- log ring (real one is host-tested by hc_log_test) --- */
+#include "hc_log.h"
+static uint32_t s_lseq;
+esp_err_t hc_log_capture_init(int kb) { (void)kb; return ESP_OK; }
+uint32_t  hc_log_seq(void) { return s_lseq; }
+uint32_t  hc_log_dropped(void) { return 0; }
+void      hc_log_capture_clear(void) { s_lseq = 0; }
+void      hc_log_capture_write(const char *l, size_t n) { (void)l; (void)n; s_lseq++; }
+size_t    hc_log_tail(uint32_t since, char *out, size_t cap, uint32_t *next)
+{ (void)since; if (next) *next = s_lseq; if (cap) out[0] = 0; return 0; }

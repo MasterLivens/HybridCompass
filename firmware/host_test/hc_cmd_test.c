@@ -12,6 +12,7 @@
 
 #include "hc_cfg.h"
 #include "hc_cmd.h"
+#include "hc_log.h"
 #include "hc_types.h"      /* hc_copy_str() */
 
 /* from cmd_stubs.c */
@@ -443,6 +444,15 @@ int main(void)
     CHECK(web_stub_ws_hz() == 2 && has("2 Hz"));
     run("WS HZ=999");
     CHECK(web_stub_ws_hz() == 50);
+
+    /* LOG: read the device log ring without a serial cable. */
+    run("LOG");
+    CHECK(has("LOG seq="));
+    hc_log_capture_write("x\n", 2);   /* via the stub */
+    run("LOG");
+    CHECK(has("seq=1"));
+    run("LOG CLEAR");
+    CHECK(has("cleared"));
 
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;
