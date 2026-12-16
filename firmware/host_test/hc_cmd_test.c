@@ -63,6 +63,8 @@ int web_stub_starts(void);
 unsigned nmea0183_stub_baud(void);   /* what the 0183 driver was last set to */
 int web_stub_stops(void);
 void web_stub_reset(void);
+int  web_stub_ws_hz(void);
+void web_stub_ws_reset(void);
 
 int main(void)
 {
@@ -430,6 +432,18 @@ int main(void)
     CHECK(web_stub_starts() == 1);
     run("WIFI MODE=OFF");
     CHECK(web_stub_stops() == 1);
+    /* Web ws push rate: 'WS HZ=n' works on every transport, not just the
+     * page's dropdown, and 'WS' alone must report what is live now. */
+    web_stub_ws_reset();
+    run("WS");
+    CHECK(has("push=20 Hz"));
+    run("WS HZ=5");
+    CHECK(web_stub_ws_hz() == 5);
+    run("WS 2");
+    CHECK(web_stub_ws_hz() == 2 && has("2 Hz"));
+    run("WS HZ=999");
+    CHECK(web_stub_ws_hz() == 50);
+
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }

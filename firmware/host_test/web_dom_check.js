@@ -26,7 +26,7 @@ const fixed = {
   gnsshd: 211.5, maghdg: 217.5, magdec: -3.0,
   nsat: 30, gnssage: 42,
   lat: 22.7096340, lon: 114.3891550, posage: 483,
-  magcal: 'stored', rssi: -73, wifi: 'STA up', udp: 'pushing (18100)',
+  magcal: 'stored', rssi: -73, wifi: 'STA up', udp: 'pushing (18100)', hz: 20,
   gbaud: 460800, kbps: [2.3, 1.2], pct: [5, 3], nmea: [30011, 4], ckerr: [5086, 0],
   mod0: 'LC29HEANR11A03S_RSA', mod1: '',
   bl: 0.726, acc: 0.52, qual: 4,
@@ -43,7 +43,7 @@ const suppressed = {
   gnsshd: 133.9, maghdg: 326.5, magdec: -3.0,
   nsat: 0, gnssage: -1,
   lat: null, posage: -1,
-  magcal: 'none', rssi: -73, wifi: 'STA up', udp: 'off',
+  magcal: 'none', rssi: -73, wifi: 'STA up', udp: 'off', hz: 5,
   gbaud: 460800, kbps: [2.1, 1.2], pct: [4, 3], nmea: [120, 2], ckerr: [20, 0],
   mod0: 'LC29HEANR11A03S_RSA', mod1: '',
   bl: null, acc: null, qual: 0,
@@ -123,6 +123,8 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   check('dx: effective config values',
         dx.indexOf('bl 730 mm  dec -3  myaw -170.2') >= 0);
   check('dx: system row', dx.indexOf('free heap 113 kB') >= 0);
+  check('push-rate selector initialised from status.json',
+        els.hz.value === '20');
 
   /* ---- 2: suppressed / no data at all ---- */
   for (const id in els) { els[id].innerHTML = ''; els[id].textContent = ''; els[id].style = {}; }

@@ -287,6 +287,11 @@ bool hc_web_running(void) { return s_web_starts > s_web_stops; }
 esp_err_t hc_web_start(void) { s_web_starts++; return ESP_OK; }
 void      hc_web_stop(void)  { if (hc_web_running()) { s_web_stops++; } }
 void      hc_web_report_udp(bool r, int p) { (void)r; (void)p; }
+static int s_ws_hz = 20;
+void      hc_web_set_push_hz(int hz) { if (hz < 0) hz = 0; if (hz > 50) hz = 50; s_ws_hz = hz; }
+int       hc_web_push_hz(void) { return s_ws_hz; }
+int       web_stub_ws_hz(void) { return s_ws_hz; }
+void      web_stub_ws_reset(void) { s_ws_hz = 20; }
 int       web_stub_starts(void) { return s_web_starts; }
 int       web_stub_stops(void)  { return s_web_stops; }
 void      web_stub_reset(void)  { s_web_starts = s_web_stops = 0; }

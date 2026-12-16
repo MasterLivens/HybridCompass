@@ -50,6 +50,9 @@ static httpd_handle_t s_srv;
 static int s_hits;
 static bool s_udp_running;
 static int s_udp_port;
+/* WebSocket status push rate (Hz, 0 = off). Runtime-only: a viewing
+ * preference, not a navigation setting. 'WS HZ=n' changes it. */
+static int s_push_hz = 20;
 
 void hc_web_report_udp(bool running, int port)
 {
@@ -88,6 +91,9 @@ static const char PAGE[] =
     "<path d='M50 24 L54 52 L50 48 L46 52 Z' fill='#4bd'/></svg></div>"
     "<div id=lg></div>"
     "<div id=aux class=dim></div>"
+    "<p class=dim>ws push <select id=hz onchange='pzh(this.value)'>"
+    "<option>1</option><option>2</option><option>5</option>"
+    "<option>10</option><option>20</option></select> Hz</p>"
     "<h3>Diagnostics</h3><pre id=dx class=dim></pre>"
     "<h3>Command</h3><form onsubmit='return go()'>"
     "<input id=c placeholder='STAT | WIFI STATUS | SET MYAW=-170.2 | TLM HOST=192.168.6.139 ON'>"
@@ -99,9 +105,11 @@ static const char PAGE[] =
     "function f(v,n){if(v==null||!isFinite(v))return '--';return Number(v).toFixed(n)}"
     "async function go(){var q=await fetch('/cmd?c='+encodeURIComponent(document.getElementById('c').value));document.getElementById('o').textContent=await q.text();return false}"
     "var nb=0;"
+    "var hz0=0;function pzh(v){try{fetch('/cmd?c='+encodeURIComponent('WS HZ='+v))}catch(e){}}"
     "var busy=0;async function tick(){if(busy)return;busy=1;var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){nb++;"
     "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';busy=0;return}nb=0;busy=0;render(d)}"
     "function render(d){"
+    "if(!hz0&&d.hz){document.getElementById('hz').value=String(d.hz);hz0=1}"
     "document.getElementById('id').textContent=d.ip+' up '+d.up+'s';"
     "var h=d.hdg_true,ok=d.valid&&h!=null;"
     "var g=(d.gnsshd==null||!isFinite(d.gnsshd))?null:d.gnsshd;"
@@ -286,9 +294,9 @@ static size_t build_json(char *buf, size_t cap)
         } else {
             snprintf(wdesc, sizeof wdesc, "off");
         }
-        jb(&b, ",\"rssi\":%d,\"wifi\":\"%s\",\"udp\":\"%s (%u)\"",
+        jb(&b, ",\"rssi\":%d,\"wifi\":\"%s\",\"udp\":\"%s (%u)\",\"hz\":%d",
            hc_wifi_rssi(), wdesc,
-           s_udp_running ? "pushing" : "off", (unsigned)s_udp_port);
+           s_udp_running ? "pushing" : "off", (unsigned)s_udp_port, s_push_hz);
     }
     jb(&b, "}");
     return b.n;
@@ -364,6 +372,31 @@ static void ws_push_cb(void *arg)
     }
 }
 #endif
+
+void hc_web_set_push_hz(int hz)
+{
+    if (hz < 0) {
+        hz = 0;
+    }
+    if (hz > 50) {
+        hz = 50;                /* above this the frames are fiction anyway:
+                                 * the module only solves 10 Hz */
+    }
+    s_push_hz = hz;
+#if CONFIG_HTTPD_WS_SUPPORT
+    if (s_ws_timer) {
+        esp_timer_stop(s_ws_timer);
+        if (hz > 0) {
+            esp_timer_start_periodic(s_ws_timer, 1000000 / (uint64_t)hz);
+        }
+    }
+#endif
+}
+
+int hc_web_push_hz(void)
+{
+    return s_push_hz;
+}
 
 /* --------------------------------------------------------------------- /cmd */
 static void url_decode(const char *src, char *dst, size_t cap)
@@ -461,8 +494,8 @@ esp_err_t hc_web_start(void)
     {
         static const esp_timer_create_args_t ta = { .callback = ws_push_cb,
                                                     .name = "ws_push" };
-        if (esp_timer_create(&ta, &s_ws_timer) == ESP_OK) {
-            esp_timer_start_periodic(s_ws_timer, 50000);   /* 20 Hz */
+        if (esp_timer_create(&ta, &s_ws_timer) == ESP_OK && s_push_hz > 0) {
+            esp_timer_start_periodic(s_ws_timer, 1000000 / (uint64_t)s_push_hz);
         }
     }
 #endif

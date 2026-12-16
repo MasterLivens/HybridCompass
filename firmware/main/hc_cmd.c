@@ -730,7 +730,7 @@ static void cmd_wifi(out_t *o, const char *rest)
 static void cmd_help(out_t *o)
 {
     app(o, "HC command protocol v1 (see firmware/PROTOCOL.md)\r\n"
-           "  HELP ID STAT CFG SV [ant] IMU SENS NET\r\n"
+           "  HELP ID STAT CFG SV [ant] IMU SENS NET WS [HZ=n]\r\n"
            "  SET <K>=<V>   K: L(mm) HOF MYAW MRR MRP DEC (deg) UDPH UDPP UDPR WEBP CMDP\r\n"
            "               TXP SSID SIP APSSID APCH BAUD0183 (see GET for the full list)\r\n"
            "               CMDP TXP SSID SIP WPASS APSSID APCH APPASS\r\n"
@@ -934,6 +934,24 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
     } else if ((rest = word(s, "IP"))) {
         (void)rest;
         cmd_ip(&o);
+    } else if ((rest = word(s, "WS"))) {
+        /* WebSocket status-push rate for the Web page. Same interpreter, so it
+         * works over the serial console and UDP too, not just the dropdown. */
+        int hz = -1;
+        float x = 0.0f;
+        if (rest && num_at(rest, "HZ", &x)) {
+            hz = (int)(x + 0.5f);
+        } else if (rest && *rest && parse_num(rest, &x)) {
+            hz = (int)(x + 0.5f);        /* bare 'WS 5' also accepted */
+        }
+        if (hz < 0) {
+            app(&o, "WS web=%s push=%d Hz (WS HZ=1|2|5|10|20)\r\n",
+                hc_web_running() ? "up" : "down", hc_web_push_hz());
+        } else {
+            hc_web_set_push_hz(hz);
+            app(&o, "OK web ws push now %d Hz%s\r\n", hc_web_push_hz(),
+                hz > 50 ? " (clamped to 50)" : (hz == 0 ? " (push off, page polls)" : ""));
+        }
     } else if ((rest = word(s, "RAWLOG"))) {
         /* Codex 2026-12-05: bounded polling, disabled after reboot/inactivity. */
         return hc_capture_command(rest, out, cap);
