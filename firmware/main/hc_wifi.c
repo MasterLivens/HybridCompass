@@ -454,12 +454,23 @@ static esp_err_t apply_role(int mode)
      * is how people end up back on the USB cable. <name>.local never changes.
      * _http._tcp so network browsers/discovery tools list it too. */
     if (mdns_init() == ESP_OK) {
-        mdns_hostname_set(CONFIG_HC_MDNS_HOSTNAME);
-        mdns_instance_name_set("HybridCompass GNSS compass");
+        char host[HC_CFG_MDNS_MAX];
+        char mac[20];
+        char inst[HC_CFG_NAME_MAX + 32];
+        hc_cfg_mdns_host(host, sizeof host);
+        hc_cfg_mac_str(mac, sizeof mac);
+        if (g_cfg.dev_name[0] != '\0') {
+            snprintf(inst, sizeof inst, "%s (%s)", g_cfg.dev_name, mac);
+        } else {
+            snprintf(inst, sizeof inst, "HybridCompass GNSS compass (%s)", mac);
+        }
+        mdns_hostname_set(host);
+        mdns_instance_name_set(inst);
         mdns_service_add(NULL, "_http", "_tcp", (uint16_t)(g_cfg.web_port ? g_cfg.web_port : 80),
                          NULL, 0);
-        ESP_LOGI(TAG, "mDNS: http://%s.local/ (role=%s)", CONFIG_HC_MDNS_HOSTNAME,
-                 mode == HC_WIFI_AP ? "AP" : "STA");
+        ESP_LOGI(TAG, "mDNS: http://%s.local/  name='%s' mac=%s (role=%s)",
+                 host, g_cfg.dev_name[0] ? g_cfg.dev_name : "HybridCompass",
+                 mac, mode == HC_WIFI_AP ? "AP" : "STA");
     }
 #endif
     return ESP_OK;

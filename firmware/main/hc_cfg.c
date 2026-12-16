@@ -2,11 +2,13 @@
  * hc_cfg.c — NVS persistence for the user parameters.
  */
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "esp_mac.h"
 #include "sdkconfig.h"
 
 #include "hc_cfg.h"
@@ -89,6 +91,25 @@ void hc_cfg_set_defaults(void)
     g_cfg.cal_n = 0;
 }
 
+void hc_cfg_mac_str(char *out, size_t cap)
+{
+    uint8_t mac[6] = { 0 };
+    (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(out, cap, "%02X:%02X:%02X:%02X:%02X:%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+void hc_cfg_mdns_host(char *out, size_t cap)
+{
+    if (g_cfg.mdns_host[0] != '\0') {
+        snprintf(out, cap, "%s", g_cfg.mdns_host);
+        return;
+    }
+    uint8_t mac[6] = { 0 };
+    (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(out, cap, "%s-%02x%02x", CONFIG_HC_MDNS_HOSTNAME, mac[4], mac[5]);
+}
+
 esp_err_t hc_cfg_load(void)
 {
     hc_cfg_set_defaults();
@@ -121,6 +142,8 @@ esp_err_t hc_cfg_load(void)
         n = sizeof g_cfg.ap_ssid;    nvs_get_str(h, "apssid", g_cfg.ap_ssid,   &n);
         n = sizeof g_cfg.ap_pass;    nvs_get_str(h, "appass", g_cfg.ap_pass,   &n);
         n = sizeof g_cfg.tlm_host;   nvs_get_str(h, "udph",   g_cfg.tlm_host,  &n);
+        n = sizeof g_cfg.dev_name;   nvs_get_str(h, "dname",  g_cfg.dev_name,  &n);
+        n = sizeof g_cfg.mdns_host;  nvs_get_str(h, "mhost",  g_cfg.mdns_host, &n);
         uint32_t v = 0;
         if (nvs_get_u32(h, "udpp", &v) == ESP_OK) { g_cfg.tlm_port = (uint16_t)v; }
         v = 0;
@@ -205,6 +228,8 @@ esp_err_t hc_cfg_save(void)
     nvs_set_str(h, "apssid", g_cfg.ap_ssid);
     nvs_set_str(h, "appass", g_cfg.ap_pass);
     nvs_set_str(h, "udph",   g_cfg.tlm_host);
+    nvs_set_str(h, "dname",  g_cfg.dev_name);
+    nvs_set_str(h, "mhost",  g_cfg.mdns_host);
     nvs_set_u32(h, "udpp",  g_cfg.tlm_port);
     nvs_set_u32(h, "cmdp",  g_cfg.cmd_port);
     nvs_set_u32(h, "webp",  g_cfg.web_port);

@@ -397,3 +397,13 @@ size_t    hc_log_tail(uint32_t since, char *out, size_t cap, uint32_t *next)
 #include "hc_ota.h"
 void hc_ota_report(char *out, size_t cap) { snprintf(out, cap, "slot=ota_0 boot=ota_0"); }
 void hc_ota_boot_ok(void) { }
+
+/* --- MAC identity (fixed fake MAC so NAME output is deterministic) --- */
+#include "esp_mac.h"
+esp_err_t esp_read_mac(uint8_t *mac, esp_mac_type_t type)
+{
+    (void)type;
+    mac[0] = 0x90; mac[1] = 0x50; mac[2] = 0x4A;
+    mac[3] = 0x23; mac[4] = 0x9F; mac[5] = 0x12;
+    return ESP_OK;
+}

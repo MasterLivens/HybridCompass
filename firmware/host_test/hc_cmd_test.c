@@ -445,6 +445,22 @@ int main(void)
     run("WS HZ=999");
     CHECK(web_stub_ws_hz() == 50);
 
+    /* Multi-device identity: MAC-suffixed mDNS label + human NAME. The stub
+     * MAC ends 9f:12, so the auto label must carry "9f12" - collision between
+     * two flashed-everything devices becomes impossible by construction. */
+    run("NAME");
+    CHECK(has("9f12") && has("url=http://hybridcompass-9f12.local/"));
+    run("NAME stern");
+    CHECK(has("name='stern'") && has("9f12"));
+    run("NAME");
+    CHECK(has("NAME stern") && has("9f12"));
+    run("SET HOST=stern-cabin");
+    run("NAME");
+    CHECK(has("http://stern-cabin.local/"));
+    run("SET HOST=AUTO");
+    run("NAME");
+    CHECK(has("http://hybridcompass-9f12.local/"));
+
     /* LOG: read the device log ring without a serial cable. */
     run("LOG");
     CHECK(has("LOG seq="));

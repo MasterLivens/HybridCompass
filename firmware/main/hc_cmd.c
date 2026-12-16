@@ -747,7 +747,8 @@ static void cmd_help(out_t *o)
            "  HDSEND [ANT=1|2|ALL] CLS=hh ID=hh [PAY=hexhex]   raw protocol frame + ACK\r\n"
            "  HDSEND LIST                      (known class/id and what to try)\r\n"
            "  RAWLOG ON|OFF|READ|STATUS               (Codex raw UART capture)\r\n"
-           "  LOG LEVEL=<none|error|warn|info|debug|verbose>\r\n");
+           "  LOG LEVEL=<none|error|warn|info|debug|verbose>\r\n"
+           "  NAME [text] [HOST=label]          (who am I on a multi-device net)\r\n");
 }
 
 /* ------------------------------------------------------------------ HDSEND */
@@ -1085,8 +1086,17 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
         if (strcasecmp(key, "SSID") == 0 || strcasecmp(key, "WPASS") == 0 ||
             strcasecmp(key, "SIP") == 0 || strcasecmp(key, "APSSID") == 0 ||
             strcasecmp(key, "APPASS") == 0 || strcasecmp(key, "APCH") == 0 ||
-            strcasecmp(key, "UDPH") == 0) {
-            if (strcasecmp(key, "SSID") == 0) {
+            strcasecmp(key, "UDPH") == 0 || strcasecmp(key, "NAME") == 0 ||
+            strcasecmp(key, "HOST") == 0) {
+            if (strcasecmp(key, "NAME") == 0) {
+                hc_copy_str(g_cfg.dev_name, sizeof g_cfg.dev_name, vbuf);
+            } else if (strcasecmp(key, "HOST") == 0) {
+                if (vbuf[0] != '\0' && strcasecmp(vbuf, "AUTO") != 0) {
+                    hc_copy_str(g_cfg.mdns_host, sizeof g_cfg.mdns_host, vbuf);
+                } else {
+                    g_cfg.mdns_host[0] = '\0';
+                }
+            } else if (strcasecmp(key, "SSID") == 0) {
                 hc_copy_str(g_cfg.wifi_ssid, sizeof g_cfg.wifi_ssid, vbuf);
             } else if (strcasecmp(key, "WPASS") == 0) {
                 hc_copy_str(g_cfg.wifi_pass, sizeof g_cfg.wifi_pass, vbuf);
@@ -1238,7 +1248,9 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
         }
         /* The network keys are readable too - but the two secrets come back as
          * 'set', never as the password. */
-        if      (strcasecmp(k, "UDPH")   == 0) { app(&o, "UDPH=%s\r\n", g_cfg.tlm_host); }
+        if      (strcasecmp(k, "NAME")   == 0) { app(&o, "NAME=%s\r\n", g_cfg.dev_name); }
+        else if (strcasecmp(k, "HOST")   == 0) { app(&o, "HOST=%s\r\n", g_cfg.mdns_host); }
+        else if (strcasecmp(k, "UDPH")   == 0) { app(&o, "UDPH=%s\r\n", g_cfg.tlm_host); }
         else if (strcasecmp(k, "UDPP")   == 0) { app(&o, "UDPP=%u\r\n", (unsigned)g_cfg.tlm_port); }
         else if (strcasecmp(k, "UDPR")   == 0) { app(&o, "UDPR=%u\r\n", (unsigned)g_cfg.tlm_rate_hz); }
         else if (strcasecmp(k, "WEBP")   == 0) { app(&o, "WEBP=%u\r\n", (unsigned)g_cfg.web_port); }
@@ -1289,6 +1301,50 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
             if (!found) {
                 err(&o, "unknown log level");
             }
+        }
+    } else if ((rest = word(s, "NAME"))) {
+        char host[HC_CFG_MDNS_MAX], mac[20];
+        hc_cfg_mac_str(mac, sizeof mac);
+        if (rest && *rest) {
+            char nbuf[HC_CFG_NAME_MAX];
+            snprintf(nbuf, sizeof nbuf, "%s", ltrim((char *)rest));
+            char *ne = nbuf;
+            while (*ne && !isspace((unsigned char)*ne)) {
+                ne++;
+            }
+            *ne = '\0';
+            if (strcasecmp(nbuf, "HOST") == 0) {
+                nbuf[0] = '\0';
+            } else if (strlen(nbuf) >= HC_CFG_NAME_MAX) {
+                err(&o, "NAME too long (max 23 chars)");
+                return (int)o.n;
+            }
+            hc_copy_str(g_cfg.dev_name, sizeof g_cfg.dev_name, nbuf);
+            /* optional second token: HOST=... pins the mDNS label verbatim */
+            const char *r2 = rest + strlen(nbuf);
+            while (*r2 == ' ') { r2++; }
+            if (strncasecmp(r2, "HOST=", 5) == 0) {
+                char hbuf[HC_CFG_MDNS_MAX];
+                snprintf(hbuf, sizeof hbuf, "%s", r2 + 5);
+                char *he = hbuf;
+                while (*he && !isspace((unsigned char)*he)) { he++; }
+                *he = '\0';
+                if (*hbuf && strcasecmp(hbuf, "AUTO") != 0) {
+                    hc_copy_str(g_cfg.mdns_host, sizeof g_cfg.mdns_host, hbuf);
+                } else {
+                    g_cfg.mdns_host[0] = '\0';    /* AUTO = MAC-suffixed default */
+                }
+            }
+            hc_cfg_mdns_host(host, sizeof host);
+            char msg[128];
+            snprintf(msg, sizeof msg, "identity set: name='%s' -> http://%s.local/ (mac %s)",
+                     g_cfg.dev_name, host, mac);
+            ok(&o, msg);
+        } else {
+            hc_cfg_mdns_host(host, sizeof host);
+            app(&o, "NAME %s  mac=%s  url=http://%s.local/\r\n",
+                g_cfg.dev_name[0] ? g_cfg.dev_name : "(unnamed)", mac, host);
+            app(&o, "     set it: NAME stern  or  NAME stern HOST=stern  (HOST AUTO = MAC suffix)\r\n");
         }
     } else if ((rest = word(s, "REBOOT")) || (rest = word(s, "RESET1"))) {
         (void)rest;

@@ -320,7 +320,13 @@ static size_t build_json(char *buf, size_t cap)
             jb(&b, ",\"ota\":\"%s\"", ota_desc);
         }
 #if CONFIG_HC_ENABLE_MDNS
-        jb(&b, ",\"url\":\"%s.local\"", CONFIG_HC_MDNS_HOSTNAME);
+        {
+            char host[HC_CFG_MDNS_MAX], mac[20];
+            hc_cfg_mdns_host(host, sizeof host);
+            hc_cfg_mac_str(mac, sizeof mac);
+            jb(&b, ",\"url\":\"%s.local\",\"name\":\"%s\",\"mac\":\"%s\"",
+               host, g_cfg.dev_name, mac);
+        }
 #else
         jb(&b, ",\"url\":\"\"");
 #endif

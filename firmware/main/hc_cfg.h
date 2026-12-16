@@ -10,6 +10,8 @@
 #include "esp_err.h"
 
 #define HC_CFG_HOST_MAX 40      /* IPv4 dotted quad or hostname            */
+#define HC_CFG_NAME_MAX  24     /* human label shown in mDNS/Web/ID        */
+#define HC_CFG_MDNS_MAX  32     /* mDNS label: <= 63 total, keep room       */
 #define HC_CFG_SSID_MAX  33
 #define HC_CFG_PASS_MAX  64
 
@@ -44,6 +46,13 @@ typedef struct {
      * bring-up on a USB supply, and a board that brown-out-loops can corrupt the
      * very NVS it is writing, so the firmware stops trying (see app_main). */
     uint8_t  radio_boot_tries;
+    /* Device identity. Two devices on one LAN used to be indistinguishable:
+     * both shouted the same compiled mDNS name (collision), and a UDP host
+     * listening on 18101 could not tell whose HDT it was logging. The mDNS
+     * hostname always carries the last two MAC octets unless the user pins a
+     * HOST= explicitly; NAME is the human label in the browser/ID. */
+    char     dev_name[HC_CFG_NAME_MAX];
+    char     mdns_host[HC_CFG_MDNS_MAX];
     char     tlm_host[HC_CFG_HOST_MAX];
     uint16_t tlm_port;
     uint16_t cmd_port;
@@ -101,6 +110,12 @@ extern "C" {
 #endif
 
 void hc_cfg_set_defaults(void);
+/* Identity strings shared by mDNS / Web / command layer. hc_cfg_mdns_host()
+ * returns the mDNS label: the user's HOST= if set, else the compiled default
+ * with the MAC suffix appended so two units can never collide. */
+void hc_cfg_mdns_host(char *out, size_t cap);
+void hc_cfg_mac_str(char *out, size_t cap);
+
 esp_err_t hc_cfg_load(void);     /* NVS init + load, defaults on first run */
 /** Clamp/validate every value after an external (socket-driven) change. */
 void hc_cfg_sanitize(void);

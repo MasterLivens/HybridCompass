@@ -99,7 +99,16 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 
 ---
 
-## 二、命令接口
+## 二点三、网络里多台设备如何区分
+
+1. **mDNS 主机名自动带 MAC 后缀**：每台出厂即 `hybridcompass-<mac4>.local`；
+   `SET HOST=stern` 可钉成 `stern.local`（HOST 允许纯数字开头，mDNS 标签合法），
+   `SET HOST=AUTO` 恢复自动。
+2. **NAME = 人类标签**：出现在 mDNS 实例名、`status.json` 的 `name`、`ID`、
+   `discover.py` 表格里。UDP 遥测流里若多台同网段共用监听端口，用 `status.json`
+   的 `mac` 对齐身份（HDT 本身不带源 ID，N2K 侧靠不同 `SET N2KSA=n` 区分）。
+3. **发现**：`python host_test/discover.py`（zeroconf 走组播，不受代理 fake-ip
+   影响）列出 NAME / mDNS / MAC / IP / 当前航向。
 
 一条 ASCII 行，`\r\n` 结尾（换行可省），大小写不敏感；回复是纯文本行。
 **同一个解释器**同时服务 UDP、Web 表单和 GNSS UART 旁路，所以语法只有一处定义。
@@ -120,7 +129,8 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 | 命令 | 作用 | 生效时机 |
 |---|---|---|
 | `HELP` | 命令一览 | — |
-| `ID` | 固件版本、IDF 版本、基线、N2K SA、复位原因、内部堆 | — |
+| `ID` | 固件版本、IDF 版本、基线、N2K SA、复位原因、内部堆、OTA 槽位 | — |
+| `NAME [文本] [HOST=标签]` | 多设备身份：mDNS 名默认 = 编译默认 + MAC 后两字节（`hybridcompass-3734.local`），永不冲突；`NAME 艉机` 设显示名，`HOST=AUTO` 回自动 | 名字即刻进 `status.json`/`ID`；mDNS 实例名重启后刷新（主机名启动即带 MAC，无需重启） |
 | `STAT` | 一行一条：解算/漏斗/传感器/GNSS 计数/PPS/总线/网络 | — |
 | `CFG` | 全部参数及可直接复制的 `SET` 行 | — |
 | `GET <K>` | 读单个参数 | — |
