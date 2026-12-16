@@ -222,7 +222,14 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
     (void)arg; (void)base;
     switch (id) {
     case WIFI_EVENT_STA_START:
-        esp_wifi_connect();
+        /* Ignoring this return code used to be the silent failure mode: a
+         * refused connect produces NO event, and every retry path here is
+         * event-driven - so one early failure (driver busy, SSID not yet
+         * set after a corrupt NVS load) meant the station sat at ip=0.0.0.0
+         * forever and the bench read it as "Wi-Fi does not auto-connect". */
+        if (esp_wifi_connect() != ESP_OK) {
+            wifi_retry_later(2000000);
+        }
         break;
     case WIFI_EVENT_STA_CONNECTED:
         s_retry_fail_s = 0;
