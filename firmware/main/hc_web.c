@@ -72,7 +72,7 @@ static const char PAGE[] =
     ".dim{color:#789}.ok{color:#5d5}.bad{color:#f66}"
     "#d{width:280px;height:280px;margin:.4em auto;position:relative}"
     "#rose,#pin,#pin2{position:absolute;inset:0}"
-    "#pin,#pin2{transition:transform .15s linear;transform-origin:50% 50%}"
+    "#pin,#pin2{transition:transform .1s linear;transform-origin:50% 50%}"
     "#hdg{font-size:2.6em;font-weight:700}"
     "h3{font-size:1em;margin:.8em 0 .3em}"
     "input{width:60%;padding:.3em}"
@@ -99,8 +99,8 @@ static const char PAGE[] =
     "function f(v,n){if(v==null||!isFinite(v))return '--';return Number(v).toFixed(n)}"
     "async function go(){var q=await fetch('/cmd?c='+encodeURIComponent(document.getElementById('c').value));document.getElementById('o').textContent=await q.text();return false}"
     "var nb=0;"
-    "async function tick(){var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){nb++;"
-    "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';return}nb=0;"
+    "var busy=0;async function tick(){if(busy)return;busy=1;var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){nb++;"
+    "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';busy=0;return}nb=0;"
     "document.getElementById('id').textContent=d.ip+' up '+d.up+'s';"
     "var h=d.hdg_true,ok=d.valid&&h!=null;"
     "var g=(d.gnsshd==null||!isFinite(d.gnsshd))?null:d.gnsshd;"
@@ -130,8 +130,8 @@ static const char PAGE[] =
     "'Compass    hdg '+f(d.maghdg,1)+' '+(d.magage<0?'no data':d.magage+'ms')+'  cal '+d.magcal+'  bridge '+(d.bvalid?f(d.bridge,1)+' uT':'measuring')+'  '+d.gate+'\\n'+"
     "'Output     N2K tx '+d.out[0]+' err '+d.out[1]+'  0183 tx '+d.out[2]+' @'+d.baud0183+'\\n'+"
     "'Config     bl '+d.cfgbl+' mm  dec '+d.dec+'  myaw '+d.myaw+'  hofs '+d.hofs+'\\n'+"
-    "'System     free heap '+(d.heap/1024|0)+' kB  up '+d.up+'s';}"
-    "setInterval(tick,500);tick()"
+    "'System     free heap '+(d.heap/1024|0)+' kB  up '+d.up+'s';busy=0}"
+    "setInterval(tick,200);tick()"
     "</script></body></html>";
 
 /* -------------------------------------------------------------- JSON output */

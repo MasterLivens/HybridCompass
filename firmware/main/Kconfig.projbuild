@@ -320,6 +320,18 @@ menu "HybridCompass application"
             power. Raise it if the link is marginal - a weak link costs more TX,
             not less. Also settable at runtime: 'WIFI TXP=60' (NVS 'wtxp').
 
+    config HC_WIFI_NO_POWERSAVE
+        bool "Disable Wi-Fi modem sleep (station role)"
+        default y
+        depends on HC_ENABLE_WIFI
+        help
+            With modem sleep (the driver default) every inbound HTTP request or
+            UDP command can wait 100+ ms at the AP: measured, one status.json
+            fetch took ~100-175 ms, which reads as a laggy debug page. Turning
+            it off costs ~50-90 mA average - nothing on a 12 V boat system,
+            relevant only on a USB 500 mA bench supply, where the GNSS load
+            matters far more anyway. n = restore driver power saving.
+
     # These options always exist (hc_cfg.c reads them unconditionally),
     # even when the radio is compiled out - only the radio is optional.
 

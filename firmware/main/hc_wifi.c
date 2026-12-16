@@ -419,10 +419,14 @@ static esp_err_t apply_role(int mode)
 
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start");
 
-    /* Modem sleep follows the AP's DTIM, so inbound commands can arrive a few
-     * hundred ms late - fine for configuration, and it keeps the average current
-     * well under the power red line. In AP role the driver ignores this. */
-    esp_wifi_set_ps(sta ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+    /* Modem sleep follows the AP's DTIM, so inbound requests can sit at the AP
+     * for 100+ ms: measured, every /status.json fetch took ~100-175 ms with
+     * MIN_MODEM, and the bench reads that as a laggy web page. Power saving is
+     * the right default on USB power, but the debug link is the reason the
+     * radio exists at all, so it is off by default (CONFIG_HC_WIFI_NO_POWERSAVE).
+     * In AP role the driver ignores this. */
+    esp_wifi_set_ps((sta && !CONFIG_HC_WIFI_NO_POWERSAVE) ? WIFI_PS_MIN_MODEM
+                                                          : WIFI_PS_NONE);
 
     /* Measured on the dev board: bringing the radio up from the USB supply trips
      * the brown-out detector. TX current is the part we can trade away, so cap

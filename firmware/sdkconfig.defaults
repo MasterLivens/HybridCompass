@@ -138,3 +138,4 @@ CONFIG_HC_CMD_ENABLE_UART=n
 # packet than have a stuck socket affect the navigation tasks.
 CONFIG_LWIP_SO_REUSE=y
 CONFIG_LWIP_SO_REUSE_RXTOALL=y
+CONFIG_HC_WIFI_NO_POWERSAVE=y
