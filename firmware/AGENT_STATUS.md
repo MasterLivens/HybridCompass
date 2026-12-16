@@ -1,7 +1,8 @@
 # AGENT_STATUS — 给其它 Agent 会话的交接文件
 
 > 本文件是**唯一权威进度快照**。改完固件请更新 §1/§2/§5。
-> 最后更新：2026-12-03，工作目录 `firmware/`，分支 `main`。
+> 最后更新：2026-12-16，工作目录 `firmware/`，分支 `main`。
+> **⚠ 现状：台架已拔 USB 线——一切调试/烧写走网络，见 §0.5。不要试图打开 COM6。**
 > 联网调试层的接口规范在 **`PROTOCOL.md`**；进度快照只看本文件。
 
 ## 0. 30 秒上手
@@ -42,6 +43,47 @@ python host_test/serial_cmd.py COM6 "IP" "WIFI MODE=STA" "SET TXP=60" "IP"
 
 **改了 `main/Kconfig.projbuild` 之后必须 `idf.py reconfigure`**，否则新 `CONFIG_HC_*` 宏不存在，编译报
 `'CONFIG_HC_XXX' undeclared`（已踩过 3 次）。
+
+## 0.5 免 USB 工作流（当前实际工作方式，USB 线已拔掉）
+
+设备：`NAME stern`，mDNS `hybridcompass-3734.local`（自动带 MAC 后缀），
+MAC `44:BD:8D:6F:37:34`，Wi-Fi STA 连热点（IP 会变，用 discover/mDNS 找）。
+双槽 OTA（各 3 MB）+ 回滚已实装实测（commit `6a433e7`）。
+
+```bash
+# 0) 找设备（组播发现，代理 fake-ip 也挡不住）
+"$IDF_TOOLS_PATH/python/v6.1/venv/Scripts/python.exe" host_test/discover.py
+
+# 1) 编译（不接任何线；-Action build 只编不烧）
+powershell.exe -ExecutionPolicy Bypass -File host_test/idf.ps1 -Action build -Overlay local
+
+# 2) 无线烧写 = OTA。写备用槽→重启→启动自检后自动确认；
+#    起不来的新镜像下次复位自动回旧槽。NVS/配置不动。~9 s / 1 MB。
+curl -s -m 120 -X POST --data-binary "@build_local/hybridcompass.bin" http://<IP>/ota
+curl -s http://<IP>/status.json | grep -o '"ota":"[^"]*"'   # slot + PENDING 状态
+
+# 3) 日志（设备内有 16 kB 环形镜像，ANSI 已剥）
+curl "http://<IP>/log?since=0"                     # 网页日志面板同款
+"$IDF.../python.exe" host_test/udp_tool.py cmd <IP> "LOG"
+
+# 4) 命令：UDP 或 HTTP 同一个解释器（PROTOCOL.md §二）
+host_test/udp_tool.py cmd <IP> "STAT net" ; host_test/udp_tool.py cmd <IP> "REBOOT"
+curl "http://<IP>/cmd?c=STAT%20net"
+
+# 5) 实时状态：网页（WS 20 Hz 推送，可选 1/2/5/10/20：WS HZ=n）或 curl status.json
+```
+
+注意：
+- **USB `idf.py flash` 会写 ota_0 并断掉回滚链**；线已拔，别往回退。真要救砖：
+  设备还有 AP 兜底（`WIFI MODE=AP` 192.168.4.1）和串口 REPL（如果线在）。
+- 升级时浏览器页面会断十几秒，页面自动退回轮询并重连，不用管。
+- **网页瘫但 UDP 正常的老病根**：半死 WS 客户端卡死 esp_http_server 单线程。
+  已修（commit `c7cca36`，推送 socket SO_SNDTIMEO=1.5 s）。再遇到
+  "TCP 能连、0 字节响应"先查这个，别再怀疑内存泄漏（实测无泄漏：
+  20 Hz WS×60 s 堆只动 244 B，300 次 HTTP 零泄漏）。
+- 网页 HTML 是 `hc_web.c` 里的 `PAGE[]`（现 ~7 kB），防失控守卫在
+  `host_test/web_page_check.py`（7500 B）。槽位还有 ~2 MB 余量，界面想变漂亮
+  直接把守卫调到 30000 量级即可，路线见 README（gzip 进 rodata / logstore 资产区）。
 
 ## 1. 当前状态：能跑、能量到东西
 
