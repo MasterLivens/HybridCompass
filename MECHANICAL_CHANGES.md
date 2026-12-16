@@ -10,19 +10,21 @@
 ## 1. 跨会话待同步变更看板（Quick Sync Board）
 
 - **当前生效结构基线**：
-  - **标定与动态对标测试治具**：**`Test Jig v4.1`**（2026-11-27 升级归档：手动 `5°` 锁销分度 + `830 mm` 远置屏蔽步进快慢速双模 + **`0°/±15°/±30°` 全倾角自调平伸缩铰接双滚轮长基线支脚**，全向布尔干涉 `0.0000 mm³`，全套 16 款打印件 `Solids = 1`）
-  - **船用防水外壳组件**：`Enclosure v0.0`（规划启动态，已输出面向 `PCB v1.0` 的壳体预留包络与接口密封策略约束）
+  - **标定与动态对标测试治具**：**`Test Jig v4.1`**（手动 `5°` 锁销分度 + `830 mm` 远置屏蔽步进快慢速双模 + 全倾角自调平伸缩双滚轮支脚）
+  - **船用防水外壳组件（`Y3-Final v2`）**：**`Enclosure v2.0`**（2026-12-06 1:1 严格对齐 `17_Y3_TOP_AND_BOTTOM_VIEWS.md` 正俯视与正仰视图：前后平头圆角 `26/34 mm` 的 65:35 非对称风筝菱形 `250×104×30 mm` + 四折面流线弧拱白壳 + 底面居中 `Ø56 mm` 圆形 4×M4 安装座与尾部独立梯形双/单 M8 压板分离架构 + `720×60→44×14 mm` 平头桨叶底梁与对称双矩形盖板，10 款件全部 `Solids=1`，19 项干涉 `0.0000 mm³`）
 - **权威结构源文件**：
-  - FreeCAD 参数化总装：[Compass_Test_Jig_Assembly.FCStd](file:///d:/Work/LowPriceCompass/mechanical/Compass_Test_Jig_Assembly.FCStd)
-  - STEP 标准三维总装：[Compass_Test_Jig_Full_Assembly.step](file:///d:/Work/LowPriceCompass/mechanical/Compass_Test_Jig_Full_Assembly.step) ｜ 含电机/轴承/参照板总装：[Compass_Test_Jig_With_Ref_Boards.step](file:///d:/Work/LowPriceCompass/mechanical/Compass_Test_Jig_With_Ref_Boards.step)
-  - 交互式 3D 双模仿真与爆炸指南：[compass_test_3d_guide.html](file:///d:/Work/LowPriceCompass/mechanical/compass_test_3d_guide.html) ｜ 第三方分单加工说明：[FABRICATION_GUIDE.md](file:///d:/Work/LowPriceCompass/mechanical/FABRICATION_GUIDE.md)
-  - 外发生产数据包：[Compass_Test_Jig_ThirdParty_Fab_Pack.zip](file:///d:/Work/LowPriceCompass/mechanical/Compass_Test_Jig_ThirdParty_Fab_Pack.zip)
+  - **外壳工程（`Enclosure v2.0`）**：[Y3_Enclosure_Assembly.FCStd](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/Y3_Enclosure_Assembly.FCStd) ｜ [参数化重建脚本](file:///d:/Work/LowPriceCompass/mechanical/scripts/build_y3_enclosure.py) ｜ [WebGL 3D 三形态预览页](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/y3_enclosure_3d_guide.html) ｜ [90°正俯/仰视比对图](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/Y3_Render_5_Ortho_Top_Bottom.png) ｜ [PCB v2.0 KiCad DXF/JSON 交接包](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff) ｜ [打样装配指南](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/Y3_FABRICATION_GUIDE.md)
+  - **测试治具（`Test Jig v4.1`）**：[Compass_Test_Jig_Assembly.FCStd](file:///d:/Work/LowPriceCompass/mechanical/Compass_Test_Jig_Assembly.FCStd) ｜ [3D 交互指南](file:///d:/Work/LowPriceCompass/mechanical/compass_test_3d_guide.html) ｜ [加工说明](file:///d:/Work/LowPriceCompass/mechanical/FABRICATION_GUIDE.md)
 
 ### 1.1 结构变更发布看板（Mechanical → All Sessions）
 
 | 变更单号 | 日期 | 目标模块与版本 | 变更摘要 | 硬件/PCB | 软件/固件 | 设计/面板 | 采购/制造 |
 |---|---|---|---|---|---|---|---|
-| [`MC-002`](#mc-002-2026-11-27--修复大倾角工况下长基线滚轮支脚悬空问题升级为-14a14d-自调平铰接伸缩双滚轮支脚-v41) | 2026-11-27 | `Test Jig v4.1` | 针对 `±15°/±30°` 倾角鞍座下延长副梁抬升（`+14.0/+30.4 mm`）及横滚倾斜导致定高滚轮架够不着的问题，升级四件式 `14A~14D` 自调平铰接+伸缩双滚轮支脚，解锁长基线全倾角电动扫角测试 | ⚪ 无影响 | 🟡 `0.8m/1.0m` 长基线现已支持带 `±15°/±30°` 倾角电动往复测试 | ⚪ 无影响 | 🟡 更新 `14A~14D` 共 4 款 STL（总增仅 `24.8 cm³`） |
+| [`MC-006`](#mc-006-2026-12-11--导出-y3-pcb-v20-corebow-双板-11-kicad-dxf-板框分区禁布图与机器可读坐标-json-交接包) | 2026-12-11 | **`Enclosure v2.0` → `PCB v2.0` Handoff** | 导出 Core (`144×64 mm`, `6150 mm²`) 与 Bow (`76×46 mm`, `3474 mm²`) 1:1 KiCad DXF（`Edge.Cuts` + 全分区禁布层）、`build_pcb.py` 直读 JSON 及机械蓝图，6 项外壳 B-Rep 干涉均 `0.0000 mm³` | 🔴 **请硬件直接导入 `pcb_v2_dxf_handoff/` 启动 `PCB v2.0`**（含精确 54/36 顶点板框、4×M3 孔与限高区） | ⚪ 无影响 | ⚪ 无影响 | ⚪ 无影响 |
+| [`MC-005`](#mc-005-2026-12-06--11-严格对齐-17_y3_top_and_bottom_views-正俯仰视图升级为-enclosure-v20-平头风筝菱形与圆座梯形分离底面架构) | 2026-12-06 | **`Enclosure v2.0` (`Y3-Final v2`)** | 依据正俯视与正仰视图像素测绘重构为 **前后平头圆角（鼻 `26 mm` / 尾 `34 mm`）65:35 风筝菱形（`250×104×30 mm`）+ 四折面弧拱白壳 + 居中 `Ø56` 圆形 4 孔座与尾部独立梯形 M8 压板 + 平头桨叶底梁（`720×60→44×14 mm`）与对称双矩形盖板**，19 项零干涉 | 🔴 **利好刷新 `MCR-006`**（Core PCB 扩容至 **`144×64 mm` / `6150 mm²`**；M3 孔 `(+34,±18)`/`(-30,±20)`；M8 移至尾部梯形 `X=-49/-71` 彻底脱离底座） | ⚪ 保持 `350 mm` 基线与 `EXT_DET` 不变 | 🟢 **90° 正俯视与仰视图 1:1 高度吻合** | 🟡 10 款 STL/STEP 就绪（单机 `198.2 cm³` / 双舱 `725.9 cm³`） |
+| [`MC-004`](#mc-004-2026-12-06--修正-y3-水翼菱形比例为纯-4-边修长风筝翼-enclosure-v11-23610630-mm-与纤薄窄底梁-6906413-mm) | 2026-12-06 | `Enclosure v1.1` (`Y3-Final v2`) | 修正为纯 4 边尖端菱形（后因前后尖角过尖，已由 `MC-005 / v2.0` 按正交工程图彻底升级覆盖） | 🟢 已被 `MC-005` 刷新 | ⚪ 无影响 | 🟢 已被 `MC-005` 覆盖 | 🟢 已被 `MC-005` 覆盖 |
+| [`MC-003`](#mc-003-2026-12-06--完成-y3-final-v2-隐形水翼外壳-enclosure-v10-11-全参数化结构设计与-18-项零干涉核验) | 2026-12-06 | `Enclosure v1.0` (`Y3-Final v2`) | 首次完成路线 3 共模双尖水翼外壳与居中底梁 1:1 建模（已被 `MC-004 / v1.1` 比例升级覆盖） | 🟢 已被 `MC-004` 刷新 | 🟡 关注副舱 `Pin8 EXT_DET` 与 `350mm` 基线 | 🟢 已被 `MC-004` 升级 | 🟢 已被 `MC-004` 覆盖 |
+| [`MC-002`](#mc-002-2026-11-27--修复大倾角工况下长基线滚轮支脚悬空问题升级为-14a14d-自调平铰接伸缩双滚轮支脚-v41) | 2026-11-27 | `Test Jig v4.1` | 升级四件式 `14A~14D` 自调平铰接+伸缩双滚轮支脚，解锁长基线 `±15°/±30°` 全倾角电动扫角测试 | ⚪ 无影响 | 🟡 `0.8m/1.0m` 长基线支持带倾角电动测试 | ⚪ 无影响 | 🟡 已同步 `v4.1` 图纸包 |
 | [`MC-001`](#mc-001-2026-11-27--测试治具升级至-v40新增远置磁屏蔽步进驱动双-6808-无磁轴承空心穿线轴与快慢速动态测试能力) | 2026-11-27 | `Test Jig v4.0` | 升级双 `6808` 无磁轴承 + `Ø26` 空心穿线轴 + 一体 `120T GT2` 带轮转子 + `830 mm` 远置屏蔽步进站（`<0.15 mG`）+ 光电 `0°` 开关，支持 `1°~10°/s` 慢速与 `30°~180°/s` 快速往复测试 | 🟡 关注 `MCR-005` 线束应力与光电脉冲可选接入 | 🟡 **重要**：新增快慢速动态测试与 `10~20Hz` 高刷需求 | ⚪ 无影响 | 🟢 已并入 `v4.1` 图纸包 |
 | [`MC-000`](#mc-000-2026-11-27--确立全无磁测试治具-v30-结构基线并建立防水外壳对硬件反向包络约束) | 2026-11-27 | `Test Jig v3.0` / `Enclosure v0.0` | 确立全无磁治具基线（100% 匹配 `HC-000` 非对称四孔）；发布船用防水外壳对 PCB 的螺柱禁布环、U.FL 穿舱射频及端子退让空间约束 | 🟡 待确认反向约束 `MCR-001~004` | 🟡 待读取基线档位与标定角真值 | 🟡 待对齐防呆标识与无磁按键约束 | 🟢 已被 `MC-001` 覆盖升级 |
 
@@ -38,7 +40,8 @@
 | **`MCR-002`** | 🟡 强烈建议保持 | 双 GNSS 射频口 `J3/J4` 与 `J7/J8` | 治具桌面测试用下板边 SMA（`J3/J4`）；船用 IP66/IP67 防水外壳优先采用 **壳壁防水法兰 `SMA-KY` 穿舱头 + 内部 `RF1.13` 跳线扣接板内 `U.FL (J7/J8)`**（防水量产版可免焊 `J3/J4`）。请务必保留 `J7/J8` 焊盘及中心半径 `≥ 3.5 mm` 拔插净空。 |
 | **`MCR-003`** | 🟡 壳体空间预警 | 右板边接线端子 `J1 / J5 / J10` | 紧凑防水外壳在右板边至壳体内壁需预留 **`≥ 20.0 mm` 线芯弯折腔**。若硬件后续改为拔插式或竖直/45°端子，必须提前同步拔出行程与总高。 |
 | **`MCR-004`** | 🟢 已对齐锁定 | 板框包络、顶部凹槽与 Z 向限高 | `100.0 × 86.0 × 1.6 mm` 板框及顶边 Wi-Fi 净空凹槽已锁定。请维持量产态顶面最高件 **`≤ 11.0 mm`**（壳内顶净空按 `≥ 14.0 mm` 设计）、底面凸出 **`≤ 3.0 mm`**。 |
-| **`MCR-005`** | 🟡 `v4.0` 新增联调提示 | 测试台线束固线与光电零位脉冲 | 1. **无需改板**：`Test Jig v4.0` 远置步进电机与 `ITR9606` 无磁光电零位开关由外部工装控制器驱动，对 `PCB v1.0` 零侵入；若研发阶段需将转台 `0.00°` 硬件零位脉冲（`3.3V` 逻辑）直接打入 ESP32-S3 做微秒级动态航向滞后测量，可借用研发口 `J9.6 (GPIO15 / SENS_RST)`（未插 BNO085 时空闲）作为外部捕获输入。<br>2. **快速旋转焊盘保护**：`180°/s` 快速正反转测试时，穿出转台 `Ø26 mm` 空心轴的测试软线必须先绑固在 `09` 转子固线耳上消除扭转应力，台架推荐使用超柔硅胶供电/USB 线与 `RG316` 细柔同轴线，严禁使用硬质粗电缆直插 `J2` Type-C 口以防撕裂贴片焊盘。 |
+| **`MCR-005`** | 🟡 `v4.0` 新增联调提示 | 测试台线束固线与光电零位脉冲 | 1. **无需改板**：`Test Jig v4.0` 远置步进电机与 `ITR9606` 无磁光电零位开关由外部工装控制器驱动，对 `PCB v1.1` 零侵入；若需将转台 `0.00°` 光电脉冲打入 ESP32-S3，可借用研发口 `J9.6 (GPIO15)`。<br>2. **快速旋转焊盘保护**：`180°/s` 快速往复测试时，软线必须先绑固在 `09` 转子固线耳上消除扭转应力。 |
+| **`MCR-006`** | 🔴 **`Enclosure v2.0` 最终版** | **`Y3-Final v2` 模块化量产双舱 `PCB v2.0` 机械接口契约** | **重大布板利好（`v2.0` 平头风筝壳大幅扩容且底座与 M8 彻底分离）**：请硬件会话设计 **`PCB v2.0` 模块化双板** 时严格遵循：<br>1. **Core Pod 主板外框与孔位**：平头圆角风筝板框扩容至 **`≤ 144.0 mm`（`X ∈ [-70, +74]`，`+X` 朝船首）× `≤ 64.0 mm`（`Y ∈ [-32, +32]`）× `1.6 mm`**（有效布板面积达 **`~6,600 mm²`**！），四枚 M3 安装孔位于 **`(+34.0, ±18.0) mm` 与 `(-30.0, ±20.0) mm`**（孔周 `R ≤ 3.8 mm` 禁布），避让 6 枚外圈合模柱 `(104,0)/(-90,0)/(-32,±36)/(12,±35)`。<br>2. **顶/底面 Z 向分区限高与天线净空**：中央 `Ø58 mm` 射频托盘（圆心 `X=0, Y=0`）下方限高 **`≤ 3.5 mm`**（托盘顶承载 `Ø58` 地盘 + `35×35×6 mm` 双频陶瓷天线，位于四折面高脊台正中，天线顶距壳内顶净空 **`≥ 5.0 mm`**！）；高器件（`PS1/C1 ≤ 10.2 mm`）布置于托盘后侧 **`X ∈ [-55, -36], Y ∈ [-10, +10]`**；`ESP32-S3` 天线朝 **`+X` 船首平鼻 (`X ∈ [+36, +72]`)** 伸入纯白 ASA 净空区；板底净空 `3.8 mm`。<br>3. **尾部独立梯形双 IP68 M8 引线**：双 M8 穿舱母座位于底面尾部梯形压板 `Y3_05A` 上 **`(X = -49.0 / -71.0, Y = 0)`**（间距 `22 mm`，与 `X=0` 圆形底座完全物理分离！），板尾留紧凑线对板插座引接即可（`M8 #1` 主干电源+隔离 NMEA2000/0183，`M8 #2` 8 针直连副舱含 `Pin 8 EXT_DET`）。<br>4. **侧翼导光条 LED 布局**：`D7 (RTK 蓝)` / `D8 (HDG 黄)` 布置在板前侧斜边附近直对左右 `52 mm` `Y3_04` 细缝导光条。<br>5. **Bow Pod 扩展副板**：尺寸 **`≤ 76.0 × 46.0 × 1.6 mm`**（复用同一组 `(+34, ±18)` / `(-30, ±20)` 4×M3 安装孔直落共模下壳），含 `U3` + Bias-Tee + `U.FL` + 尾部单 M8（`X = -56.0`，`Pin 8 EXT_DET` 接地）。 |
 
 ---
 
@@ -97,6 +100,76 @@
 ---
 
 ## 3. 结构工程变更历史明细（Change Log）
+
+### `MC-006` (2026-12-11) — 导出 `Y3 PCB v2.0` Core/Bow 双板 1:1 KiCad DXF 板框、分区禁布图与机器可读坐标 JSON 交接包
+
+- **目标结构模块与版本**：`Enclosure v2.0` → 面向硬件会话的 `PCB v2.0` 机械接口交接包（[`mechanical/y3_enclosure/pcb_v2_dxf_handoff/`](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff)）
+- **变更级别**：`Minor（新增 KiCad 可直接导入的 1:1 工程交接文件，外壳尺寸零改动）`
+- **影响范围**：`[硬件/PCB]`
+- **变更原因**：核查当前 `PCB v1.1 (100×86 mm)` 无法装入 `Y3 v2.0 (250×104×30 mm)` 超薄风筝水翼壳体；现直接导出 100% 精确的 Core/Bow 双板 DXF 与 JSON 坐标，供硬件会话免手工描边直接导入 KiCad 或在 `build_pcb.py` 中编程读取生成 `PCB v2.0`。
+- **交付文件清单（已与 FreeCAD 总装实体通过 6 项 `0.0000 mm³` 零干涉校验）**：
+  1. [Y3_Core_PCB_v2_EdgeCuts.dxf](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff/Y3_Core_PCB_v2_EdgeCuts.dxf) — Core 主板 `144.0 × 64.0 mm` 平头风筝外框（精确面积 `6150.0 mm²`）+ 4× `Ø3.2 mm` M3 孔，直接导入 KiCad `Edge.Cuts` 层。
+  2. [Y3_Core_PCB_v2_Zones_Keepout.dxf](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff/Y3_Core_PCB_v2_Zones_Keepout.dxf) — Core 主板全分区参考层（导入 `User.Drawings`）：含 `R3.8` 螺柱禁布、`Ø62.4` 中央 `H≤3.5 mm` 托盘区、`X∈[-56,-34]` `H≤10.2 mm` 电源高区、`X∈[+36,+68]` ESP32 纯塑料天线窗、尾部双 M8 投影 `(-49,0)/(-71,0)` 及左右侧翼 LED 对准区。
+  3. [Y3_Bow_PCB_v2_EdgeCuts.dxf](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff/Y3_Bow_PCB_v2_EdgeCuts.dxf) — Bow 副板 `76.0 × 46.0 mm`（圆角 `R5`，精确面积 `3474.0 mm²`），100% 复用同一组 4×M3 孔位 `(+34, ±18)` / `(-30, ±20)`。
+  4. [Y3_Bow_PCB_v2_Zones_Keepout.dxf](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff/Y3_Bow_PCB_v2_Zones_Keepout.dxf) — Bow 副板全分区参考层（含 `Ø62.4` 托盘区、尾部单 M8 位置 `(-56,0)` 与板尾 `8P JST-GH` 尾线焊盘区）。
+  5. [Y3_PCB_v2_Outline_Coords.json](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff/Y3_PCB_v2_Outline_Coords.json) — 机器可读 JSON（完整多边形顶点、圆角前控制点、4×M3 孔坐标、分区限高与 KiCad `Y_kicad = Y0 - Y_mech` 映射公式，供硬件 Python 脚本直接加载）。
+  6. [Y3_PCB_v2_Mechanical_Spec_Preview.png](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff/Y3_PCB_v2_Mechanical_Spec_Preview.png) — 1:1 标注机械蓝图预览。
+- **各关联会话必须执行的动作（Action Items）**：
+  - `[硬件/PCB 会话]`：在设计 `PCB v2.0` 时直接导入上述 DXF 或读取 `Y3_PCB_v2_Outline_Coords.json` 生成板框与 4 孔；务必保证 `Bow PCB` 的 M8 `Pin 8 (EXT_DET)` 内部接地。
+
+---
+
+### `MC-005` (2026-12-06) — 1:1 严格对齐 `17_Y3_TOP_AND_BOTTOM_VIEWS` 正俯/仰视图：升级为 `Enclosure v2.0` 平头风筝菱形与圆座/梯形分离底面架构
+
+- **目标结构模块与版本**：`Enclosure v2.0`（`Y3-Final v2` 正交工程图 1:1 锁定版）
+- **变更级别**：`Major`（消除 `v1.1` 尖针端头，1:1 复刻正俯视平头圆角六边风筝与正仰视圆形底座+梯形 M8+对称双矩形底盖布局）
+- **影响范围**：`[硬件/PCB]` `[工业设计]` `[采购/制造]`
+- **变更原因**：依据用户补充的 90° 正俯视图与正仰视底面工程图（[17_Y3_TOP_AND_BOTTOM_VIEWS.md](file:///d:/Work/LowPriceCompass/design/17_Y3_TOP_AND_BOTTOM_VIEWS.md)）像素测绘，确认 Y3 外观核心特征为 **前后平头圆角（鼻宽 `26 mm` / 尾宽 `34 mm`）的 65:35 非对称风筝菱形 + 四折面抬高脊台白壳 + 平头圆润桨叶底梁 + 底面圆形安装座与尾部梯形 M8 压板前后分离**。
+- **修改前后对比（`v1.1` → `v2.0`）**：
+  - **俯视菱形轮廓与上壳**：尖针 4 边菱形（`236×106×30 mm`，鼻尾仅 `5.6 mm` 过尖） → **`250.0×104.0×30.0 mm` 前后平头圆角 65:35 风筝菱形**（鼻宽 `26 mm` / 尾宽 `34 mm`，圆角 `R7.5~R12`）+ **四折面弧拱中央脊台白壳**（`35×35×6 mm` 天线净空增至 `≥ 5.0 mm`）。
+  - **底面机械与电气接口**：M8 与底座同心叠放 → **正中 `Ø56 mm` 圆形 4×M4（`28×28 mm` 方阵）底座 + 尾部独立梯形可替换 M8 压板（`X = -49 / -71 mm`）**，单机装座与双 M8 插拔彻底零干涉。
+  - **居中底梁与检修盖板**：尖三角端头 `690×64×13 mm` + 单长盖板 → **`720.0×60→44×14.0 mm` 平头圆润桨叶中空底梁（顶面 100% 盲封防水）+ 正中 `Ø66 mm` 圆形底座 + 左右对称 2 块齐平 4 螺丝矩形盖板**；支持 `DUAL_POD_MIRROR = True`（默认镜像对称，双舱 M8 朝内直入双检修腔）及同向安装。
+  - **Core PCB 可用空间**：`110×56 mm` → 大幅扩容至 **`144×64 mm`（约 `6,600 mm²`）**。
+- **是否触发对硬件的反向约束（`MCR`）**：**已刷新 `MCR-006`**（详见 1.2 节 `Enclosure v2.0` 最终版参数）。
+- **关联导出与校验产物**：全部 10 款零件 `Solids == 1 / Valid == True`（单机 `198.22 cm³` / 双舱 `725.86 cm³`），全部 **19 项**内外部配对布尔交集 **`0.0000 mm³`**；已同步导出 `.FCStd`、`.step`、`.stl`、`y3_enclosure_3d_guide.html`、5 张高清工程图（含新增 [90° 正俯/仰视四宫格比对图](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/Y3_Render_5_Ortho_Top_Bottom.png)）及 `Y3_Enclosure_v2_0_3DPrint_Pack.zip`。
+
+---
+
+### `MC-004` (2026-12-06) — 修正 Y3 水翼菱形比例为纯 4 边修长风筝翼 (`Enclosure v1.1`：`236×106×30 mm`) 与纤薄窄底梁 (`690×64×13 mm`)
+
+- **目标结构模块与版本**：`Enclosure v1.1`（`Y3-Final v2` 比例精修版）
+- **变更级别**：`Major`（外观比例大幅收敛至 1:1 对齐定稿图，同步刷新 `MCR-006` 的 `PCB v2.0` 菱形板尺寸与分区限高）
+- **影响范围**：`[硬件/PCB]` `[工业设计]` `[采购/制造]`
+- **变更原因**：用户评审 `v1.0` CAD 视图指出菱形比例失真：原 `v1.0` 因加入侧边凸肩（`sh_frac_y=0.60`）、`1.67:1` 偏宽长宽比、前后截断式屋脊与 `95.8×16 mm` 偏厚底梁导致外观显敦实。本次严格对照定稿图 [style_y3_stealth_hydrofoil_blade_wing_edited_1795848268418.jpg](file:///d:/Work/LowPriceCompass/design/images/style_y3_stealth_hydrofoil_blade_wing_edited_1795848268418.jpg) 彻底重构几何内核。
+- **修改前后对比（`v1.0` → `v1.1`）**：
+  - **俯视菱形轮廓**：`210×126×36 mm`（`L:W=1.67:1`、14 顶点带凸肩八边形） → **`236.0×106.0×30.0 mm`（`L:W=2.23:1`、`L:H=7.87:1`，纯 4 直线边锐利风筝菱形，前长后略收 `56:44`）**。
+  - **上壳背脊与造型**：前后截断 `32 mm` 的平顶坡屋面 → **沿 `X` 向横截面翼肋放样生成的 100% 贯通前后尖端锐利中脊曲面**（尖端厚仅 `2.2 mm`，中脊高 `30.0 mm` 流畅拱起）。
+  - **中空刀锋底梁与底座**：`650×95.8×16 mm` 宽梁 → **`690.0×64.0×13.0 mm` 纤薄窄翼刀锋底梁**（双舱翼尖优雅悬挑 `21.0 mm/侧`），统一接口同步紧凑为 **`44×28 mm` 4×M4 + `±34.0 mm` 2×`Ø4` 定位销**。
+  - **3D 打印体积与成本**：双舱总打印体积由 `852.65 cm³` 降至 **`612.47 cm³`**（单机套件由 `222.3 cm³` 降至 **`155.62 cm³`**，减重 ~30%）。
+- **是否触发对硬件的反向约束（`MCR`）**：**已更新 `MCR-006`**（Core PCB 菱形板收缩为 `110×56 mm`，4×M3 孔更新为 `(+26,±16.5)`/`(-32,±17.5)`；中央 `Ø58` 托盘下限高 `≤3.5 mm`，`PS1/C1 (10.2 mm)` 布置于后舱 `X∈[-48,-36]` 独立高区；双 M8 中心距微调为 `19 mm`）。
+- **关联导出与校验产物**：全部 10 款零件 `Solids == 1 / Valid == True`，全部 **19 项**内外部配对布尔交集 **`0.0000 mm³`**；已全量覆盖更新 `.FCStd`、`.step`、`.stl`、`y3_enclosure_3d_guide.html`、4 张高清渲染图及 `Y3_Enclosure_v1_1_3DPrint_Pack.zip`。
+
+---
+
+### `MC-003` (2026-12-06) — 完成 `Y3-Final v2` 隐形水翼外壳 (`Enclosure v1.0`) 1:1 全参数化结构设计与 18 项零干涉核验
+
+- **目标结构模块与版本**：`Enclosure v1.0`（`Y3-Final v2` 路线 3 共模架构）
+- **变更级别**：`Major`（首次发布船用 IP67/IP68 量产外壳 1:1 CAD 结构基线与 `PCB v2.0` 反向板框/接口契约）
+- **影响范围**：`[硬件/PCB]` `[软件/固件]` `[工业设计]` `[采购/制造]`
+- **变更原因**：依据 [Y3_ENCLOSURE_DESIGN_SPEC.md](file:///d:/Work/LowPriceCompass/mechanical/Y3_ENCLOSURE_DESIGN_SPEC.md) 完成外观定稿到可制造工程结构的落地转化，并提前暴露单板 `PCB v1.1 (100×86 mm)` 与超薄双尖菱形水翼包络的几何冲突，给出 `v2.0` 模块化双板精准尺寸契约及 10 秒一键参数化重建脚本。
+- **核心结构架构与尺寸交付**：
+  1. **100% 共模前后双尖菱形水翼舱（`210.0 × 126.0 × 36.0 mm`）**：`Y3_01` 陶瓷白 ASA 上壳（贯通锐利中脊排水斜面，顶/侧零开孔）+ `Y3_02` 深海岩板灰收腹下舱（6 枚隐藏式底进 M3 无磁合模螺丝 + 整周 `Ø2.0 mm` EPDM O 型圈密封槽）+ `Y3_03` 抗 UV 安全橙 ASA 前缘卡扣嵌条 + `Y3_04` 侧翼雾面 PC 导光条 + `Y3_06` 内置天线托架（承托 `Ø62` 反射地盘 + `35×35×6 mm` 双频陶瓷天线，距壳内顶留 `5.4 mm` 空气净空防失谐）。
+  2. **底部可替换 M8 压板 + 通用快装机械接口**：`Y3_05A`（Core 双 IP68 M8 8 芯）与 `Y3_05B`（Bow 单 M8 8 芯）共用同一底部嵌槽；舱底与底梁两端、底梁中心及底座全部统一为 **`52 × 36 mm` 4×M4 + `±38.0 mm` 2×`Ø4` 定位销** 标准接口（保证 `< 0.05°` 船首轴装夹精度），支持 **单机直装 / 双舱水翼杆 / 分体 1~2 m 延长线长基线** 三态自由切换。
+  3. **居中流线刀锋中空底梁（`650.0 × 95.8 × 16.0 mm`，默认 `350 mm` 基线）与船用底座**：`Y3_08A` 上承力翼梁内置 `34 × 12.2 mm` 藏线槽与两侧减重加强筋，`Y3_08B` 平齐底盖带 `2×Ø3.0 mm` 防积水排水微孔，外部 0 飞线；`Y3_09` 底座集成船规 **`1"-14 UNS`** 桅杆内螺纹与 4 孔 M6 甲板法兰。
+- **是否触发对硬件的反向约束（`MCR`）**：**新增 `MCR-006`**（详见 1.2 节，定义 `PCB v2.0` Core/Bow 模块化双板外形、安装孔、底部 M8 线束引出、LED 侧光位置与 `≤ 10.2 mm` 限高；同时脚本保留 `PCB_PROFILE = "v1_1_COMPAT"` 选项兼容现有 `PCB v1.1` 测试装壳）。
+- **各关联会话必须执行的动作（Action Items）**：
+  - `[硬件/PCB 会话]`：按 `MCR-006` 启动或核对 `PCB v2.0`（Core Pod `≤112×66` 八角板 + Bow Pod `≤84×46` GNSS2 副板），统一 `(±38, ±19)` 四孔与底部双/单 M8 8 芯定义（含 `Pin 8 EXT_DET`）；若最终板框有微调，通知结构会话改写 `build_y3_enclosure.py` 顶层参数 10 秒重算。
+  - `[软件/固件会话]`：在固件中规划 `EXT_DET`（`Pin 8` 接地检测）自动识别单机磁惯导态 vs 双舱卫星罗经态；在默认基线档位中纳入 `350.0 mm` 预设，并规划 `D7/D8` LED 冰蓝/暖黄侧翼灯语。
+  - `[工业设计会话]`：审阅 4 张工程渲染图及 [y3_enclosure_3d_guide.html](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/y3_enclosure_3d_guide.html) 确认比例与分模面完全符合 `Y3-Final v2` 视觉规范。
+  - `[采购/制造会话]`：按 [Y3_FABRICATION_GUIDE.md](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/Y3_FABRICATION_GUIDE.md) 评估首版单机（`222.3 cm³`）或双舱全套（`852.65 cm³`）3D 打印打样及全塑/黄铜 IP68 M8 8 芯防水航插采购。
+- **关联导出与校验产物**：10 款零件全部 `Solids == 1 / Valid == True`，18 项内外部配对布尔干涉均为 `0.0000 mm³`；已归档于 [`mechanical/y3_enclosure/`](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure)（含 `.FCStd`、3 套总装 `.step`、10 款单件 `.step/.stl`、WebGL 3D 预览页及 4 张含 `Y=0` 实切剖面的高清渲染图）。
+
+---
 
 ### `MC-002` (2026-11-27) — 修复大倾角工况下长基线滚轮支脚悬空问题：升级为 `14A~14D` 自调平铰接伸缩双滚轮支脚 (`v4.1`)
 

@@ -19,6 +19,7 @@ hardware/*-backups/
 
 # --- Local Redundant ZIP Bundles & Pre-Git Manual Backups ---
 # (Kept on local disk for convenient vendor upload; excluded from Git history)
+/marketing/
 /hardware.zip
 /mechanical/*.zip
 /mechanical/backup_v2_solid/
@@ -28,6 +29,7 @@ hardware/*-backups/
 
 # --- ESP32-S3 Firmware (ESP-IDF / PlatformIO) ---
 firmware/build/
+firmware/captures/
 firmware/.pio/
 firmware/managed_components/
 firmware/sdkconfig.old

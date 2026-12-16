@@ -9,17 +9,20 @@
 
 ## 1. 跨会话待同步变更看板（Quick Sync Board）
 
-- **当前生效硬件版本**：**`PCB v1.1`**（2026-12-03 硬件审查全面加固版）
-- **权威硬件源文件**：
-  - 原理图：[LowPriceCompass.kicad_sch](file:///d:/Work/LowPriceCompass/hardware/LowPriceCompass.kicad_sch) ｜ [PDF](file:///d:/Work/LowPriceCompass/hardware/LowPriceCompass_Schematic.pdf)
-  - 本地符号库：[LowPriceCompass_Lib.kicad_sym](file:///d:/Work/LowPriceCompass/hardware/LowPriceCompass_Lib.kicad_sym)
-  - PCB 版图：[LowPriceCompass.kicad_pcb](file:///d:/Work/LowPriceCompass/hardware/LowPriceCompass.kicad_pcb) ｜ [PDF](file:///d:/Work/LowPriceCompass/hardware/LowPriceCompass_PCB_Layout.pdf)
-  - 生产打样与贴片包：[LowPriceCompass_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware/fab/LowPriceCompass_Gerbers_JLCPCB.zip) ｜ [经济型 SMT BOM](file:///d:/Work/LowPriceCompass/hardware/fab/LowPriceCompass_JLC_Economical_BOM_v2.csv) ｜ [经济型 CPL](file:///d:/Work/LowPriceCompass/hardware/fab/LowPriceCompass_JLC_Economical_CPL_v2.csv) ｜ [标准全贴 BOM](file:///d:/Work/LowPriceCompass/hardware/fab/LowPriceCompass_JLC_SMT_BOM.csv) ｜ [标准全贴 CPL](file:///d:/Work/LowPriceCompass/hardware/fab/LowPriceCompass_JLC_SMT_CPL.csv)
-  - 硬件设计详述：[HARDWARE_DESIGN.md](file:///d:/Work/LowPriceCompass/hardware/HARDWARE_DESIGN.md)
-- **当前检查状态**：ERC **`0 Error / 0 Warning`**；DRC **`0 Error / 0 Warning / 0 未连接`**。
+- **当前生效硬件版本**：
+  - **量产分体双舱版（最新推荐）**：**`PCB v2.0`**（2026-12-12，适配 `Y3 Enclosure v2.0` 同模双舱的 **`144×64 mm × 2` 单拼板邮票孔双板**，独立存放于 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)）
+  - **台架单板评估版（保留兼容）**：**`PCB v1.1`**（2026-12-03，`100×86 mm` 矩形单板，完整保留于 [hardware/](file:///d:/Work/LowPriceCompass/hardware)）
+- **权威硬件源文件（`PCB v2.0`）**：
+  - 原理图：[LowPriceCompass_v2.kicad_sch](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2.kicad_sch) ｜ [PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_Schematic.pdf)
+  - 本地符号库：[LowPriceCompass_v2_Lib.kicad_sym](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_Lib.kicad_sym)
+  - PCB 版图：[LowPriceCompass_v2.kicad_pcb](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2.kicad_pcb) ｜ [PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_PCB_Layout.pdf) ｜ [3D Top](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Top.png)
+  - 生产打样与贴片包：[LowPriceCompass_v2_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip) ｜ [经济型 SMT BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv) ｜ [经济型 CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_CPL.csv) ｜ [标准全贴 BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_BOM.csv) ｜ [标准全贴 CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_CPL.csv)
+  - 硬件设计详述：[HARDWARE_DESIGN_v2.md](file:///d:/Work/LowPriceCompass/hardware_v2/HARDWARE_DESIGN_v2.md)
+- **当前检查状态（`v2.0`）**：ERC **`0 Error / 0 Warning`**；DRC **`0 Error / 0 Warning / 0 未连接`**。
 
 | 变更单号 | 日期 | 目标版本 | 变更摘要 | 软件/固件 | 结构/外壳 | 设计/面板 | 采购/制造 |
 |---|---|---|---|---|---|---|---|
+| [`HC-003`](#hc-003-2026-12-12--发布-pcb-v20-单拼板-2-up-邮票孔双舱版14464-mm--2适配-y3-enclosure-v20) | 2026-12-12 | **`v2.0`** | 独立目录 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2) 发布 **`144×64 mm` Core + `144×64 mm` Bow 单拼板邮票孔双板**（一版下单掰开即装同模 `Y3_02` 双舱）；接入 **`M8 #1/M8 #2` (`JST-GH 8P`)**；新增 **`GPIO18 (EXT_DET)`** 单/双舱检测；默认 SMT 贴装改为 **`LC29H(EA)` 移动基线模式**（保留 `TAU1201` 兼容跳线） | 🟡 **新增 `GPIO18` (`EXT_DET` 低=双舱/高=单舱)，默认贴装切为 `LC29H(EA)`** | 🟢 **100% 对齐 `MCR-006` 54 点风筝轮廓与 4×M3 孔位；Bow 副板升级为完整 `144×64 mm` 同模直装** | 🟡 侧翼 LED 对齐 `Y3_02` 导光柱，`+X` 朝船首 | 🔴 **量产/新外壳打样请用 `hardware_v2/fab/` 单拼板 Gerber+BOM+CPL** |
 | [`HC-002`](#hc-002-2026-12-03--升级-pcb-v11修复船电浪涌耐压失配vin_adc-错接-gpio38lc29hea-移动基线连线50-ω-gcpw-与射频开路支节及-buck_sw-热回路) | 2026-12-03 | **`v1.1`** | 升级 `80V XL7015E1 + SMBJ33CA + 63V/100V` 电源链与 `1.25mm` `BUCK_SW` 热回路；`VIN_ADC` 改至 **`GPIO8 (ADC1_CH7)`**（`100k/4.7k` 分压）；修正 `LC29H(EA)` `Pin18/19/17` 跳线并默认贴好 `TAU1201` 跳线；重做 `50Ω` GCPW 与 `R30~R33` 零支节选通 | 🔴 **`VIN_ADC` 必改 `GPIO8` 且分压倍率改为 `× 22.2766`** | 🟢 **已对齐 `MCR-001~004`**（孔位/外框/接插件不变，`J7/J8` 左移约 `4mm` 留足 `≥3.7mm` 插拔净空，`C1` 高 `10.2mm≤11mm`） | 🟡 丝印更新为 `v1.1` 与 `DC 9-33V` | 🔴 **下单必用 `v1.1` 全套新版 Gerber/BOM/CPL** |
 | [`HC-001`](#hc-001-2026-11-27--修复-u11-tja1051t3-vio-悬空断路隐患清除-drc-警告并统一校准全套-bom) | 2026-11-27 | `v1.0.1` | 将 `U11 Pin 5` 接入 `/ISO_5V` 兼容 `TJA1051T/3`，清除悬空过孔，统一修正本地 3 份 BOM（禁选 `ISO7721FDR`，修正 `D2~D5`/`SW1~2` 封装编号） | ⚪ 无影响 | ⚪ 无影响 | ⚪ 仅丝印升为 `v1.0.1` | 🟢 已并入 `HC-002` (`v1.1`) |
 | [`HC-000`](#hc-000-2026-11-27--确立自研混合罗经单板-pcb-v10-基线替代早期洞洞板原型方案) | 2026-11-27 | `v1.0` | 确立自研双频双天线 GNSS + 9 轴磁惯导单板基线（替代 `README.md` 早期 ESP32 洞洞板方案） | 🟡 待核对对齐 | 🟢 测试治具与外壳已对齐 | 🟡 待核对开孔与灯位 | 🟢 已被 `HC-002` 覆盖升级 |
@@ -124,6 +127,26 @@
 ---
 
 ## 3. 硬件工程变更历史明细（Change Log）
+
+### `HC-003` (2026-12-12) — 发布 `PCB v2.0` 单拼板 2-Up 邮票孔双舱版（`144×64 mm × 2`），适配 `Y3 Enclosure v2.0`
+
+- **目标硬件版本**：`v2.0`（新建独立目录 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)，原 [hardware/](file:///d:/Work/LowPriceCompass/hardware) `v1.1` 台架评估单板保持完整不动）
+- **变更级别**：`Major`（全新分体双舱形态；对 **机械结构 `Y3 v2.0`** 为 100% 契合闭环，对 **软件/固件** 新增 `GPIO18 EXT_DET` 检测并切换默认贴装为 `LC29H(EA)`）
+- **影响范围**：`[软件/固件]` `[结构/外壳]` `[工业设计]` `[采购/BOM/SMT 下单]`
+- **核心设计变更**：
+  1. **单拼板 2-Up 邮票孔合板（`144 × 131 mm`）**：将 **`Core Pod` (`144×64 mm`)** 与 **`Bow Pod` (`144×64 mm`)** 拼在同一张 2 层板内，中间 `3.0 mm` 铣槽 + 2 处 `4.8 mm` 邮票孔连桥（20 颗 `Ø0.5 mm` NPTH）。打样仅需 **开一版 PCB、一张钢网**，台架联调方便，装壳时直接手掰成两块，**两块板均 100% 落入同一套 `Y3_02` 下壳模具的 4×M3 螺柱**（`(+34, ±18)` / `(-30, ±20)` mm）。
+  2. **双 8 芯防水穿舱口（`JST-GH 1.25mm 8P`，LCSC `C157993`）**：
+     - **`J1 (M8 #1 TRUNK)`**：`1=VIN_RAW (9~33V)`, `2=GND`, `3=N2K_CANH`, `4=N2K_CANL`, `5=ISO_GND`, `6=N2K_SHIELD (4.7nF/2kV C32)`, `7=RS422_TXP`, `8=RS422_TXN`。
+     - **`J3 (Core) ↔ J4 (Bow) (M8 #2 EXT)`**：1:1 直连，`1=BOW_5V`（船首副板自带 `U13 AP2112K-3.3` 本地稳压消除长线压降）、`2/7=GND`、`3=RXD1`、`4=TXD1`、`5=PPS`、`6=SLV_RST`、`8=EXT_DET`（Bow 副板内直接接地）。
+  3. **单/双舱自动硬件识别（`EXT_DET`）**：Core 端 `J3 Pin 8` 经 `R34 (10kΩ)` 上拉至 `+3V3` 并接入 **`ESP32-S3 GPIO18 (Pin 11)`**。接入 Bow 副舱为 **`LOW (0)`**（双天线 RTK 航向模式），未接副舱为 **`HIGH (1)`**（单舱单 GNSS + 磁惯导模式）。
+  4. **默认 SMT 贴装切换为 `LC29H(EA)` 移动基线模式**：默认贴装 **`R12, R14, R16, R17, R27 = 0Ω`**，保留 **`R13, R15, R28, R29 = 0Ω_DNP`**，可随时通过拆焊 `0Ω` 电阻无损回切 `TAU1201` 双串口独立模式。
+  5. **完全满足 `MCR-006` 高度分区与净空约束**：`U1` 天线探入 `+X` 无铜鼻尖；中部 `Ø62.4 mm` 陶瓷天线托盘下方全为 `H ≤ 3.5 mm` 低矮器件；高器件（`PS1/C1/C4/L1/U6`）全部归置船尾高腔区（`H ≤ 10.2 mm`）；双舱均改为板内 `U.FL (J7/J8)` 零支节 `50Ω` GCPW 直连内嵌陶瓷天线；KiCad ERC `0/0`、DRC `0/0`。
+- **各关联会话必须执行的动作（Action Items）**：
+  - `[软件/固件会话]`：**🟡 适配新特性** —— 新增初始化 **`GPIO18`** 为输入（`EXT_DET`：低电平=双舱 `LC29H(EA)` Moving-Base，高电平=单舱回退模式）；默认出厂硬件已改为 `LC29H(EA)` 移动基线跳线（`U2 UART1` 直接输出 `$PQTMTAR`）；其余全部 GPIO（含 `GPIO8 VIN_ADC`、`GPIO4/5 I2C`、`GPIO41/42 CAN`、`GPIO39/40 RS-422`）与 `v1.1` 保持 **100% 一致**。
+  - `[结构/外壳会话]`：**🟢 已闭环对齐 `MC-005 / MC-006 / MCR-006`** —— `Core Pod` 与 `Bow Pod` 现均为完整 `144×64 mm` 54 点风筝轮廓且共用 `(+34,±18) / (-30,±20)` 4×M3 螺柱（无需为副板额外制作小板转接支架）；`J4` 居中位于船首舱尾端 `(-56, 0)` 正对单 M8 防水穿舱座；请同步更新结构装配 BOM 中 Bow PCB 尺寸备注即可。
+  - `[采购/制造]`：**🔴 下单指引** —— 量产与新外壳装机请直接上传 [hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip) 与经济型 SMT 文件（[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv) / [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_CPL.csv)），1 张板即包含 1 套完整双舱（1×Core + 1×Bow）。
+
+---
 
 ### `HC-002` (2026-12-03) — 升级 `PCB v1.1`：修复船电浪涌耐压失配、`VIN_ADC` 错接 `GPIO38`、`LC29H(EA)` 移动基线连线、`50 Ω` GCPW 与射频开路支节及 `BUCK_SW` 热回路
 
