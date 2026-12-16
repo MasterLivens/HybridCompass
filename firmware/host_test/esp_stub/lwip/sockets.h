@@ -40,3 +40,7 @@ uint32_t ntohl(uint32_t n);
 in_addr_t inet_addr(const char *cp);
 char *inet_ntoa(struct in_addr in);
 int inet_pton(int af, const char *src, void *dst);
+
+#define SO_SNDTIMEO      0x1005
+#define setsockopt       lwip_setsockopt
+struct timeval { long tv_sec; long tv_usec; };

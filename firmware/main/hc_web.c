@@ -30,6 +30,8 @@
 #include "esp_timer.h"
 #include "sdkconfig.h"
 
+#include "lwip/sockets.h"
+
 #include "gnss_rx.h"
 #include "hc_cfg.h"
 #include "hc_cmd.h"
@@ -399,8 +401,26 @@ static void ws_push_cb(void *arg)
     pkt.payload = (uint8_t *)s_ws_buf;
     pkt.len     = len;
     for (size_t i = 0; i < n; i++) {
-        if (httpd_ws_get_fd_info(s_srv, sds[i]) == HTTPD_WS_CLIENT_WEBSOCKET) {
-            httpd_ws_send_frame_async(s_srv, sds[i], &pkt);
+        if (httpd_ws_get_fd_info(s_srv, sds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) {
+            continue;
+        }
+        /* Half-dead clients (phone tab frozen, Wi-Fi drop without a close
+         * frame) otherwise wedge the single httpd task inside an infinite
+         * blocking send to a black-holed TCP window - the entire Web UI then
+         * accepts connections but answers nothing (observed in the field).
+         * With a send timeout the session send fails fast, and esp_http_server
+         * deletes the session itself (httpd_main.c on sess_process error). */
+        struct timeval tv = { .tv_sec = 1, .tv_usec = 500000 };
+        setsockopt(sds[i], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        const esp_err_t e = httpd_ws_send_frame_async(s_srv, sds[i], &pkt);
+        if (e != ESP_OK) {
+            static int64_t s_last_ws_err_us;
+            const int64_t now = esp_timer_get_time();
+            if (now - s_last_ws_err_us > 5000000LL) {
+                s_last_ws_err_us = now;
+                ESP_LOGW(TAG, "ws send to fd %d failed (%s) - dropping that client",
+                         sds[i], esp_err_to_name(e));
+            }
         }
     }
 }
