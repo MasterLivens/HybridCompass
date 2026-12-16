@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <stdbool.h>
 
 typedef void *httpd_handle_t;
 typedef struct httpd_req {
@@ -20,6 +21,7 @@ typedef struct {
     const char *uri;
     esp_err_t (*handler)(httpd_req_t *r);
     void *user_ctx;
+    bool is_websocket;
 } httpd_uri_t;
 
 typedef struct {
@@ -46,3 +48,19 @@ esp_err_t httpd_resp_sendstr(httpd_req_t *req, const char *str);
 esp_err_t httpd_resp_send_err(httpd_req_t *req, httpd_err_code_t code, const char *msg);
 size_t httpd_req_get_url_query_len(httpd_req_t *req);
 esp_err_t httpd_req_get_url_query_str(httpd_req_t *req, char *buf, size_t length);
+
+/* --- WebSocket surface (CONFIG_HTTPD_WS_SUPPORT) --- */
+typedef enum {
+    HTTPD_WS_TYPE_CONTINUE = 0x0, HTTPD_WS_TYPE_TEXT = 0x1, HTTPD_WS_TYPE_BINARY = 0x2,
+    HTTPD_WS_TYPE_CLOSE = 0x8, HTTPD_WS_TYPE_PING = 0x9, HTTPD_WS_TYPE_PONG = 0xA
+} httpd_ws_type_t;
+typedef enum { HTTPD_WS_CLIENT_INVALID = 0, HTTPD_WS_CLIENT_HTTP,
+               HTTPD_WS_CLIENT_WEBSOCKET } httpd_ws_client_status_t;
+typedef struct {
+    uint8_t *payload; size_t len;
+    unsigned final : 1; unsigned type : 4;
+    unsigned rsv1 : 1; unsigned rsv2 : 1; unsigned rsv3 : 1;
+} httpd_ws_frame_t;
+void httpd_get_client_list(httpd_handle_t server, size_t *num_socks, int *sock_fds);
+httpd_ws_client_status_t httpd_ws_get_fd_info(httpd_handle_t server, int fd);
+esp_err_t httpd_ws_send_frame_async(httpd_handle_t handle, int fd, httpd_ws_frame_t *pkt);

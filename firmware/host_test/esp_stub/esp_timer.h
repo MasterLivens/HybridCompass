@@ -13,3 +13,5 @@ typedef struct {
 int esp_timer_create(const esp_timer_create_args_t *a, esp_timer_handle_t *out);
 int esp_timer_start_once(esp_timer_handle_t h, uint64_t us);
 int esp_timer_stop(esp_timer_handle_t h);
+int esp_timer_start_periodic(esp_timer_handle_t h, uint64_t us);
+int esp_timer_delete(esp_timer_handle_t h);

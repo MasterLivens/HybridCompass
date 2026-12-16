@@ -100,7 +100,8 @@ static const char PAGE[] =
     "async function go(){var q=await fetch('/cmd?c='+encodeURIComponent(document.getElementById('c').value));document.getElementById('o').textContent=await q.text();return false}"
     "var nb=0;"
     "var busy=0;async function tick(){if(busy)return;busy=1;var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){nb++;"
-    "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';busy=0;return}nb=0;"
+    "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';busy=0;return}nb=0;busy=0;render(d)}"
+    "function render(d){"
     "document.getElementById('id').textContent=d.ip+' up '+d.up+'s';"
     "var h=d.hdg_true,ok=d.valid&&h!=null;"
     "var g=(d.gnsshd==null||!isFinite(d.gnsshd))?null:d.gnsshd;"
@@ -130,8 +131,12 @@ static const char PAGE[] =
     "'Compass    hdg '+f(d.maghdg,1)+' '+(d.magage<0?'no data':d.magage+'ms')+'  cal '+d.magcal+'  bridge '+(d.bvalid?f(d.bridge,1)+' uT':'measuring')+'  '+d.gate+'\\n'+"
     "'Output     N2K tx '+d.out[0]+' err '+d.out[1]+'  0183 tx '+d.out[2]+' @'+d.baud0183+'\\n'+"
     "'Config     bl '+d.cfgbl+' mm  dec '+d.dec+'  myaw '+d.myaw+'  hofs '+d.hofs+'\\n'+"
-    "'System     free heap '+(d.heap/1024|0)+' kB  up '+d.up+'s';busy=0}"
-    "setInterval(tick,200);tick()"
+    "'System     free heap '+(d.heap/1024|0)+' kB  up '+d.up+'s';}"
+    "var pT=0;function stopP(){if(pT){clearInterval(pT);pT=0}}"
+    "var ws=null;function wc(){if(typeof WebSocket=='undefined')return;try{ws=new WebSocket('ws://'+location.host+'/ws')}catch(e){return}"
+    "ws.onmessage=function(e){try{render(JSON.parse(e.data));nb=0;stopP()}catch(x){}};"
+    "ws.onclose=function(){ws=null;if(!pT)pT=setInterval(tick,200)}};"
+    "pT=setInterval(tick,200);wc();tick()"
     "</script></body></html>";
 
 /* -------------------------------------------------------------- JSON output */
@@ -162,18 +167,12 @@ static void jb_num(jb_t *b, const char *key, float v, int digits)
     }
 }
 
-static esp_err_t handler_status_json(httpd_req_t *req)
+/* Build the whole status document into buf(cap). Shared by /status.json and
+ * the WebSocket push. jb() stops appending on overflow: the JSON degrades,
+ * it cannot run past the buffer. */
+static size_t build_json(char *buf, size_t cap)
 {
-    /* What the compass page actually renders fits in a few hundred bytes;
-     * 1536 leaves room for a long version string and IP without the old
-     * PSRAM round-trip. If jb() ever overflows it stops appending (the JSON
-     * degrades, it cannot run past the buffer). */
-    char *buf = malloc(2560);
-    if (!buf) {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
-        return ESP_FAIL;
-    }
-    jb_t b = { buf, 0, 2560 };
+    jb_t b = { buf, 0, cap };
 
     const hc_nav_t n = hc_solver_nav();
     const hc_solver_diag_t d = hc_solver_diag();
@@ -292,14 +291,79 @@ static esp_err_t handler_status_json(httpd_req_t *req)
            s_udp_running ? "pushing" : "off", (unsigned)s_udp_port);
     }
     jb(&b, "}");
+    return b.n;
+}
 
+static esp_err_t handler_status_json(httpd_req_t *req)
+{
+    char *buf = malloc(2560);
+    if (!buf) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+        return ESP_FAIL;
+    }
+    const size_t len = build_json(buf, 2560);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    httpd_resp_send(req, buf, (long)b.n);
+    httpd_resp_send(req, buf, (long)len);
     free(buf);
     s_hits++;
     return ESP_OK;
 }
+
+#if CONFIG_HTTPD_WS_SUPPORT
+/* ------------------------------------------------------------- /ws push.
+ * Polling cannot beat 1/RTT: one /status.json round trip measured 80-175 ms
+ * over the phone AP, so no interval setting gets past ~10 Hz, and every poll
+ * pays a fresh HTTP request. One WebSocket instead, pushed at 20 Hz: the
+ * module solves at 10 Hz and the EKF republishes at 50 Hz, so 20 Hz is where
+ * added smoothness is real rather than resampled. The page keeps plain
+ * polling as fallback (old browser, ws dropped) so this can never strand
+ * the only debug UI. */
+static esp_timer_handle_t s_ws_timer;
+static char s_ws_buf[2560];
+
+static esp_err_t handler_ws(httpd_req_t *req)
+{
+    /* The page never sends frames on this socket - commands still go through
+     * /cmd over plain HTTP - so there is nothing to read. */
+    (void)req;
+    return ESP_OK;
+}
+
+static void ws_push_cb(void *arg)
+{
+    (void)arg;
+    if (!s_srv) {
+        return;
+    }
+    static int sds[12];
+    size_t n = sizeof sds / sizeof sds[0];
+    httpd_get_client_list(s_srv, &n, sds);
+    int live = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (httpd_ws_get_fd_info(s_srv, sds[i]) == HTTPD_WS_CLIENT_WEBSOCKET) {
+            live++;
+        }
+    }
+    if (!live) {
+        return;                       /* nobody looking: build nothing */
+    }
+    const size_t len = build_json(s_ws_buf, sizeof s_ws_buf);
+    if (!len) {
+        return;
+    }
+    httpd_ws_frame_t pkt = { 0 };
+    pkt.final   = 1;
+    pkt.type    = HTTPD_WS_TYPE_TEXT;
+    pkt.payload = (uint8_t *)s_ws_buf;
+    pkt.len     = len;
+    for (size_t i = 0; i < n; i++) {
+        if (httpd_ws_get_fd_info(s_srv, sds[i]) == HTTPD_WS_CLIENT_WEBSOCKET) {
+            httpd_ws_send_frame_async(s_srv, sds[i], &pkt);
+        }
+    }
+}
+#endif
 
 /* --------------------------------------------------------------------- /cmd */
 static void url_decode(const char *src, char *dst, size_t cap)
@@ -386,10 +450,22 @@ esp_err_t hc_web_start(void)
         { .uri = "/",            .method = HTTP_GET, .handler = handler_page },
         { .uri = "/status.json", .method = HTTP_GET, .handler = handler_status_json },
         { .uri = "/cmd",         .method = HTTP_GET, .handler = handler_cmd },
+#if CONFIG_HTTPD_WS_SUPPORT
+        { .uri = "/ws", .method = HTTP_GET, .handler = handler_ws, .is_websocket = true },
+#endif
     };
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) {
         httpd_register_uri_handler(s_srv, &uris[i]);
     }
+#if CONFIG_HTTPD_WS_SUPPORT
+    {
+        static const esp_timer_create_args_t ta = { .callback = ws_push_cb,
+                                                    .name = "ws_push" };
+        if (esp_timer_create(&ta, &s_ws_timer) == ESP_OK) {
+            esp_timer_start_periodic(s_ws_timer, 50000);   /* 20 Hz */
+        }
+    }
+#endif
     ESP_LOGI(TAG, "Web UI: http://%s:%u/   (radio role: %s)",
              hc_wifi_ip(), (unsigned)cfg.server_port,
              (hc_cfg_wifi_role() == HC_WIFI_AP) ? "soft-AP"
@@ -401,6 +477,13 @@ esp_err_t hc_web_start(void)
 void hc_web_stop(void)
 {
     if (s_srv) {
+#if CONFIG_HTTPD_WS_SUPPORT
+        if (s_ws_timer) {
+            esp_timer_stop(s_ws_timer);
+            esp_timer_delete(s_ws_timer);
+            s_ws_timer = NULL;
+        }
+#endif
         httpd_stop(s_srv);
         s_srv = NULL;
     }

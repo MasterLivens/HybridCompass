@@ -66,3 +66,4 @@
 /* --- SoC / toolchain bits the firmware touches --- */
 #define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 240
 #define CONFIG_HC_WIFI_NO_POWERSAVE 1
+#define CONFIG_HTTPD_WS_SUPPORT 1
