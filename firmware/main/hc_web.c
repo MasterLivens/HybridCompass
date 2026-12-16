@@ -117,7 +117,7 @@ static const char PAGE[] =
     "var busy=0;async function tick(){if(busy)return;busy=1;var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){nb++;"
     "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';busy=0;return}nb=0;busy=0;render(d)}"
     "function spin(el,deg){var c=el._a||0;var x=((deg-c)%360+540)%360-180;el._a=c+x;el.style.transform='rotate('+el._a+'deg)'}"
-    "function render(d){"
+    "function render(d){if(d.up!=null){if(typeof __up=='number'&&d.up<__up-5)location.reload();__up=d.up}"
     "if(!hz0&&d.hz){document.getElementById('hz').value=String(d.hz);hz0=1}"
     "document.getElementById('id').textContent=d.ip+' up '+d.up+'s'+(d.url?' | http://'+d.url+'/':'');"
     "var h=d.hdg_true,ok=d.valid&&h!=null;"

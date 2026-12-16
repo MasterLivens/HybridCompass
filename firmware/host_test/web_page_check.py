@@ -105,7 +105,7 @@ def main():
     # The LC29H(EA) backend removed the carrier-phase debug panels from BOTH
     # the page and the JSON. A page-side reference to those keys means one
     # half came back and the other did not (undefined fields in the browser).
-    for need in ('id=log', 'id=fol', '/log?since=', 'id=hz'):
+    for need in ('id=log', 'id=fol', '/log?since=', 'id=hz', 'location.reload'):
         if need not in page:
             raise SystemExit('the page lost required wiring: %r' % need)
     for dead in ('d.pairwhy', 'd.svs', 'd.funnel', 'd.pairdt'):
