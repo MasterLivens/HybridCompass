@@ -86,12 +86,13 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   /* ---- 1: published fixed heading ---- */
   payload = fixed;
   await ctx.__tick();
-  check('needle rotates to the heading',
-        els.pin.style.transform === 'rotate(211.55deg)');
+  const ang = el => { const k = /rotate\((-?[\d.]+)deg\)/.exec(el.style.transform || '');
+                      return k === null ? NaN : Number(k[1]); };
+  const near = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180) < 0.01;
+  check('needle rotates to the heading', near(ang(els.pin), 211.55));
   check('needle full opacity when published', els.pin.style.opacity === '1');
   check('magnetometer needle plotted at magnetic+declination (=true est)',
-        els.pin2.style.transform === 'rotate(214.5deg)' &&
-        els.pin2.style.display !== 'none');
+        near(ang(els.pin2), 214.5) && els.pin2.style.display !== 'none');
   check('legend names both needles with their own angles',
         els.lg.innerHTML.indexOf('GNSS 211.5&#176;') >= 0 &&
         els.lg.innerHTML.indexOf('MAG 217.5&#176; magnetic') >= 0);
@@ -126,17 +127,33 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   check('push-rate selector initialised from status.json',
         els.hz.value === '20');
 
+  /* ---- 1b: wrap-around continuity (the classic needle bug: 359 -> 1 used
+     * to animate 358 degrees the WRONG way round). The applied rotation must
+     * take the short arc: |delta| <= 180 per frame, angle still correct. ---- */
+  { const a0 = ang(els.pin);
+    payload = Object.assign({}, fixed, { hdg_true: 359.9, gnsshd: 359.9 });
+    await ctx.__tick();
+    const a1 = ang(els.pin);
+    payload = Object.assign({}, fixed, { hdg_true: 0.2, gnsshd: 0.2 });
+    await ctx.__tick();
+    const a2 = ang(els.pin);
+    check('wrap 359.9 -> 0.2 keeps the short arc (|delta|<=180)',
+          Math.abs(a1 - a0) <= 180 && Math.abs(a2 - a1) <= 180 &&
+          Math.abs(a2 - a1) < 5);
+    check('after wrap the needle still points at 0.2 deg', near(a2, 0.2));
+  }
+
   /* ---- 2: suppressed / no data at all ---- */
   for (const id in els) { els[id].innerHTML = ''; els[id].textContent = ''; els[id].style = {}; }
   payload = suppressed;
   await ctx.__tick();
   check('suppressed: readout is blank, not 0', els.hdg.innerHTML === '--');
   check('suppressed: GNSS needle parks on the raw float angle, dimmed',
-        els.pin.style.transform === 'rotate(133.9deg)' &&
+        near(ang(els.pin), 133.9) &&
         els.pin.style.opacity === '0.45');
   check('suppressed: magnetic needle still shown (it is a measurement, not an output)',
         els.pin2.style.display !== 'none' &&
-        els.pin2.style.transform === 'rotate(323.5deg)');
+        near(ang(els.pin2), 323.5));
   check('suppressed: legend still shows both raw angles',
         els.lg.innerHTML.indexOf('GNSS 133.9&#176;') >= 0 &&
         els.lg.innerHTML.indexOf('MAG 326.5&#176;') >= 0);
