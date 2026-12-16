@@ -392,3 +392,8 @@ void      hc_log_capture_clear(void) { s_lseq = 0; }
 void      hc_log_capture_write(const char *l, size_t n) { (void)l; (void)n; s_lseq++; }
 size_t    hc_log_tail(uint32_t since, char *out, size_t cap, uint32_t *next)
 { (void)since; if (next) *next = s_lseq; if (cap) out[0] = 0; return 0; }
+
+/* --- OTA (real behaviour is target-side; the command layer only formats) --- */
+#include "hc_ota.h"
+void hc_ota_report(char *out, size_t cap) { snprintf(out, cap, "slot=ota_0 boot=ota_0"); }
+void hc_ota_boot_ok(void) { }

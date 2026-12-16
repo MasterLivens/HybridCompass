@@ -17,7 +17,7 @@ firmware/
 ├── CMakeLists.txt              ESP-IDF 工程入口
 ├── Kconfig.projbuild           基线长度 / PPS 后端 / 总线速率 / VIN ADC 等选项
 ├── sdkconfig.defaults          16MB QIO + 8MB Octal PSRAM + USB-Serial/JTAG console
-├── partitions.csv              16MB 分区（factory 2MB + logstore 4MB）
+├── partitions.csv              16MB 分区（ota_0/ota_1 各 3MB + logstore 4MB，支持回滚）
 ├── platformio.ini              可选 PlatformIO 入口（首推 idf.py）
 ├── PROTOCOL.md                 UDP/Web/串口命令语法 + $HC... 报文字段表（改协议必读）
 ├── sdkconfig.local.defaults    台架覆盖（不入库：现场 Wi-Fi 凭据/热点参数）；用 -Overlay local
@@ -76,6 +76,28 @@ idf.py -p COM6 flash
 `Kconfig` 常用项：`HC_BASELINE_MM`（300/500/800/1000，可运行时被 NVS 覆盖）、`HC_USE_MCPWM_CAPTURE`、`HC_HDT_RATE_HZ`、`HC_NMEA0183_BAUD`、`HC_N2K_SRC_ADDR`、`HC_ENABLE_VIN_ADC`/`HC_VIN_ADC_GPIO`、`HC_LOG_SV_TABLE`（逐星相位表，M2 排障用）。
 
 ---
+
+## 2.7 OTA：无线升级 + 自动回滚
+
+分区表是双槽（`ota_0`/`ota_1` 各 3 MB）+ `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`。
+
+升级三步，不用拆任何线：
+
+1. 网页底部 `OTA` 选 `hybridcompass.bin` → `upload+reboot`；或
+   `curl -X POST --data-binary "@hybridcompass.bin" http://<ip>/ota`
+2. 新镜像写入**另一个槽**、设启动位、重启。新镜像状态 = PENDING。
+3. 固件在启动自检（任务全部起、总线有货）后调
+   `esp_ota_mark_app_valid_cancel_rollback()`，状态转 VALID。
+
+第 3 步没发生（新固件启动即崩、或自检前挂掉），**引导程序下一次复位自动回到旧槽**，
+坏槽被标 ABORTED 不再入选。实测：回滚和确认两条路都在真机上验证过。
+`status.json` 的 `ota` 字段与 `ID` 命令第三行直接报槽位/PENDING 状态。
+
+上传中断、镜像超大（>3 MB）、非法镜像都不会动当前槽：写入目标是备用槽，
+只有 `esp_ota_end()` 校验通过才改启动位。NVS 地址不变，配置零丢失。
+
+注意：**USB 烧录（idf.py flash）始终写 `ota_0` 并可能重置 otadata**，OTA 之后
+再用 USB 烧就是手动选槽，不是错误，只是把回滚链断掉——排查时留意。
 
 ## 3. 当前完成度（对照 SPEC §6 里程碑）
 

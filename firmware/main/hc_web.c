@@ -34,6 +34,7 @@
 #include "hc_cfg.h"
 #include "hc_cmd.h"
 #include "hc_log.h"
+#include "hc_ota.h"
 #include "hc_pps.h"
 #include "hc_types.h"
 #include "hc_web.h"
@@ -100,7 +101,9 @@ static const char PAGE[] =
     "<input id=c placeholder='STAT | WIFI STATUS | SET MYAW=-170.2 | TLM HOST=192.168.6.139 ON'>"
     "<button>send</button></form><pre id=o>ready</pre>"
     "<h3>Logs <span class=dim id=lgn></span> <label><input type=checkbox id=fol>follow</label></h3>"
-    "<pre id=log class=dim>(open follow to tail the device log)</pre><script>"
+    "<pre id=log class=dim>(open follow to tail the device log)</pre>"
+    "<h3>OTA <span class=dim>no-cable upgrade, rollback armed</span></h3>"
+    "<input type=file id=fw><button id=up onclick=up()>upload+reboot</button> <span id=otas class=dim></span><script>"
     "var r=\"<circle cx=50 cy=50 r=40 fill=none stroke=#2a3138 stroke-width=2/>\";r+=(function(){var s='';"
     "for(var a=0;a<360;a+=10){var b=a%90==0;s+='<line x1=50 y1=10 x2=50 y2='+(b?18:14)+' transform=rotate('+a+' 50 50) stroke='+(b?'#8fc':'#567')+' stroke-width='+(b?1.2:0.6)+'/>'}"
     "s+=\"<text x=50 y=26 text-anchor=middle fill='#8fc' font-size=7>N</text>\";return s})();"
@@ -153,6 +156,11 @@ static const char PAGE[] =
     "if(body){var el=document.getElementById('log');el.textContent=(el.textContent+'\\n'+body).split('\\n').slice(-300).join('\\n');el.scrollTop=el.scrollHeight}"
     "document.getElementById('lgn').textContent=hd[1]+' dropped'}"
     "document.getElementById('fol').onchange=function(){if(lt){clearInterval(lt);lt=0}if(this.checked){lt=setInterval(logt,1000);logt()}};"
+    "async function up(){var f=document.getElementById('fw').files[0];if(!f){return}"
+    "var s=document.getElementById('otas');s.textContent='uploading '+(f.size>>10)+' kB...';"
+    "try{var q=await fetch('/ota',{method:'POST',body:f});s.textContent=await q.text()}"
+    "catch(e){s.textContent='upload dropped: '+e}"
+    "setTimeout(function(){s.textContent='waiting for reboot...';},1500)}"
     "pT=setInterval(tick,200);wc();tick()"
     "</script></body></html>";
 
@@ -306,6 +314,11 @@ static size_t build_json(char *buf, size_t cap)
         jb(&b, ",\"rssi\":%d,\"wifi\":\"%s\",\"udp\":\"%s (%u)\",\"hz\":%d",
            hc_wifi_rssi(), wdesc,
            s_udp_running ? "pushing" : "off", (unsigned)s_udp_port, s_push_hz);
+        {
+            char ota_desc[96] = "";
+            hc_ota_report(ota_desc, sizeof ota_desc);
+            jb(&b, ",\"ota\":\"%s\"", ota_desc);
+        }
 #if CONFIG_HC_ENABLE_MDNS
         jb(&b, ",\"url\":\"%s.local\"", CONFIG_HC_MDNS_HOSTNAME);
 #else
@@ -447,6 +460,15 @@ static esp_err_t handler_log(httpd_req_t *req)
     free(buf);
     return ESP_OK;
 }
+/* --------------------------------------------------------------- /ota POST
+ * Raw firmware image as the request body (the page posts the chosen file).
+ * All the interesting failure handling lives in hc_ota.c: an interrupted or
+ * invalid upload never touches the running slot. */
+static esp_err_t handler_ota(httpd_req_t *req)
+{
+    return hc_ota_handle_upload(req);
+}
+
 static void url_decode(const char *src, char *dst, size_t cap)
 {
     size_t i = 0;
@@ -517,7 +539,7 @@ esp_err_t hc_web_start(void)
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = (uint16_t)(g_cfg.web_port ? g_cfg.web_port : 80);
-    cfg.max_uri_handlers = 6;
+    cfg.max_uri_handlers = 8;
     cfg.stack_size = 6144;
 
     const esp_err_t e = httpd_start(&s_srv, &cfg);
@@ -532,6 +554,7 @@ esp_err_t hc_web_start(void)
         { .uri = "/status.json", .method = HTTP_GET, .handler = handler_status_json },
         { .uri = "/cmd",         .method = HTTP_GET, .handler = handler_cmd },
         { .uri = "/log",         .method = HTTP_GET, .handler = handler_log },
+        { .uri = "/ota",         .method = HTTP_POST, .handler = handler_ota },
 #if CONFIG_HTTPD_WS_SUPPORT
         { .uri = "/ws", .method = HTTP_GET, .handler = handler_ws, .is_websocket = true },
 #endif

@@ -37,6 +37,7 @@
 #include "hc_cfg.h"
 #include "hc_cmd.h"
 #include "hc_log.h"
+#include "hc_ota.h"
 #include "hc_capture.h" /* Codex 2026-12-05 */
 #include "hc_pps.h"
 #include "hc_types.h"
@@ -900,6 +901,11 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
             (double)g_cfg.baseline_m, (unsigned)g_cfg.n2k_src_addr);
         app(&o, "ID reset cause=%d  heap internal=%u\r\n",
             (int)esp_reset_reason(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        {
+            char ota_desc[96] = "";
+            hc_ota_report(ota_desc, sizeof ota_desc);
+            app(&o, "ID %s\r\n", ota_desc);
+        }
     } else if ((rest = word(s, "STAT")) || (rest = word(s, "STATUS"))) {
         (void)rest;
         cmd_stat(&o);

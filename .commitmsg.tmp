@@ -1,0 +1,31 @@
+feat(firmware): 彻底免 USB——日志环 + /log + mDNS + 网页日志面板
+
+用户："接着开发网页升级和通过网络监控和调试，我不想再用usb线来调试了。
+加入mdns用于发现设备。"
+
+  hc_log.c/h：esp_log_set_vprintf 把每条 ESP_LOG 镜像进 RAM 环
+  （HC_LOG_RING_KB，默认 16 kB），溢出丢最旧并计数。上机抓到两个
+  真 bug：① 钩子先调 prev_vprintf 会消耗 va_list，之后 va_copy
+  渲染出全废参数（/log 第一行乱码）——先 copy 再放行；② 镜像剥掉
+  ANSI 颜色码。
+  命令：LOG / LOG CLEAR 进统一解释器（串口、UDP、Web 全通）。
+  Web：GET /log?since=<seq> 增量文本（#<next> <dropped> 首行）。
+  第一版用 req->query——httpd_req_t 没有这个成员，host 桩自己编的
+  字段把真编译错误藏到 IDF 构建才爆——改用官方 query API，桩同步
+  删掉假字段。header/body 之间未初始化的堆空隙也被拼进过响应
+  （又一段乱码），memmove 收口。
+  页面：Logs 面板 + follow 勾选（1 s 增量拉取，只留最近 300 行）；
+  status.json 加 url=hybridcompass.local，页面标题行直接显示可点地址。
+  mDNS：IDF v6 里 mdns 已移出核心 → main/idf_component.yml 拉
+  espressif/mdns 1.12.0；随 radio 起停（apply_role 里 mdns_free→
+  init），宣告 <name>.local + _http._tcp。开机日志有
+  'mDNS: http://hybridcompass.local/'。
+
+实测：/log?since=0 从开机 banner 第一行起干净可读（seq 211,
+dropped 0）；LOG 串口回读一致。mDNS 宣告确认在线；本机 Windows
+解析 .local 被 Clash fake-ip（198.18.x）劫持 + 手机热点疑拦组播，
+属环境问题——已在 PROTOCOL/README 写明退路（status.json 的 ip）。
+
+host：hc_log_test（环形/增量/溢出/clear）、cmd 测试 LOG×3、
+DOM 断言 mDNS url、page_check 新增必备接线守卫（日志/速率选择框），
+页面 6474 B（预算提到 7500，按用户要求加了功能）。全套+语法扫描绿。

@@ -119,7 +119,7 @@ if [ "${SKIP_SYNTAX:-0}" = 0 ]; then
     echo
     fails=0
     srcs="app_main gnss_rx lc29h_proto lc29h_rx hc_bsp hc_cfg hc_pps hd_proto imu_mag nav_out solver \
-             hc_cmd hc_tlm hc_udp hc_web hc_wifi hc_timebase hc_capture"
+             hc_cmd hc_tlm hc_udp hc_web hc_wifi hc_timebase hc_capture hc_log hc_ota"
     for f in $srcs; do
         if ! "$CC" -std=gnu11 -Wall -Wextra -Wno-unused-function \
                   -I "$here/esp_stub" -I "$main" -fsyntax-only "$main/$f.c" 2>"$here/build/syntax_$f.log"; then

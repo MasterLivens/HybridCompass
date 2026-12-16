@@ -11,6 +11,7 @@ typedef void *httpd_handle_t;
 typedef struct httpd_req {
     void *user_ctx;
     const char *uri;
+    size_t content_len;
 } httpd_req_t;
 
 typedef enum { HTTP_GET = 0, HTTP_POST, HTTP_PUT, HTTP_DELETE, HTTP_HEAD, HTTP_OPTIONS } httpd_method_t;
@@ -63,3 +64,6 @@ typedef struct {
 void httpd_get_client_list(httpd_handle_t server, size_t *num_socks, int *sock_fds);
 httpd_ws_client_status_t httpd_ws_get_fd_info(httpd_handle_t server, int fd);
 esp_err_t httpd_ws_send_frame_async(httpd_handle_t handle, int fd, httpd_ws_frame_t *pkt);
+
+#define HTTPD_SOCK_ERR_TIMEOUT (-3)
+int httpd_req_recv(httpd_req_t *req, char *buf, size_t len);

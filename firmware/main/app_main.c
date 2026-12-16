@@ -33,6 +33,7 @@
 #include "hc_cfg.h"
 #include "hc_cmd.h"
 #include "hc_log.h"
+#include "hc_ota.h"
 #include "hc_capture.h" /* Codex 2026-12-05 */
 #include "hc_pps.h"
 #include "hc_types.h"
@@ -749,6 +750,11 @@ void app_main(void)
     /* lowest priority: it only ever runs when the wire has something typed on it */
     xTaskCreatePinnedToCore(task_cmd_console, "cmdcon", 4096, NULL, 4, NULL, HC_CORE_COMMS);
 #endif
+
+    /* Everything that has to survive a boot survived it: a PENDING OTA image
+     * is now trusted (rollback cancelled). If this line never runs on a bad
+     * image, the bootloader falls back to the previous slot by itself. */
+    hc_ota_boot_ok();
 
     /* console report on the main task (core 0), then park it */
     for (int i = 0; i < 3600; i++) {

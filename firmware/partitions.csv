@@ -1,8 +1,14 @@
 # ==============================================================================
-#  HybridCompass partition table — 16 MB flash (single factory app + log store)
+#  HybridCompass partition table — 16 MB flash
+#  v2: dual OTA slots so the firmware can be upgraded over the network with NO
+#  cable at all. CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE makes a new image boot
+#  "pending"; the app marks it valid only after bring-up completes, so an image
+#  that crashes on boot falls back to the previous one by itself.
 #  NOTE: app partition offset/size must stay 64 KB (0x10000) aligned.
 #  Name,     Type, SubType, Offset,   Size,     Flags
 nvs,        data, nvs,     0x9000,   0x10000,
 phy_init,   data, phy,     0x19000,  0x1000,
-factory,    app,  factory, 0x20000,  0x200000,
-logstore,   data, spiffs,  0x220000, 0x400000,
+otadata,    data, ota,     0x1A000,  0x2000,
+ota_0,      app,  ota_0,   0x20000,  0x300000,
+ota_1,      app,  ota_1,   0x320000, 0x300000,
+logstore,   data, spiffs,  0x620000, 0x400000,
