@@ -50,10 +50,14 @@ static volatile bool     s_reopen;
 static volatile uint32_t s_pkts, s_bytes, s_cmds, s_stack_free;
 static uint8_t s_link_logged = 1;   /* 0 = paused(no link), 1 = paused(no dest), 2 = running */
 static bool              s_tlm_task_up;
+static bool              s_mag_rec;
 static bool              s_cmd_task_up;
 
 uint32_t hc_udp_tx_packets(void) { return s_pkts; }
 uint32_t hc_udp_tx_bytes(void)   { return s_bytes; }
+void hc_udp_mag_rec(bool on) { s_mag_rec = on; }
+bool hc_udp_mag_rec_on(void) { return s_mag_rec; }
+
 uint32_t hc_udp_cmd_count(void)  { return s_cmds; }
 
 bool hc_udp_tlm_running(void)
@@ -332,6 +336,18 @@ static void tlm_task(void *arg)
         hc_tlm_nav_t nav;
         memset(&nav, 0, sizeof nav);
         fill_nav(&nav, this_seq);
+
+        /* 0) calibration recorder: raw mag samples ride the telemetry cycle
+         * while 'CAL REC ON' is armed, so host_test/mag_record.py can archive
+         * one rotation and re-fit the ellipsoid offline forever after. */
+        if (s_mag_rec) {
+            const int nm = hc_tlm_build_mag(this_seq, nav.t_us, nav.mag, pkt,
+                                            HC_TLM_DATAGRAM_MAX);
+            if (nm > 0) {
+                lwip_sendto(sock, pkt, (size_t)nm, 0,
+                            (struct sockaddr *)&dst, sizeof dst);
+            }
+        }
 
         /* 1) navigation + IMU */
         const int n1 = hc_tlm_build_nav(&nav, pkt, HC_TLM_DATAGRAM_MAX);

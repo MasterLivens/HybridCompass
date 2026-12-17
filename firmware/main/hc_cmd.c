@@ -738,7 +738,8 @@ static void cmd_help(out_t *o)
            "               CMDP TXP SSID SIP WPASS APSSID APCH APPASS\r\n"
            "  GET <K> (same keys, secrets read back as set) | SAVE | FACTORYRESET\r\n"
            "  REBOOT\r\n"
-           "  CAL START | CAL STOP | CAL STATUS      (same as a BOOT-key long press)\r\n"
+           "  CAL START | STOP | STATUS | REC ON|OFF | LOAD OFF=x,y,z SC=a,b,c FIELD=n\r\n"
+           "  MAGSNAP                          (one $HCMAG raw-sample line)\r\n"
            "  REINIT SENS | GNSS | ALL               (re-probe I2C / re-arm the rawx stream)\r\n"
            "  TLM [HOST=ip PORT=n RATE=hz ON OFF STATUS]\r\n"
            "  WIFI [MODE=STA|AP|OFF SSID=x PASS=y SIP=ip APSSID=x APPASS=y APCH=n TXP=n]\r\n"
@@ -998,6 +999,7 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
                 "store, but there is no radio in the image\r\n");
 #endif
     } else if ((rest = word(s, "CAL"))) {
+        const char *r2;
         if (!rest || !*rest) {
             rest = "STATUS";
         }
@@ -1019,14 +1021,68 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
                 err(&o, "calibration rejected: not enough attitude coverage "
                         "(rotate through roll/pitch/yaw and try again)");
             }
+        } else if ((r2 = word(rest, "REC"))) {
+            const bool on = word(r2, "ON") != NULL;
+            hc_udp_mag_rec(on);
+            if (on) {
+                ok(&o, "raw $HCMAG samples now pushed every telemetry cycle - "
+                       "run host_test/mag_record.py on the PC to archive them");
+            } else {
+                ok(&o, "mag recorder off");
+            }
+        } else if (word(rest, "LOAD")) {
+            /* Offline-fit write-back: host mag_fit.py computes offset/scale from
+             * an archived rotation file; numbers are applied unchanged, clamped
+             * to physical sanity so a typo cannot poison the chain. */
+            float off[3], sc[3], field = 0.0f;
+            char *q = strstr(rest, "OFF=");
+            char *qs = strstr(rest, "SC=");
+            char *qf = strstr(rest, "FIELD=");
+            bool good = q && qs && qf;
+            if (good) {
+                good = (sscanf(q + 4, "%f,%f,%f", &off[0], &off[1], &off[2]) == 3 &&
+                        sscanf(qs + 3, "%f,%f,%f", &sc[0], &sc[1], &sc[2]) == 3 &&
+                        sscanf(qf + 6, "%f", &field) == 1);
+            }
+            if (good) {
+                for (int i = 0; i < 3 && good; i++) {
+                    good = isfinite(off[i]) && isfinite(sc[i]) &&
+                           fabsf(off[i]) < 200.0f && sc[i] > 0.2f && sc[i] < 5.0f;
+                }
+                good = good && isfinite(field) && field > 5.0f && field < 120.0f;
+            }
+            if (!good) {
+                err(&o, "CAL LOAD needs OFF=x,y,z SC=a,b,c FIELD=n (|off|<200, 0.2<sc<5, 5<FIELD<120)");
+            } else {
+                for (int i = 0; i < 3; i++) {
+                    g_cfg.mag_offset[i] = off[i];
+                    g_cfg.mag_scale[i]  = sc[i];
+                }
+                g_cfg.mag_field_nominal_uT = field;
+                g_cfg.mag_calibrated = true;
+                hc_cfg_save();
+                ok(&o, "offline calibration loaded and stored to NVS");
+            }
         } else if (word(rest, "STATUS")) {
-            app(&o, "CAL %s n=%lu calibrated=%s offsets=(%.1f, %.1f, %.1f) scales=(%.3f, %.3f, %.3f)\r\n",
-                g_cfg.cal_running ? "RUNNING" : "idle", (unsigned long)g_cfg.cal_n,
+            app(&o, "CAL %s rec=%s n=%lu calibrated=%s offsets=(%.1f, %.1f, %.1f) scales=(%.3f, %.3f, %.3f)\r\n",
+                g_cfg.cal_running ? "RUNNING" : "idle",
+                hc_udp_mag_rec_on() ? "on" : "off", (unsigned long)g_cfg.cal_n,
                 g_cfg.mag_calibrated ? "yes" : "no",
                 (double)g_cfg.mag_offset[0], (double)g_cfg.mag_offset[1], (double)g_cfg.mag_offset[2],
                 (double)g_cfg.mag_scale[0], (double)g_cfg.mag_scale[1], (double)g_cfg.mag_scale[2]);
         } else {
             err(&o, "CAL needs START | STOP | STATUS");
+        }
+    } else if ((rest = word(s, "MAGSNAP"))) {
+        (void)rest;
+        const hc_sensor_stat_t *s2 = hc_sensors_status();
+        char line[96];
+        const int n = hc_tlm_build_mag(hc_udp_cmd_count(), esp_timer_get_time(),
+                                       s2->mag_last, line, sizeof line);
+        if (n > 0) {
+            app(&o, "%s", line);
+        } else {
+            err(&o, "snapshot failed");
         }
     } else if ((rest = word(s, "REINIT")) || (rest = word(s, "RESET"))) {
         /* A bare REINIT means "everything": on the bench that is what people mean

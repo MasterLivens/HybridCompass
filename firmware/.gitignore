@@ -20,3 +20,4 @@ __pycache__/
 sdkconfig.local.defaults
 !sdkconfig.local.defaults.example
 managed_components/
+magcal/

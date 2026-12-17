@@ -211,3 +211,28 @@ int hc_tlm_build_svs(const hc_tlm_sv_t *sv, int n, int per_sentence, uint32_t se
     }
     return (int)b.n;
 }
+
+int hc_tlm_build_mag(uint32_t seq, int64_t t_us, const float mag[3],
+                     char *buf, size_t cap)
+{
+    if (!buf || cap == 0) {
+        return 0;
+    }
+    buf[0] = '\0';
+    bld_t b = { buf, 0, cap };
+    const size_t s = b.n;
+    if (!put(&b, "$HCMAG,%lu,%lld,", (unsigned long)seq,
+             (long long)(t_us / 1000LL))) {
+        return 0;
+    }
+    for (int i = 0; i < 3; i++) {
+        put_f(&b, mag[i], 2);
+        if (i < 2) {
+            put(&b, ",");
+        }
+    }
+    if (!finish(&b, s)) {
+        return 0;
+    }
+    return (int)b.n;
+}

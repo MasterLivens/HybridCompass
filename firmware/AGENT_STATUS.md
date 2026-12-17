@@ -71,6 +71,12 @@ host_test/udp_tool.py cmd <IP> "STAT net" ; host_test/udp_tool.py cmd <IP> "REBO
 curl "http://<IP>/cmd?c=STAT%20net"
 
 # 5) 实时状态：网页（WS 20 Hz 推送，可选 1/2/5/10/20：WS HZ=n）或 curl status.json
+
+# 6) 磁校准（转一次就够，样本落盘可反复离线再拟合）：
+#    CAL START -> 60 s 全姿态 -> CAL STOP（设备当场存 NVS）
+#    同步存档：CAL REC ON + python host_test/mag_record.py --udp <PC_IP>
+#    事后：python host_test/mag_fit.py magcal/mag_xxx.csv [--apply <IP>]
+#    回写用 CAL LOAD OFF=.. SC=.. FIELD=..（幅度有物理闸）；MAGSNAP 单发样本
 ```
 
 注意：

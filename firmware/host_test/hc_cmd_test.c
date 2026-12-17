@@ -461,6 +461,26 @@ int main(void)
     run("NAME");
     CHECK(has("http://hybridcompass-9f12.local/"));
 
+    /* Mag calibration over the network (USB cable is away): recorder flag,
+     * offline-fit write-back with sanity clamps, and a live sample line. */
+    run("CAL REC ON");
+    CHECK(has("mag_record.py"));
+    run("CAL STATUS");
+    CHECK(has("rec=on"));
+    run("CAL REC");
+    run("CAL STATUS");
+    CHECK(has("rec=off"));
+    run("CAL LOAD OFF=1.5,-2.5,3.25 SC=1.02,0.98,1.0 FIELD=41.5");
+    CHECK(has("offline calibration loaded"));
+    run("CAL STATUS");
+    CHECK(has("calibrated=yes") && has("1.5") && has("-2.5") && has("3.2"));
+    run("CAL LOAD OFF=999,0,0 SC=1,1,1 FIELD=40");    /* |off| >= 200 */
+    CHECK(has("ERR"));
+    run("CAL LOAD OFF=1,2,3 SC=0.05,1,1 FIELD=40");   /* scale < 0.2  */
+    CHECK(has("ERR"));
+    run("MAGSNAP");
+    CHECK(has("$HCMAG,"));
+
     /* LOG: read the device log ring without a serial cable. */
     run("LOG");
     CHECK(has("LOG seq="));

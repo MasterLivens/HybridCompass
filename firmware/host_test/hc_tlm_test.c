@@ -9,6 +9,7 @@
  */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "hc_tlm.h"
@@ -210,6 +211,18 @@ int main(void)
     CHECK(hc_tlm_build_nav(&n, buf, 0) == 0);
     CHECK(hc_tlm_build_dbg(&d, NULL, 100) == 0);
     CHECK(hc_tlm_build_svs(NULL, 3, 2, 1, buf, sizeof buf) == 0);
+
+    {   /* $HCMAG: the calibration archive line (mag_record.py consumes it) */
+        char b[96];
+        const float m[3] = { -12.5f, 40.25f, -3.0f };
+        const int n = hc_tlm_build_mag(9, 123456000LL, m, b, sizeof b);
+        CHECK(n > 0 && strncmp(b, "$HCMAG,9,123456,", 14) == 0);
+        CHECK(strstr(b, "-12.50,40.25,-3.00*") != NULL);
+        const char *star = strstr(b, "*");
+        CHECK(star && hc_tlm_checksum(b) == (uint8_t)strtol(star + 1, NULL, 16));
+        char tiny[8];
+        CHECK(hc_tlm_build_mag(1, 0, m, tiny, sizeof tiny) == 0);
+    }
 
     printf("\n%d failure(s)\n", fails);
     return fails ? 1 : 0;

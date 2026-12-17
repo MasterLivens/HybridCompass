@@ -407,3 +407,8 @@ esp_err_t esp_read_mac(uint8_t *mac, esp_mac_type_t type)
     mac[3] = 0x23; mac[4] = 0x9F; mac[5] = 0x12;
     return ESP_OK;
 }
+
+/* --- mag recorder flag (carrier side; the cmd layer only flips it) --- */
+static bool s_mag_rec_stub;
+void hc_udp_mag_rec(bool on) { s_mag_rec_stub = on; }
+bool hc_udp_mag_rec_on(void) { return s_mag_rec_stub; }

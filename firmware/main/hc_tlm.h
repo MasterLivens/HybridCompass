@@ -74,6 +74,13 @@ typedef struct {
 
 /** Append '$HC...' sentences; returns the number of bytes written. */
 int hc_tlm_build_nav(const hc_tlm_nav_t *n, char *buf, size_t cap);
+
+/* Raw magnetometer sample sentence for calibration archives:
+ * $HCMAG,seq,uptime_ms,x,y,z*CS umT]. Pushed while 'CAL REC ON' is active and
+ * on demand via 'MAGSNAP'. host_test/mag_record.py appends these to a local
+ * file, so one 60 s rotation can be re-fitted offline forever after. */
+int hc_tlm_build_mag(uint32_t seq, int64_t t_us, const float mag[3],
+                     char *buf, size_t cap);
 int hc_tlm_build_dbg(const hc_tlm_dbg_t *d, char *buf, size_t cap);
 /** Satellite rows, up to `per_sentence` SVs per sentence. */
 int hc_tlm_build_svs(const hc_tlm_sv_t *sv, int n, int per_sentence, uint32_t seq,

@@ -23,3 +23,9 @@ uint32_t hc_udp_tx_packets(void);      /* datagrams sent                     */
 uint32_t hc_udp_tx_bytes(void);
 uint32_t hc_udp_cmd_count(void);       /* command datagrams answered         */
 bool     hc_udp_tlm_running(void);     /* a destination is configured        */
+
+/* Raw magnetometer $HCMAG push alongside normal telemetry ('CAL REC ON').
+ * Independent of tlm_enabled: if a destination exists and this is on, the
+ * sensor samples ride the same socket once per telemetry cycle. */
+void     hc_udp_mag_rec(bool on);
+bool     hc_udp_mag_rec_on(void);

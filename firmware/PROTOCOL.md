@@ -130,6 +130,9 @@ $HC<SET><字段,...>*<2位十六进制XOR校验>\r\n
 |---|---|---|
 | `HELP` | 命令一览 | — |
 | `ID` | 固件版本、IDF 版本、基线、N2K SA、复位原因、内部堆、OTA 槽位 | — |
+| `CAL REC ON|OFF` | 把原始磁力样本 `$HCMAG,seq,ms,x,y,z` 随遥测流外推到 PC（`mag_record.py` 落盘 `magcal/`） | 运行时开关 |
+| `CAL LOAD OFF=x,y,z SC=a,b,c FIELD=n` | 离线拟合结果回写 NVS（幅度有物理合理性闸） | 立即 |
+| `MAGSNAP` | 单发一行 `$HCMAG`（轮询式记录用，HTTP 也通） | 立即 |
 | `NAME [文本] [HOST=标签]` | 多设备身份：mDNS 名默认 = 编译默认 + MAC 后两字节（`hybridcompass-3734.local`），永不冲突；`NAME 艉机` 设显示名，`HOST=AUTO` 回自动 | 名字即刻进 `status.json`/`ID`；mDNS 实例名重启后刷新（主机名启动即带 MAC，无需重启） |
 | `STAT` | 一行一条：解算/漏斗/传感器/GNSS 计数/PPS/总线/网络 | — |
 | `CFG` | 全部参数及可直接复制的 `SET` 行 | — |
@@ -221,6 +224,21 @@ echo 'STAT' | nc -u -w1 192.168.1.55 18101
 ```
 
 ---
+
+## 二点四、磁校准只转一次：样本落盘 + 离线再拟合
+
+60 秒全姿态旋转是体力活，转一次的原始样本必须留在 PC：
+
+```
+设备端 CAL REC ON  →  PC: python host_test/mag_record.py --udp <PC_IP>
+                     （或零配置：--http http://<IP>/ 以 10 Hz 拉 MAGSNAP）
+设备端 CAL START … 转 … CAL STOP   ← 设备当场照常拟合存 NVS
+事后任意时刻：      python host_test/mag_fit.py magcal/mag_xxx.csv [--apply <IP>]
+```
+
+`mag_fit.py` 用与固件完全相同的 min/max 椭球数学（`hc_cfg.c`），可反复重新拟合、
+对比质量，`--apply` 或粘 `CAL LOAD ...` 一行回写设备 NVS。
+样本文件在 `host_test/../magcal/`（已 gitignore）。
 
 ## 三、遥测报文（设备 → PC，默认 5 Hz）
 

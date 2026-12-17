@@ -74,7 +74,7 @@ echo
 # every module the interpreter can touch.
 "$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
       -o "$here/build/hc_cmd_test" "$here/hc_cmd_test.c" "$here/cmd_stubs.c" \
-      "$main/hc_cmd.c" "$main/hc_cfg.c"
+      "$main/hc_cmd.c" "$main/hc_cfg.c" "$main/hc_tlm.c"
 # Codex review 2026-12-04: preserve the test exit code; filtering hid failures.
 "$here/build/hc_cmd_test"
 
@@ -83,7 +83,7 @@ echo
 #   ./host_test/build/cmd_eval "WIFI MODE=AP SSID=x ON" "GET APCH"
 "$CC" -std=gnu11 -Wall -Wextra -I "$here/esp_stub" -I "$main" \
       -o "$here/build/cmd_eval" "$here/cmd_eval.c" "$here/cmd_stubs.c" \
-      "$main/hc_cmd.c" "$main/hc_cfg.c"
+      "$main/hc_cmd.c" "$main/hc_cfg.c" "$main/hc_tlm.c"
 "$here/build/cmd_eval" "SET UDPR=7" "GET UDPR" "WIFI MODE=AP APSSID=bench APPASS=bench1234 ON"
 
 # ---- 5. PC-side receiver must agree with the firmware's builder -------------
