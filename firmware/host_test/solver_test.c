@@ -546,6 +546,30 @@ int main(void)
         hc_solver_mag(m_w, g_now);
         CHECK(fabsf(hc_solver_nav().heading_mag_deg - 270.0f) < 0.01f);
     }
+    /* Gyro sense: with the board Z up, a positive gyro Z rate is a LEFT turn.
+     * Clockwise heading and ROT must both DECREASE; the old code integrated
+     * +gyro_z and therefore fought the magnetometer (published needle turned
+     * opposite to the raw compass needle). */
+    {
+        hc_solver_init();
+        g_cfg.mag_calibrated = true;
+        g_cfg.declination_set = true;
+        g_cfg.declination_deg = 0.0f;
+        g_cfg.mag_yaw_deg = 0.0f;
+        g_cfg.mount_roll_deg = g_cfg.mount_pitch_deg = 0.0f;
+        float m0[3] = { 45.0f, 0.0f, 0.0f };
+        float aa0[3] = { 0.0f, 0.0f, 9.81f }, g0[3] = { 0.0f, 0.0f, 0.0f };
+        hc_solver_imu(aa0, g0, 0.01f, ++g_now);
+        hc_solver_mag(m0, g_now);
+        float gl[3] = { 0.0f, 0.0f, 0.5f };   /* positive Z = CCW / left turn */
+        for (int k = 0; k < 5; k++) {
+            hc_solver_imu(aa0, gl, 0.01f, ++g_now);
+        }
+        const hc_nav_t ng = hc_solver_nav();
+        CHECK(ng.valid);
+        CHECK(ng.rot_rads < -0.4f);
+        CHECK(ng.heading_true_deg > 355.0f && ng.heading_true_deg <= 360.0f);
+    }
     /* Codex review 2026-12-05: a pitched fore-aft baseline is independent
      * of board roll. Observations come from the zero-roll reference fixture. */
     for (int roll = -60; roll <= 60; roll += 60) {

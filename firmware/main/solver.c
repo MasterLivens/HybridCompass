@@ -413,9 +413,15 @@ void hc_solver_imu(const float acc[3], const float gyro[3], float dt, int64_t no
     s_roll  += a * hc_wrap_pi(roll_meas - s_roll);
     s_pitch += a * hc_wrap_pi(pitch_meas - s_pitch);
 
+    /* The board is right-handed with Z pointing up, so a POSITIVE gyro Z rate
+     * is a counter-clockwise (left) turn. Heading is clockwise from north:
+     * left turn => heading decreases and ROT is negative, right turn =>
+     * heading increases. Negating the raw rate here keeps the EKF prediction
+     * and the reported rate-of-turn on the same convention as HDT/HDM. */
+    const float gz_cw = -gyro[2];
     xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
-    s_rot_rads = gyro[2] - s_bias;
-    ekf_predict(dt, gyro[2]);
+    s_rot_rads = gz_cw - s_bias;
+    ekf_predict(dt, gz_cw);
     xSemaphoreGive(s_ekf_lock);
     nav_publish();
 }
