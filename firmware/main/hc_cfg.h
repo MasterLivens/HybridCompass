@@ -58,6 +58,7 @@ typedef struct {
     uint16_t cmd_port;
     uint16_t web_port;
     uint8_t  tlm_rate_hz;           /* 0 = paused (destination kept)         */
+    uint8_t  ws_push_hz;            /* WebSocket status push, Hz (0 = page polls; 20 default) */
     bool     tlm_enabled;
     bool     web_enabled;
 

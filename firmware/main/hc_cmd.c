@@ -979,7 +979,9 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
                 hc_web_running() ? "up" : "down", hc_web_push_hz());
         } else {
             hc_web_set_push_hz(hz);
-            app(&o, "OK web ws push now %d Hz%s\r\n", hc_web_push_hz(),
+            g_cfg.ws_push_hz = (uint8_t)hc_web_push_hz();
+            hc_cfg_save();
+            app(&o, "OK web ws push now %d Hz%s (stored)\r\n", hc_web_push_hz(),
                 hz > 50 ? " (clamped to 50)" : (hz == 0 ? " (push off, page polls)" : ""));
         }
     } else if ((rest = word(s, "RAWLOG"))) {
@@ -1392,8 +1394,9 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
                 }
             }
             hc_cfg_mdns_host(host, sizeof host);
+            hc_cfg_save();
             char msg[128];
-            snprintf(msg, sizeof msg, "identity set: name='%s' -> http://%s.local/ (mac %s)",
+            snprintf(msg, sizeof msg, "identity set: name='%s' -> http://%s.local/ (mac %s, stored)",
                      g_cfg.dev_name, host, mac);
             ok(&o, msg);
         } else {

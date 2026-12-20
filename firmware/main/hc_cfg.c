@@ -58,6 +58,7 @@ void hc_cfg_set_defaults(void)
     g_cfg.cmd_port    = CONFIG_HC_UDP_CMD_PORT;
     g_cfg.web_port    = CONFIG_HC_WEB_PORT;
     g_cfg.tlm_rate_hz = CONFIG_HC_UDP_TLM_RATE_HZ;
+    g_cfg.ws_push_hz  = 20;
     g_cfg.wifi_mode = HC_WIFI_OFF;
 #ifdef CONFIG_HC_ENABLE_WIFI
     /* Power-on role when NVS holds nothing. Station is the default: it is what the
@@ -153,6 +154,10 @@ esp_err_t hc_cfg_load(void)
         v = 0;
         if (nvs_get_u32(h, "udpr", &v) == ESP_OK) { g_cfg.tlm_rate_hz = (uint8_t)v; }
         v = 0;
+        if (nvs_get_u32(h, "wshz", &v) == ESP_OK && v <= 50u) {
+            g_cfg.ws_push_hz = (uint8_t)v;
+        }
+        v = 0;
         if (nvs_get_u32(h, "udpe", &v) == ESP_OK) { g_cfg.tlm_enabled = (v != 0); }
         v = 0;
         if (nvs_get_u32(h, "wmd", &v) == ESP_OK) { g_cfg.wifi_mode = (uint8_t)v; }
@@ -234,6 +239,7 @@ esp_err_t hc_cfg_save(void)
     nvs_set_u32(h, "cmdp",  g_cfg.cmd_port);
     nvs_set_u32(h, "webp",  g_cfg.web_port);
     nvs_set_u32(h, "udpr",  g_cfg.tlm_rate_hz);
+    nvs_set_u32(h, "wshz",  g_cfg.ws_push_hz);
     nvs_set_u32(h, "udpe",  g_cfg.tlm_enabled ? 1u : 0u);
     nvs_set_u32(h, "wmd",   g_cfg.wifi_mode);
     nvs_set_u32(h, "apch",  g_cfg.ap_channel);
@@ -375,6 +381,7 @@ void hc_cfg_sanitize(void)
     if (g_cfg.tlm_port == 0) { g_cfg.tlm_port = CONFIG_HC_UDP_TLM_PORT; }
     if (g_cfg.web_port == 0) { g_cfg.web_port = CONFIG_HC_WEB_PORT; }
     if (g_cfg.tlm_rate_hz > 20) { g_cfg.tlm_rate_hz = 20; }
+    if (g_cfg.ws_push_hz > 50) { g_cfg.ws_push_hz = 20; }
     /* strncpy does not guarantee termination when the source is exactly the field
      * length; close the strings before anything prints or compares them. */
     g_cfg.wifi_ssid[sizeof g_cfg.wifi_ssid - 1] = '\0';

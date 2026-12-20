@@ -54,8 +54,9 @@ static httpd_handle_t s_srv;
 static int s_hits;
 static bool s_udp_running;
 static int s_udp_port;
-/* WebSocket status push rate (Hz, 0 = off). Runtime-only: a viewing
- * preference, not a navigation setting. 'WS HZ=n' changes it. */
+/* WebSocket status push rate (Hz, 0 = off). 'WS HZ=n' changes it and the
+ * command layer persists it in NVS (g_cfg.ws_push_hz); hc_web_start() seeds
+ * this from there, so the page selector keeps the chosen rate across boots. */
 static int s_push_hz = 20;
 
 void hc_web_report_udp(bool running, int port)
@@ -618,6 +619,7 @@ esp_err_t hc_web_start(void)
     }
 #if CONFIG_HTTPD_WS_SUPPORT
     {
+        s_push_hz = (g_cfg.ws_push_hz <= 50) ? (int)g_cfg.ws_push_hz : 20;
         static const esp_timer_create_args_t ta = { .callback = ws_push_cb,
                                                     .name = "ws_push" };
         if (esp_timer_create(&ta, &s_ws_timer) == ESP_OK && s_push_hz > 0) {
