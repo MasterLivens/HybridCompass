@@ -68,6 +68,10 @@ typedef struct {
     bool    fix;
     /* raw tilt-compensated compass heading, diagnostics only (NAN = no data) */
     float   mag_heading_raw_deg;
+    /* calibrated tilt-compensated magnetic heading (magnetic north, NAN when
+     * not calibrated / refused / stale) - the blue Web needle uses this so
+     * its angular rate matches the physical turn once hard/soft iron is removed */
+    float   mag_heading_cal_deg;
     bool    mag_calibrated;
     /* zero-baseline / epoch-to-epoch double-difference phase noise */
     float   dd_sigma_cycles;

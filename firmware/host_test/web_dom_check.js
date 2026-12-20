@@ -23,7 +23,7 @@ const fixed = {
   ip: '192.168.6.164', up: 123,
   src: 'GNSS', valid: true, fix: true,
   hdg_true: 211.55, hdg_mag: 214.21,
-  gnsshd: 211.5, maghdg: 217.5, magdec: -3.0,
+  gnsshd: 211.5, maghdg: 217.5, magcalhd: 217.5, magdec: -3.0,
   nsat: 30, gnssage: 42,
   lat: 22.7096340, lon: 114.3891550, posage: 483,
   magcal: 'stored', calrun: false, caln: 0, calspan: [0, 0, 0],
@@ -41,7 +41,7 @@ const suppressed = {
   ip: '192.168.6.164', up: 124,
   src: 'none', valid: false, fix: false,
   hdg_true: null, hdg_mag: null,
-  gnsshd: 133.9, maghdg: 326.5, magdec: -3.0,
+  gnsshd: 133.9, maghdg: 326.5, magcalhd: null, magdec: -3.0,
   nsat: 0, gnssage: -1,
   lat: null, posage: -1,
   magcal: 'none', calrun: false, caln: 0, calspan: [0, 0, 0],
@@ -149,7 +149,8 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
 
   /* ---- 1c: magnetometer calibration running, spans updating ---- */
   payload = Object.assign({}, fixed, {
-    magcal: 'none', calrun: true, caln: 1234, calspan: [42.1, 36.7, 44.2]
+    magcal: 'none', calrun: true, caln: 1234, calspan: [42.1, 36.7, 44.2],
+    magcalhd: null
   });
   await ctx.__tick();
   check('cal running: button turns into stop+store',
@@ -157,6 +158,26 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   check('cal running: sample count and per-axis spans shown',
         els.cals.textContent.indexOf('n 1234') >= 0 &&
         els.cals.textContent.indexOf('span 42/37/44') >= 0);
+
+  /* ---- 1d: indoor MAG source: red GNSS needle must NOT masquerade as GNSS,
+     * blue needle uses calibrated compass heading and tracks at true rate ---- */
+  payload = Object.assign({}, fixed, {
+    src: 'MAG', valid: true, fix: false,
+    hdg_true: 214.5, hdg_mag: 217.5,
+    gnsshd: null, maghdg: 229.7, magcalhd: 217.5, magdec: -3.0
+  });
+  await ctx.__tick();
+  check('indoor MAG: red GNSS needle is hidden (no phantom satellite needle)',
+        els.pin.style.opacity === '0');
+  check('indoor MAG: blue needle uses calibrated heading, not raw diagnostic',
+        near(ang(els.pin2), 214.5) &&
+        els.lg.innerHTML.indexOf('MAG 217.5&#176; magnetic') >= 0);
+  check('indoor MAG: published heading still shows and says compass/published',
+        els.hdg.innerHTML.indexOf('214.5&#176;') >= 0 &&
+        els.st.innerHTML.indexOf('compass') >= 0 &&
+        els.st.innerHTML.indexOf('published') >= 0);
+  check('indoor MAG: diagnostics Compass row shows calibrated heading',
+        els.dx.textContent.indexOf('hdg 217.5') >= 0);
 
   /* ---- 2: suppressed / no data at all ---- */
   for (const id in els) { els[id].innerHTML = ''; els[id].textContent = ''; els[id].style = {}; }

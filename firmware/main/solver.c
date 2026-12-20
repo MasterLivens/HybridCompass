@@ -136,6 +136,7 @@ static bool  s_imu_ok, s_mag_ok, s_gnss_fix, s_ever_fixed;
 static float s_psi_mag_raw_deg = NAN;
 /* Codex review 2026-12-04: calibrated magnetic angle has its own reference. */
 static float s_heading_mag_deg = NAN;
+static bool  s_mag_seeded;             /* first compass sample after boot */
 
 /* Epoch-to-epoch DOUBLE-difference noise statistic (Welford).
  *
@@ -218,6 +219,7 @@ void hc_solver_init(void)
     }
     s_psi_mag_raw_deg = NAN;
     s_heading_mag_deg = NAN;
+    s_mag_seeded = false;
     s_psi = 0.0f;
     s_psi_ok = 0.0f;
     s_ekf_recover_us = 0;
@@ -258,6 +260,10 @@ hc_solver_diag_t hc_solver_diag(void)
     hc_solver_diag_t d = s_diag;
     const int64_t now = esp_timer_get_time();
     d.mag_heading_raw_deg = s_psi_mag_raw_deg;
+    d.mag_heading_cal_deg = (s_mag_ok && g_cfg.mag_calibrated &&
+                             s_last_mag_us && now >= s_last_mag_us &&
+                             (now - s_last_mag_us) < 1000000LL)
+                            ? s_heading_mag_deg : NAN;
     d.mag_calibrated = g_cfg.mag_calibrated;
     memcpy(d.mag_gate, s_mag_gate, sizeof d.mag_gate);
     d.gnss_age_ms = (s_n_gnss && now >= s_last_gnss_us)
@@ -526,6 +532,14 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
      * magnitude and would only inject local interference. */
     if (!s_gnss_fix) {
         xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
+        if (!s_mag_seeded && !s_ever_fixed) {
+            /* First real compass sample after boot: seed the EKF directly
+             * instead of waiting for the loose (15 deg sigma) updates to pull
+             * a 0 deg initial state around - that took tens of seconds and
+             * looked like "the needle settles after a while". */
+            s_psi = psi_true;
+            s_mag_seeded = true;
+        }
         ekf_update_heading(psi_true, sq(15.0f * HC_DEG2RAD));
         xSemaphoreGive(s_ekf_lock);
     }

@@ -137,9 +137,12 @@ static const char PAGE[] =
     "var g=(d.gnsshd==null||!isFinite(d.gnsshd))?null:d.gnsshd;"
     "document.getElementById('hdg').innerHTML=ok?f(h,1)+'&#176;':'--';"
     "var p=document.getElementById('pin');"
-    "spin(p,ok?h:(g==null?(p._a||0):g));"
-    "p.style.opacity=ok?'1':(g==null?'0':'0.45');"
-    "var m=(d.maghdg==null||!isFinite(d.maghdg))?null:d.maghdg;"
+    "var preg=(ok&&d.src=='GNSS');"
+    "spin(p,preg?h:(g==null?(p._a||0):g));"
+    "p.style.opacity=preg?'1':(g==null?'0':'0.45');"
+    "var mraw=(d.maghdg==null||!isFinite(d.maghdg))?null:d.maghdg;"
+    "var mcal=(d.magcalhd==null||!isFinite(d.magcalhd))?null:d.magcalhd;"
+    "var m=(mcal!=null)?mcal:mraw;"
     "var p2=document.getElementById('pin2');"
     "if(m==null){p2.style.display='none'}else{p2.style.display='block';spin(p2,m+(d.magdec||0));p2.style.opacity='0.9'}"
     "document.getElementById('lg').innerHTML='<span style=color:#e55>&#9650; GNSS '+(g==null?'--':f(g,1)+'&#176;')+'</span> &middot; '+"
@@ -158,7 +161,7 @@ static const char PAGE[] =
     "'Module     '+(d.mod0||'no PQTMVERNO reply on a1')+' / '+(d.mod1||'no reply on a2')+'\\n'+"
     "'TAR        qual '+d.qual+'  bl '+f(d.bl,3)+' m (cfg '+(d.cfgbl/1000).toFixed(3)+')  acc '+f(d.acc,2)+' deg  sv '+d.nsat+'\\n'+"
     "'Sensors    PPS a1 '+(d.pps[0]?'LOCK':'free')+' a2 '+(d.pps[1]?'LOCK':'free')+'  |B| '+f(d.B,1)+' uT  magT '+f(d.magT,1)+' C  imu/mag err '+d.errs[0]+'/'+d.errs[1]+'\\n'+"
-    "'Compass    hdg '+f(d.maghdg,1)+' '+(d.magage<0?'no data':d.magage+'ms')+'  cal '+d.magcal+'  bridge '+(d.bvalid?f(d.bridge,1)+' uT':'measuring')+'  '+d.gate+'\\n'+"
+    "'Compass    hdg '+f(m,1)+' '+(d.magage<0?'no data':d.magage+'ms')+'  cal '+d.magcal+'  bridge '+(d.bvalid?f(d.bridge,1)+' uT':'measuring')+'  '+d.gate+'\\n'+"
     "'Output     N2K tx '+d.out[0]+' err '+d.out[1]+'  0183 tx '+d.out[2]+' @'+d.baud0183+'\\n'+"
     "'Config     bl '+d.cfgbl+' mm  dec '+d.dec+'  myaw '+d.myaw+'  hofs '+d.hofs+'\\n'+"
     "'System     free heap '+(d.heap/1024|0)+' kB  up '+d.up+'s';}"
@@ -233,6 +236,7 @@ static size_t build_json(char *buf, size_t cap)
      * the published values above stay the only navigation outputs. */
     jb_num(&b, "gnsshd", d.best_heading_deg, 2);
     jb_num(&b, "maghdg", d.mag_heading_raw_deg, 2);
+    jb_num(&b, "magcalhd", d.mag_heading_cal_deg, 2);
     jb_num(&b, "magdec", g_cfg.declination_deg, 1);
     jb(&b, ",\"nsat\":%d,\"gnssage\":%d", d.n_sat, d.gnss_age_ms);
     {
