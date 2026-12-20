@@ -10,19 +10,22 @@
 ## 1. 跨会话待同步变更看板（Quick Sync Board）
 
 - **当前生效硬件版本**：
-  - **量产分体双舱版（最新推荐）**：**`PCB v2.0`**（2026-12-12，适配 `Y3 Enclosure v2.0` 同模双舱的 **`144×64 mm × 2` 单拼板邮票孔双板**，独立存放于 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)）
-  - **台架单板评估版（保留兼容）**：**`PCB v1.1`**（2026-12-03，`100×86 mm` 矩形单板，完整保留于 [hardware/](file:///d:/Work/LowPriceCompass/hardware)）
-- **权威硬件源文件（`PCB v2.0`）**：
+  - **量产分体双舱版（最新推荐）**：**`PCB v2.3`**（2026-12-20，**`98 × 64 mm` 一板两用通用单板**，在 `v2.2` 基础上完成高温暴晒被动器件加固：全板零 `X5R` 升级 `X7R +125°C`、`F1` 升级 `63V/1A` 慢断陶瓷保险丝 `-55~+125°C`、Wi-Fi 镂空槽内角显式倒圆 `R1.0mm`；暂保留 `ESP32-S3-WROOM-1-N16R8`，存放于 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)）
+  - **台架单板评估版（保留兼容）**：**`PCB v1.1`**（2026-12-03，`100×86 mm` 双模组单板，完整保留于 [hardware/](file:///d:/Work/LowPriceCompass/hardware)）
+- **权威硬件源文件（`PCB v2.3`）**：
   - 原理图：[LowPriceCompass_v2.kicad_sch](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2.kicad_sch) ｜ [PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_Schematic.pdf)
-  - 本地符号库：[LowPriceCompass_v2_Lib.kicad_sym](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_Lib.kicad_sym)
-  - PCB 版图：[LowPriceCompass_v2.kicad_pcb](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2.kicad_pcb) ｜ [PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_PCB_Layout.pdf) ｜ [3D Top](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Top.png)
-  - 生产打样与贴片包：[LowPriceCompass_v2_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip) ｜ [经济型 SMT BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv) ｜ [经济型 CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_CPL.csv) ｜ [标准全贴 BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_BOM.csv) ｜ [标准全贴 CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_CPL.csv)
+  - 本地符号库与背面天线封装：[LowPriceCompass_v2_Lib.kicad_sym](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_Lib.kicad_sym) ｜ [ActivePatch_L1L5_Back.kicad_mod](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2.pretty/ActivePatch_L1L5_Back.kicad_mod)
+  - PCB 版图：[LowPriceCompass_v2.kicad_pcb](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2.kicad_pcb) ｜ [PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_PCB_Layout.pdf) ｜ [3D Top](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Top.png) ｜ [3D Bottom](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Bottom.png)
+  - 生产打样与贴片包：[Gerbers ZIP (`98×64mm`)](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip) ｜ [主板经济型 BOM (93颗)](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv) ｜ [主板经济型 CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_CPL.csv) ｜ [副板精简 BOM (19颗)](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Bow_Minimal_BOM.csv) ｜ [副板精简 CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Bow_Minimal_CPL.csv)
   - 硬件设计详述：[HARDWARE_DESIGN_v2.md](file:///d:/Work/LowPriceCompass/hardware_v2/HARDWARE_DESIGN_v2.md)
-- **当前检查状态（`v2.0`）**：ERC **`0 Error / 0 Warning`**；DRC **`0 Error / 0 Warning / 0 未连接`**。
+- **当前检查状态（`v2.3`）**：ERC **`0 Error / 0 Warning`**；DRC **`0 Error / 0 Warning / 0 未连接`**。
 
 | 变更单号 | 日期 | 目标版本 | 变更摘要 | 软件/固件 | 结构/外壳 | 设计/面板 | 采购/制造 |
 |---|---|---|---|---|---|---|---|
-| [`HC-003`](#hc-003-2026-12-12--发布-pcb-v20-单拼板-2-up-邮票孔双舱版14464-mm--2适配-y3-enclosure-v20) | 2026-12-12 | **`v2.0`** | 独立目录 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2) 发布 **`144×64 mm` Core + `144×64 mm` Bow 单拼板邮票孔双板**（一版下单掰开即装同模 `Y3_02` 双舱）；接入 **`M8 #1/M8 #2` (`JST-GH 8P`)**；新增 **`GPIO18 (EXT_DET)`** 单/双舱检测；默认 SMT 贴装改为 **`LC29H(EA)` 移动基线模式**（保留 `TAU1201` 兼容跳线） | 🟡 **新增 `GPIO18` (`EXT_DET` 低=双舱/高=单舱)，默认贴装切为 `LC29H(EA)`** | 🟢 **100% 对齐 `MCR-006` 54 点风筝轮廓与 4×M3 孔位；Bow 副板升级为完整 `144×64 mm` 同模直装** | 🟡 侧翼 LED 对齐 `Y3_02` 导光柱，`+X` 朝船首 | 🔴 **量产/新外壳打样请用 `hardware_v2/fab/` 单拼板 Gerber+BOM+CPL** |
+| [`HC-006`](#hc-006-2026-12-20--升级-pcb-v23高温暴晒被动器件加固零-x5r--63v-陶瓷保险丝--wi-fi-槽-r10-内圆角) | 2026-12-20 | **`v2.3`** | `F1` PPTC → **`S1206-SD-1.0A`（`1206`, `63V/1A` 慢断陶瓷保险丝，`-55~+125°C`, `C553934`）**防暴晒误跳闸；11 颗 `X5R (+85°C)` 电容全部升级 **`X7R (+125°C)`**（`C10` 并入 `10µF/25V X7R` 省料号）；Wi-Fi 镂空槽内角显式倒圆 **`R0.2 → R1.0 mm`**；**暂保留 `U1 N16R8`** | 🟢 **零修改**（说明：`D7/D8` 可固件控灭，`D6` 电源绿灯硬件常亮） | 🟢 **兼容**（Wi-Fi 槽内角 `R1.0mm` 与 CNC 铣刀一致；`Y3-PRO` 取消侧灯改为底面针孔调试灯与 `D6/D7/D8` 朝下安装天然契合） | 🟡 `Y3-PRO` 已取消侧边灯带，仅保留底面针孔调试灯位 | 🔴 **下单必用 `v2.3`！**（`93/95/19` 颗数量不变，替换 `F1` 与 11 颗 `X7R` 料号；`PS1` 务必选金升阳原厂 `+105°C`） |
+| [`HC-005`](#hc-005-2026-12-20--升级-pcb-v22完成-pcb-knowledge-agent-全部-5p0--6p1-整改并修正接插件出线朝向) | 2026-12-20 | `v2.2` | 完成 30 条规范全部 5×P0 + 6×P1 整改与 `J1/J3` 外向出线（现已并入 `HC-006 v2.3`） | ⚪ 已并入 `HC-006` | ⚪ 已并入 `HC-006` | ⚪ 已并入 `HC-006` | ⚪ 已并入 `HC-006` |
+| [`HC-004`](#hc-004-2026-12-20--升级-pcb-v21-为-9864-mm-一板两用通用单板背面双频陶瓷天线--wi-fi-真镂空槽--高磁净空) | 2026-12-20 | `v2.1` | 原 `98×64 mm` 通用单板首版（现已由 `HC-005 v2.2` 整改版原位取代） | ⚪ 已被 `HC-005` 覆盖 | ⚪ 已被 `HC-005` 覆盖 | ⚪ 已被 `HC-005` 覆盖 | ⚪ 已被 `HC-005` 覆盖 |
+| [`HC-003`](#hc-003-2026-12-12--发布-pcb-v20-单拼板-2-up-邮票孔双舱版14464-mm--2适配-y3-enclosure-v20) | 2026-12-12 | `v2.0` | 原 `144×64 mm × 2` 风筝双拼板（现已被 `HC-004 v2.1` 紧凑通用单板取代） | ⚪ 已被 `HC-004` 覆盖 | ⚪ 已被 `HC-004` 覆盖 | ⚪ 已被 `HC-004` 覆盖 | ⚪ 已被 `HC-004` 覆盖 |
 | [`HC-002`](#hc-002-2026-12-03--升级-pcb-v11修复船电浪涌耐压失配vin_adc-错接-gpio38lc29hea-移动基线连线50-ω-gcpw-与射频开路支节及-buck_sw-热回路) | 2026-12-03 | **`v1.1`** | 升级 `80V XL7015E1 + SMBJ33CA + 63V/100V` 电源链与 `1.25mm` `BUCK_SW` 热回路；`VIN_ADC` 改至 **`GPIO8 (ADC1_CH7)`**（`100k/4.7k` 分压）；修正 `LC29H(EA)` `Pin18/19/17` 跳线并默认贴好 `TAU1201` 跳线；重做 `50Ω` GCPW 与 `R30~R33` 零支节选通 | 🔴 **`VIN_ADC` 必改 `GPIO8` 且分压倍率改为 `× 22.2766`** | 🟢 **已对齐 `MCR-001~004`**（孔位/外框/接插件不变，`J7/J8` 左移约 `4mm` 留足 `≥3.7mm` 插拔净空，`C1` 高 `10.2mm≤11mm`） | 🟡 丝印更新为 `v1.1` 与 `DC 9-33V` | 🔴 **下单必用 `v1.1` 全套新版 Gerber/BOM/CPL** |
 | [`HC-001`](#hc-001-2026-11-27--修复-u11-tja1051t3-vio-悬空断路隐患清除-drc-警告并统一校准全套-bom) | 2026-11-27 | `v1.0.1` | 将 `U11 Pin 5` 接入 `/ISO_5V` 兼容 `TJA1051T/3`，清除悬空过孔，统一修正本地 3 份 BOM（禁选 `ISO7721FDR`，修正 `D2~D5`/`SW1~2` 封装编号） | ⚪ 无影响 | ⚪ 无影响 | ⚪ 仅丝印升为 `v1.0.1` | 🟢 已并入 `HC-002` (`v1.1`) |
 | [`HC-000`](#hc-000-2026-11-27--确立自研混合罗经单板-pcb-v10-基线替代早期洞洞板原型方案) | 2026-11-27 | `v1.0` | 确立自研双频双天线 GNSS + 9 轴磁惯导单板基线（替代 `README.md` 早期 ESP32 洞洞板方案） | 🟡 待核对对齐 | 🟢 测试治具与外壳已对齐 | 🟡 待核对开孔与灯位 | 🟢 已被 `HC-002` 覆盖升级 |
@@ -127,6 +130,69 @@
 ---
 
 ## 3. 硬件工程变更历史明细（Change Log）
+
+### `HC-006` (2026-12-20) — 升级 `PCB v2.3`：高温暴晒被动器件加固（零 `X5R` + `63V` 陶瓷保险丝 + Wi-Fi 槽 `R1.0` 内圆角）
+
+- **目标硬件版本**：`v2.3`（原地升级 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)，`v1.1` 完整保留）
+- **变更级别**：`Minor`（针对夏季户外暴晒密闭舱温 `65~85 °C` 的高可靠性物料升级；外部接口/孔位/固件引脚 100% 兼容）
+- **影响范围**：`[采购/BOM/SMT 下单]` `[结构/外壳]`
+- **核心修改（按用户确认暂保留 `U1 = ESP32-S3-WROOM-1-N16R8 / C2913202`）**：
+  1. **`F1` 防暴晒误跳闸**：`BSMD1812-050-60V`（`C883142`，PPTC 在 `85 °C` 下保持电流降至 `0.23 A`）→ **`S1206-SD-1.0A`**（`SART`，`1206` 封装，**`63 V / 1.0 A` 慢断陶瓷一次性贴片保险丝**，`-55 ~ +125 °C`，**`C553934`**，焊盘同步改为 `Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder`）。
+  2. **11 颗 `X5R (+85 °C)` MLCC 全量升 `X7R (+125 °C)`**：
+     - `C6,C9,C10,C12,C15,C27` → **`TCC0805X7R106K250FT`（`C48543594`，`10µF/25V 0805 X7R`）**（`C10` 原 `22µF` 改为复用 `10µF/25V X7R`，`+3V3_SENS` 总 X7R 容量仍达 `21.6 µF`，远超 `AP2112K-3.3` 最低 `1 µF` 要求，且省 1 种扩展料费）
+     - `C16,C25` → **`GRM188Z71A106MA73D`（`C237435`，`10µF/10V 0603 X7R`）**
+     - `C26` → **`CL21B475KOQVPNE`（`C307365`，`4.7µF/16V 0805 X7R`）**
+     - `C14,C23` → **`MSAST168SB7105KTNA01`（`C6916527`，`1µF/25V 0603 X7R`）**
+  3. **Wi-Fi 天线槽内圆角规范化**：`Edge.Cuts` 内角由 `R0.2 mm` 明确改为 **`R1.0 mm`**（与嘉立创 CNC 铣刀一致，零干涉 `U1`）。
+  4. **指示灯核对备注（响应 `Y3-PRO` 外观）**：板载已含 3 颗 `0805` 指示灯（`D6 PWR_GRN` 常亮电源绿灯，`D7 RTK_FIX` `GPIO1` 蓝灯，`D8 HDG_VALID` `GPIO2` 黄灯），随 PCB 倒装朝底面，直接匹配 [design/19_Y3_PRO_MARINE_COMPLIANT_DESIGN.md](file:///d:/Work/LowPriceCompass/design/19_Y3_PRO_MARINE_COMPLIANT_DESIGN.md) 的底面内凹针孔调试灯规范。
+- **各关联会话动作**：
+  - `[采购/制造]`：**🔴 下单请使用 `v2.3` 全套文件**（`Core Econ 93` / `Core Std 95` / `Bow Min 19` 颗），且 **`PS1 (B0505S-1WR3)` 请务必选金升阳原厂（`+105 °C`）**；后续量产版若需解决 `U1 (-N16R8)` `+65 °C` 评级限制，可评估切换 `-N16R2 (C2913205, +85 °C)`。
+  - `[结构/外壳]`：保持浅色抗 UV 外壳 + ePTFE 透气阀控温 `≤ 70~75 °C`；`D6/D7/D8` 针孔透光参考 `HARDWARE_DESIGN_v2.md` 第 5 节坐标。
+  - `[软件/固件]`：无需修改（若需上电 5 分钟全灭灯，目前仅 `D7/D8` 可由 `GPIO1/2` 关断，`D6` 为硬件常亮）。
+
+---
+
+### `HC-005` (2026-12-20) — 升级 `PCB v2.2`：完成 `pcb-knowledge-agent` 全部 5×P0 + 6×P1 整改并修正接插件出线朝向
+
+- **目标硬件版本**：`v2.2`（原地升级 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)，原 [hardware/](file:///d:/Work/LowPriceCompass/hardware) `v1.1` 完整保留）
+- **变更级别**：`Major`（对 **采购/BOM/SMT 下单** 为必换新版本；对 **机械结构** 板框/4×M3 孔/镂空槽/天线位置不变，但 **`J1`/`J3` 出线坐标与朝向已修正为朝外**；对 **软件/固件** 零引脚改动）
+- **影响范围**：`[采购/BOM/SMT 下单]` `[结构/外壳]` `[工业设计]`
+- **核心整改闭环（详见 [HARDWARE_DESIGN_v2.md](file:///d:/Work/LowPriceCompass/hardware_v2/HARDWARE_DESIGN_v2.md) 第 2 节量化对比表）**：
+  1. **真 `3kV` 水平隔离沟（`power-creepage-001`）**：右上 `ISO_GND` 区重建 **`2.8 mm` 无铜水平隔离沟**（KiCad `Y ∈ [70.6, 73.4]`），`U9/U10/PS1` 跨沟对齐；原边铜皮/走线/过孔侵入副边区清零（`0`），最小孔距升至 **`3.233 mm`**；**`J1.MP` 改为 `NC`（不接地）**防金属支架脚短接原/副边地。
+  2. **USB 完整防护与等长差分（`usb-esd-001` / `diff-length` / `routing` / `vbus-cap`）**：新增 **`U14 = USBLC6-2SC6 (C7519)`** 紧贴 `J2`（`3.25 mm`）；`C15` 升级 **`10µF/25V 0805 (C15850)`** 并新增 **`C38 = 100nF (C14663)`**；`D+/D-` 重布为 **`48.308 / 48.308 mm`（`0.000 mm` 偏斜）**、`F.Cu` 零过孔、全程 `45°` 零直角；`J2.SH` 四角距地孔 `1.15 mm`。
+  3. **电源与开关热回路整改（`dcdc-loop` / `feedback` / `thermal-pad` / `trace-width` / `input-protection`）**：`BUCK_SW` 紧缩为 `8.15×6.64 mm`、`0.85 mm` 宽、`F.Cu` 零过孔；`BUCK_FB` 缩至 `4.75 mm`、`0.25 mm` 宽、零过孔（距 `SW` `1.550 mm`）；`U6.3` 补 **`6 × Ø0.30 mm`** 热过孔、`U7.2` 补 **`4 × Ø0.30 mm`** 热过孔；主干加宽至 **`0.65~0.80 mm`**、电源过孔升至 `Ø0.30 mm`；`F1/D1` 移紧 `J1`（`J1.1→D1.1` 从 `33.45 mm` 缩至 **`6.97 mm`**）。
+  4. **LDO 稳定与去耦强化（`output-cap-esr` / `decoupling` / `analog-power`）**：`C7` 升级 **`22µF/16V` 钽电容 (`CP_EIA-3528-21`, `C424530`)**；新增 **`C39`（`U4.8=2.42 mm`）** 与 **`C40`（`U5.13=2.26 mm`）**；`C3` 移至距 `U1.12` **`2.39 mm`**；全板去耦普遍压至 `1.84~3.22 mm`。
+  5. **背面天线反射地净化（`ground-plane-001`）**：`B.Cu` 走线占比从 **`45.0%` 降至 `23.0%`**，`ANT1` `25×25` 内核与中央 `32×32 mm` 为 **`0` 非地 `B.Cu` 走线**（仅 `35×35` 最东缘 `16.0~19.0 mm` 处余 `6` 段总长 `9.90 mm` 短微桥）。
+  6. **修正 `J1`/`J3` 外向出线朝向**：原 `v2.1` 中 `J1/J3` 朝向板内侧；`v2.2` 已修正为 **`J1` 朝右板边 `+X_rel` 出线、`J3` 朝底板边 `-Y_rel` 出线**（`J2` 保持底边 `-Y_rel`）。
+- **新增 / 变更 BOM 器件清单（相对 `v2.1`）**：
+  - 新增：`U14` (`USBLC6-2SC6`, `SOT-23-6`, `C7519`)、`C38` / `C39` / `C40` (`100nF 0603`, `C14663`，`0603 100nF` 总数增至 **18 颗**)。
+  - 升级：`C15` `4.7µF 0603 (C19666)` → **`10µF/25V 0805 (C15850)`**；`C7` `22µF 0805 MLCC (C45783)` → **`22µF/16V` 钽电容 `CASE-B 3528-21 (C424530)`**。
+  - 总贴片颗数：`Core Economical` **`89 → 93 颗`**、`Core Standard` **`91 → 95 颗`**、`Bow Minimal` **保持 `19 颗`**。
+- **各关联会话必须执行的动作（Action Items）**：
+  - `[软件/固件会话]`：**🟢 无需修改**（全部 GPIO、`GPIO8 VIN_ADC`、`GPIO18 EXT_DET` 与 `LC29H(EA)` 默认模式 **100% 不变**；仅保留 `HC-004` 倒装时翻转 IMU/地磁轴向符号提示）。
+  - `[结构/外壳会话]`：**🟡 同步接插件位置与出线方向** —— 外轮廓 `98.0×64.0 mm`、4×M3 孔 `(4.5,59.5)/(4.5,4.5)/(93.5,59.5)/(93.5,4.5)`、顶边 `20.0×6.1 mm` Wi-Fi 槽、背面 `ANT1 (45.0, 27.5)` 均 **100% 未变**；请更新三处外向接口坐标（左下原点 `X_rel, Y_rel`）：**`J1 (M8#1 TRUNK)` → `(94.40, 32.70) mm` 朝右 `+X_rel`**、**`J3 (M8#2 EXT)` → `(82.50, 3.60) mm` 朝下 `-Y_rel`**、`J2 (USB-C)` `(14.50, 4.00) mm` 朝下 `-Y_rel`。
+  - `[设计/面板会话]`：若开 LED 导光柱/按键孔，同步最新坐标：`D6 (12.20, 56.80)`、`D7 (62.20, 51.50)`、`D8 (62.20, 48.50)`、`SW1 (25.50, 29.50)`、`SW2 (25.50, 21.00)`。
+  - `[采购/制造]`：**🔴 下单必用 `v2.2`！** 请直接上传最新 [LowPriceCompass_v2_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip) 及 3 套对齐的 `v2.2` BOM/CPL（[Core Economical 93颗](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv) / [Core Standard 95颗](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_BOM.csv) / [Bow Minimal 19颗](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Bow_Minimal_BOM.csv)）。
+
+---
+
+### `HC-004` (2026-12-20) — 升级 `PCB v2.1` 为 `98×64 mm` 一板两用通用单板（背面双频陶瓷天线 + Wi-Fi 真镂空槽 + 高磁净空）
+
+- **目标硬件版本**：`v2.1`（原地升级 [hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)，原 [hardware/](file:///d:/Work/LowPriceCompass/hardware) `v1.1` 台架板仍完整保留）
+- **变更级别**：`Major`（对 **机械外壳** 为外形尺寸与倒装腔体重大变更；对 **采购制造** 为重大降本升级；对 **软件固件** 仅需在倒装装机时翻转 IMU/地磁轴向符号）
+- **影响范围**：`[结构/外壳]` `[采购/BOM/SMT 下单]` `[软件/固件]` `[工业设计]`
+- **核心架构升级**：
+  1. **一板两用通用单板（`98.0 × 64.0 mm`，`< 100×100` 嘉立创特价板）**：彻底取消双拼邮票孔连板，只开 1 块 `98×64 mm` 矩形圆角单板（面积比 `v1.1` 缩小 27%，比 `v2.0` 拼板缩小 67%）。同一块板子既支持**全贴后改焊 6 颗 `0Ω` 电阻秒变 Bow 副板**，也支持量产时用**同一张 Gerber 与钢网**分别贴 `Core 经济型 (89 颗)` 与 `Bow 精简型 (仅 19 颗，降本 75%+)`。
+  2. **彻底修复 Wi-Fi 天线底板重叠**：恢复类似 `v1.1` 的顶边 **`20.0 × 6.1 mm` 物理 `Edge.Cuts` 真空气镂空槽**（`X_rel = 35.0 ~ 55.0 mm, Y_rel = 57.9 ~ 64.0 mm`），`ESP32-S3` 天线 100% 悬空于空气中，零 FR-4 介电漂移。
+  3. **背面整面地平面直焊有源双频 `L1+L5` 陶瓷天线（PCB 倒装朝天）**：背面中心 `(X_rel = 45.0, Y_rel = 27.5) mm` 预留 `Ø1.1 mm` 中心射频馈针孔 + 5 颗对称 GND 围栏过孔 + 4 颗接地焊盘，以及 **`25×25` / `35×35 REC` / `45×45 MAX`** 三尺寸同心丝印框；所有插件通孔（`PS1`、`J6`、`JP1`、`J2`）均避让在 `45×45 mm` 外侧，背面 100% 平整；正面另通过 `R31 (DNP)` 保留 `U.FL (J7)` 备用射频座。
+  4. **地磁净空大幅回升**：`U5 (MMC5983MA)` 归置最左侧无磁轴（`X_rel = 7.5 mm`），实测距 `L1 = 78.2 mm`、距 `PS1 = 69.6 mm`、距 `U1 = 38.2 mm`、距 `J2 = 40.6 mm`、距 `SW1 = 22.8 mm`，整体抗磁干扰裕量达到并部分超越 `v1.1` 水平。
+  5. **全自动零违规验收**：原理图 ERC `0/0`、PCB DRC `0/0`、3 套 BOM/CPL 100% 单面顶层 SMT 校验通过。
+- **各关联会话必须执行的动作（Action Items）**：
+  - `[结构/外壳会话]`：**🔴 外壳适配更新** —— 新通用单板外形为 **`98.0 × 64.0 mm`（四角 `R2.5 mm`，顶边 `X_rel = 35~55 mm` 宽 `20 mm` 深 `6.1 mm` Wi-Fi 镂空槽）**，4×M3 孔位于 **`(4.5, 59.5)`、`(4.5, 4.5)`、`(93.5, 59.5)`、`(93.5, 4.5)` mm**，右侧边双 `JST-GH 8P`（`J3 M8#2 EXT` 在 `(94.5, 45.0)`、`J1 M8#1 TRUNK` 在 `(94.5, 21.0)`），底边 `USB-C (J2)` 在 `(14.5, 4.0)`。装壳采用 **PCB 倒装（背面陶瓷天线朝天，正面器件朝下）**：PCB 下方需留 `≥ 11.0 mm` 净空容纳 `PS1 / C1`，PCB 上方按所选 `35×35 mm` 有源陶瓷天线模组高度预留空间（免天线托盘）。
+  - `[软件/固件会话]`：**🟡 坐标系翻转配置** —— 全部 GPIO 分配（含 `GPIO8 VIN_ADC`、`GPIO18 EXT_DET`）与 `LC29H(EA)` 默认模式 **100% 不变**；当装入外壳采用 PCB 倒装（背面朝天）时，请在姿态融合中增加倒装标志位翻转 `LSM6DS3TR-C (U4)` 与 `MMC5983MA (U5)` 的 Z 轴与对应水平轴符号。
+  - `[采购/制造]`：**🔴 下单指引** —— 直接上传 [LowPriceCompass_v2_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip)（选 `98×64 mm` 2 层 `1.6 mm` 吃满 `<100×100` 特价）；主板用 [Core 经济型 BOM/CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv)，副板可从主板改焊 6 颗 `0Ω` 电阻或直接按 [Bow 精简 BOM/CPL (仅19颗)](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Bow_Minimal_BOM.csv) 批量贴片；背面手焊国产 **`35×35 mm` 有源 `L1+L5` 一体陶瓷天线模组**（兼容 `25×25` 与 `45×45 mm`）。
+
+---
 
 ### `HC-003` (2026-12-12) — 发布 `PCB v2.0` 单拼板 2-Up 邮票孔双舱版（`144×64 mm × 2`），适配 `Y3 Enclosure v2.0`
 

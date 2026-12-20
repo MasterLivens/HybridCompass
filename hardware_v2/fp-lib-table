@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "LowPriceCompass_v2_FP")(type "KiCad")(uri "${KIPRJMOD}/LowPriceCompass_v2.pretty")(options "")(descr "Local v2.2 custom footprints"))
+)

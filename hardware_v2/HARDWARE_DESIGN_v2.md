@@ -1,97 +1,96 @@
-# LowPriceCompass PCB v2.0 硬件设计说明（单拼板 2-Up 邮票孔双舱版）
+# LowPriceCompass PCB v2.3 硬件设计说明（`98 × 64 mm` 一板两用通用单板 + 背面双频陶瓷天线 + 高温暴晒加固版）
 
-> **适配外壳**：`Y3 Enclosure v2.0`（`MC-005` / `MC-006` / `MCR-006` 同模双舱结构，Core Pod + Bow Pod 共用同一套 `Y3_02` 下壳模具）  
-> **工程目录**：[hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)（原 [hardware/](file:///d:/Work/LowPriceCompass/hardware) `v1.1` 台架评估单板保持不动）  
-> **检查验收**：原理图 ERC **`0 Error / 0 Warning`**；PCB DRC **`0 Error / 0 Warning / 0 未连接`**；BOM/CPL 位号 100% 逐项对齐。
-
----
-
-## 1. 拼板结构与机械对齐（`MCR-006` 100% 达标）
-
-为实现 **“只开一版 PCB、只开一张钢网、台架测试方便、量产掰开即装同模双舱”**，本版采用 **单拼板 2-Up 邮票孔连板** 设计：
-
-| 参数 | Core Pod 主板（上方） | Bow Pod 副板（下方） |
-|---|---|---|
-| **单板外形** | 精确复刻 [Y3_PCB_v2_Outline_Coords.json](file:///d:/Work/LowPriceCompass/mechanical/y3_enclosure/pcb_v2_dxf_handoff/Y3_PCB_v2_Outline_Coords.json) 54 点风筝轮廓（**`144.0 × 64.0 mm`**） | **完全一致的 `144.0 × 64.0 mm` 54 点风筝轮廓**（直接落入同模 `Y3_02` 船首副舱） |
-| **拼板总包络** | **`144.0 × 131.0 mm`**（两板中心距 `67.0 mm`，中间 `3.0 mm` 铣槽） | — |
-| **邮票孔连接桥** | 2 处 `4.8 mm` 宽连桥（位于机械 `X = -36.0 mm` 与 `+16.0 mm`），共 20 颗 `Ø0.5 mm` NPTH 邮票孔，手掰即断 | — |
-| **板厚 / 层数** | `1.6 mm` FR-4 双面板，1 oz 铜厚，无铅喷锡 / 沉金均可 | 同左 |
-| **M3 安装孔位** | `H1~H4` 精确位于机械 `(+34, ±18)`、`(-30, ±20)` mm，`Ø3.2 mm` NPTH，`R ≥ 3.85 mm` 铜皮/器件净空 | `H5~H8` 同坐标 `(+34, ±18)`、`(-30, ±20)` mm（与 `Y3_02` 螺柱 100% 通用） |
-| **船首基准轴** | **`+X` 向右指向船首**（丝印 `-> CORE v2.0`） | **`+X` 向右指向船首**（丝印 `BOW (+X) ->`） |
-| **电气隔离** | 独立网络域（`/GND`、`/ISO_GND`），无任何铜线跨越邮票孔槽 | 独立网络域（`/BOW_*`、`/BOW_GND`），掰开后 0 断线 |
-
-### 分区限高合规核验（`MCR-006`）
-
-- **船首天线净空鼻尖（`X_mech > +50 mm`）**：`U1 (ESP32-S3-WROOM-1)` 陶瓷/PCB 天线探出至无铜鼻尖区，四周与底层无覆铜、无走线。
-- **中部 `Ø62.4 mm` 陶瓷天线托盘下方（限高 `H ≤ 3.5 mm`）**：仅放置低矮器件 `U2 (LC29H, 2.4 mm)`、`U3 (LC29H, 2.4 mm)`、`J7/J8 (U.FL, 1.25 mm)`、`U4/U5` 传感器及 `0603` 阻容。
-- **船尾高腔区（`X_mech ∈ [-62, -25] mm`，限高 `H ≤ 10.2 mm`）**：集中放置高器件 `PS1 (B0505S-1WR3)`、`C1 (47µF/63V, 10.2 mm)`、`C4 (100µF/16V)`、`L1 (47µH)`、`U6 (XL7015E1)` 及 `J1/J3/J4 (JST-GH 8P, 2.9 mm)`。
-- **两侧翼导光柱位（`±Y` 边缘）**：`D7 (RTK 蓝灯)` 与 `D8 (HDG 黄灯)` 对齐侧翼视窗方向。
+> **核心定位**：**一版通用 PCB = Core 主舱 / Bow 副舱**（通过 `0Ω` 电阻或精简副板 BOM 一键切换），单板尺寸 **`98.0 × 64.0 mm`（`< 100×100 mm` 享嘉立创特价打样）**，支持 **PCB 倒装（正面器件朝下，背面整面地平面焊双频陶瓷天线朝天）**，具备 **顶边真镂空 Wi-Fi 天线槽（显式 `R1.0 mm` 内圆角，0 FR-4 重叠）**、**真 `3kV` 无铜水平隔离沟（`2.8 mm` 宽）**、**高温暴晒被动加固（全板 MLCC 零 `X5R` + `125 °C` 慢断陶瓷保险丝）** 与 **`> 65~80 mm` 级高磁净空**。  
+> **工程目录**：[hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)（原 [hardware/](file:///d:/Work/LowPriceCompass/hardware) `v1.1` `100×86 mm` 台架单板保持不动）  
+> **验收结果**：原理图 ERC **`0 Error / 0 Warning`**；PCB DRC **`0 Error / 0 Warning / 0 未连接`**；3 套 BOM/CPL 位号 100% 逐项对齐（`Core Economical 93 颗` / `Core Standard 95 颗` / `Bow Minimal 19 颗`）。
 
 ---
 
-## 2. 对外 8 芯防水连接器线序定义（`M8 #1` 与 `M8 #2`）
+## 1. 外形尺寸、镂空槽与安装孔位（`< 100×100 mm` 特价板）
 
-两块板内均采用 **`JST-GH 1.25mm 8P` 卧式贴片座（`SM08B-GHS-TB`，LCSC `C157993`，额定 `1.0A / 50V`）** 转接至壳体尾部 `M8` 8 芯防水穿舱座：
-
-### 2.1 `M8 #1` 主干总线口（Core Pod `J1 TRUNK`）
-
-| Pin | 网络名 | 功能说明 |
-|---|---|---|
-| `1` | `VIN_RAW` | 船电直流输入 **`DC 9~33V`**（经 `F1 60V PPTC + D1 SMBJ33CA + D2 SS210` 进入 `XL7015E1`） |
-| `2` | `GND` | 船电电源负端（系统原边地） |
-| `3` | `N2K_CANH` | 隔离 NMEA 2000 `CAN_H`（经 `U11 TJA1051T/3 + D9 SM712`） |
-| `4` | `N2K_CANL` | 隔离 NMEA 2000 `CAN_L` |
-| `5` | `ISO_GND` | NMEA 2000 / NMEA 0183 隔离地（`3kV` 隔离副边地） |
-| `6` | `N2K_SHIELD` | 总线屏蔽层（经 `C32 4.7nF / 2kV` 高压安规电容泄放至 `ISO_GND`） |
-| `7` | `RS422_TXP` | 隔离 NMEA 0183 `TX+ (A)`（经 `U12 SP490EEN + D10 SM712`） |
-| `8` | `RS422_TXN` | 隔离 NMEA 0183 `TX- (B)`（注：`U12` RX 引脚已由 `R22/R23 10kΩ` 偏置防浮空） |
-| `MP` | `GND` | 金属固定脚接地 |
-
-### 2.2 `M8 #2` 主副舱互联口（Core `J3` ↔ Bow `J4`，1:1 直连线）
-
-| Pin | Core 端网络 (`J3`) | Bow 端网络 (`J4`) | 功能与设计说明 |
-|---|---|---|---|
-| `1` | `BOW_5V` (`+5V` 经限流) | `BOW_5V` | **`5V` 馈电至 Bow Pod 本地 `U13 (AP2112K-3.3)` LDO**，消除 1~2m 线缆压降 |
-| `2` | `GND` | `BOW_GND` | 电源与信号回流地 |
-| `3` | `GNSS2_MOD_RXD` | `BOW_RXD1` | 从模组 `U3 Pin 21 (RXD1)`（默认接 `U2.18 TXD2` 移动基线） |
-| `4` | `GNSS2_MOD_TXD` | `BOW_TXD1` | 从模组 `U3 Pin 20 (TXD1)`（默认接 `U2.19 RXD2` 移动基线） |
-| `5` | `GNSS2_PPS` | `BOW_PPS` | 从模组 `1PPS` 秒脉冲 → ESP32-S3 `GPIO14` |
-| `6` | `LC_SLV_RST` | `BOW_RST` | 主模组 `U2 Pin 17 (RESET_CTL)` → 从模组 `U3 Pin 8 (RESET_N)` |
-| `7` | `GND` | `BOW_GND` | 伴随信号回流地（降低长线串扰） |
-| `8` | **`EXT_DET`** | **`BOW_GND`（副板内直接接地）** | **单/双舱硬件在位检测**：Core 端经 `R34 (10kΩ)` 上拉至 `+3V3` 并接入 **`ESP32-S3 GPIO18 (Pin 11)`**。插接 Bow 舱 → **低电平 (`0`) = 双舱双天线模式**；悬空未插 → **高电平 (`1`) = 单舱磁惯导+单GNSS模式** |
+| 项目 | 参数规范 |
+|---|---|
+| **外廓尺寸** | **`98.0 × 64.0 mm`**（面积 `62.7 cm²`，比 `v1.1` 缩 27%，比旧 `v2.0` 双拼板缩 67%；四角倒圆 `R = 2.5 mm`） |
+| **板厚与层数** | `1.6 mm` FR-4 双面板，1 oz 铜厚，**纯正面单面 SMT**（不产生双面贴片费） |
+| **坐标系基准** | KiCad 画布 `X ∈ [50.0, 148.0]`、`Y ∈ [38.0, 102.0]`；左下角原点 `(0, 0)`：`X_rel = X - 50.0`，`Y_rel = 102.0 - Y`；**`+Y_rel`（上板边）指向船首 `BOW`** |
+| **Wi-Fi 天线真空气镂空槽** | 位于上板边 `X_rel = 35.0 ~ 55.0 mm`（宽 `20.0 mm`），自顶边 `Y_rel = 64.0 mm` 向下铣穿至 `Y_rel = 57.9 mm`（深 `6.1 mm`，`v2.3` 起槽内转角显式倒圆 **`R = 1.0 mm`**）。`U1 (ESP32-S3)` PCB 天线 **100% 悬空于空气中（零 FR-4 重叠、零覆铜遮挡）** |
+| **4× M3 安装孔 (`Ø3.2 mm` NPTH)** | 左下原点 `(X_rel, Y_rel)`：**`H1 (4.5, 59.5)`、`H2 (4.5, 4.5)`、`H3 (93.5, 59.5)`、`H4 (93.5, 4.5)`** mm（`R ≥ 3.8 mm` 净空；建议全机采用 PA66 尼龙或 H62 黄铜紧固件） |
+| **背面双频有源陶瓷天线 (`ANT1`)** | 居中位于背面 **`(X_rel = 45.0, Y_rel = 27.5) mm`**（KiCad `(95.0, 74.5)`）：<br>• 中心 **`Ø1.1 mm` PTH 射频馈针孔** + 5 颗对称 GND 围栏过孔 + 4 颗 `2.5×2.5 mm` 接地焊盘<br>• 背面丝印同心标注 **`25×25` / `35×35 REC（最推荐）` / `45×45 MAX`** 三尺寸对齐框<br>• 全部插件通孔（`PS1`、`J6`、`JP1`、`J2` 定位脚）均位于 `45×45 mm` 外侧，**背面贴装区 100% 平整无凸起**；`25×25` 内核与中央 `32×32 mm` 区域 **`0` 根非地 `B.Cu` 走线**，仅 `35×35` 最东缘（距馈针 `16.0~19.0 mm`）有 `6` 段总长 `9.90 mm` 短微桥；正面通过 `R31 (DNP)` 保留 `U.FL (J7)` 备用射频座 |
+| **3kV 水平隔离区（`v2.2` 重构）** | 右上角 **`X_rel ∈ [69.5, 98.0], Y_rel ∈ [31.4, 64.0]`** 为独立 `/ISO_GND` 副边区，下方 **`Y_rel ∈ [28.6, 31.4]`（KiCad `Y ∈ [70.6, 73.4]`）** 为 **`2.8 mm` 宽全贯通双面无铜隔离沟**；`U9/U10 (ISO7721DR)` 与 `PS1 (B0505S-1WR3)` 跨沟放置，**原边跨入隔离区铜皮/走线/过孔数 = `0`** |
+| **倒装结构净空要求** | 装壳时 **PCB 背面（天线面）朝天、正面（器件面）朝下**：器件面下方留 **`≥ 11.0 mm`**（最高件 `PS1 / C1` 为 `10.2~10.5 mm`）；天线面上方按所选 `35×35 mm` 有源陶瓷模组高度预留空间；倒置后固件需翻转 `U4/U5` 的 Z 轴与对应水平轴符号 |
 
 ---
 
-## 3. `LC29H(EA)` 默认贴装与 `TAU1201` 零电阻兼容跳线表
+## 2. `pcb-knowledge-agent`（30 条规范）`v2.1 → v2.2` 整改前后量化对比
 
-本版 **默认 SMT 贴装为 `LC29H(EA)` 移动基线（Moving-Base）测向模式**，同时 100% 保留 `TAU1201` 双串口独立解算的兼容焊盘，拆焊 `0Ω` 电阻即可无损切换：
+| 级别 | 规则 ID / 检查项 | `PCB v2.1` 整改前 | **`PCB v2.2` 整改后（实测）** | 状态 |
+|---|---|---|---|---|
+| **P0** | **`power-creepage-001`**<br>3kV 隔离带与爬电 | `U9/U10` 转错 90°，原边 31 段侵入副边区；最小线距 `0.385 mm`（56 对 `<1mm`）、最小孔距 `0.200 mm` | 重建右上隔离区 + **`2.8 mm` 无铜水平隔离沟**；**原边侵入 = `0`**；`U9/U10` 原↔副 `4.95 mm`，`PS1` `2.54 mm`，最小孔距 **`3.233 mm`**；`J1.MP` 改为 **`NC`** 防桥接 | 🟢 闭环 |
+| **P0** | **`usb-esd-001`**<br>USB-C ESD 防护 | **缺失**（`J2` 零 ESD） | 新增 **`U14 = USBLC6-2SC6`**（`SOT-23-6`，`C7519`），对称直通布局距 `J2.A6/A7` 仅 **`3.25 mm`** | 🟢 闭环 |
+| **P0** | **`power-dcdc-loop-001` / `feedback-001`**<br>DC-DC 回路与反馈 | `SW` 包围框 `12.29×19.25 mm`、长 `34.62 mm`、3 过孔；`FB` 长 `19.13 mm`（`U6→R25=11.46 mm`）、宽 `0.18 mm`、2 过孔 | `SW` 包围框 **`8.15×6.64 mm`**、长 **`20.02 mm`**、宽 **`0.85 mm`**、**`F.Cu` 零过孔**；`FB` 总长 **`4.75 mm`**（`U6.4→R25.2=3.48 mm`）、宽 **`0.25 mm`**、**零过孔**、距 `SW` **`1.550 mm`** *（注：低频 1Hz `/GNSS_PPS_LC` 在 `B.Cu` 有 4 短段靠近 `SW` 投影，台架需留意示波器噪声）* | 🟢 闭环 |
+| **P0** | **`power-ground-plane-001`**<br>地平面与背面天线反射地 | `B.Cu` 占 **`45.0%`（`1589.2 mm`）**；`ANT1` `35×35` 下穿 **`79` 段（23 个网络）** | `B.Cu` 降至 **`23.0%`（`749.4 mm`）**；**`ANT1` `25×25` 内核与中央 `32×32 mm` 为 `0` 非地 `B.Cu` 走线**，仅 `35×35` 最东缘（距馈针 `16.0~19.0 mm`）余 `6` 段短微桥（`9.90 mm`） | 🟢 闭环 |
+| **P0** | **`usb-diff-length-001` / `routing-001`**<br>USB 差分等长与拐角 | `D+ 63.28` vs `D- 58.51` → 偏斜 **`4.77 mm`**；`D-` 独自换层 2 孔；`6~7` 处 `90°` 直角 | `D+` **`48.308 mm`** vs `D-` **`48.308 mm`** → **偏斜 `0.000 mm`**，`F.Cu` **零过孔**、**`0` 处 `90°` 拐角**（全程 `45°`） | 🟢 闭环 |
+| **P1** | **`power-thermal-pad-001`**<br>热焊盘过孔 | `U6.3 Tab` = `0` 孔、`U7.2 Tab` = `0` 孔 | `U6.3 Tab` **`6 × Ø0.30 mm`** 热过孔；`U7.2 Tab` **`4 × Ø0.30 mm`** 热过孔 | 🟢 闭环 |
+| **P1** | **`power-trace-width-001` / `via-current`**<br>电源线宽与过孔 | `/+5V`、`/VIN_RAW` 仅 `0.35 mm`（含 `0.16 mm` 颈）；`/+3V3` `0.20 mm`；过孔全 `0.25 mm` | `/VIN_*` **`0.65 mm`**、`/+5V_BUCK` **`0.45~0.65 mm`**、`/+5V` 主干 **`0.65 mm`**、`/+3V3` 主干 **`0.50~0.80 mm`**、电源过孔升级 **`Ø0.30 mm`** | 🟢 闭环 |
+| **P1** | **`power-input-protection-001`**<br>输入保护距离 | `J1.1 → F1.1 = 48.19 mm`；`J1.1 → D1.1` 直线 **`33.45 mm`** | **`J1.1 → F1.1 = 5.14 mm`**（实走 `6.94 mm`），**`F1.2 → D1.1 = 5.09 mm`**，**`J1.1 → D1.1 = 6.97 mm`**，`D1.2` 最近地孔 `2.59 mm` | 🟢 闭环 |
+| **P1** | **`power-decoupling-001` / `mcu-decoupling-001`**<br>去耦电容与距离 | `U1.2→C13=6.02 mm`、`U7.2→C8=10.88 mm`、`U8.5→C11=9.63 mm`、`U2.22→C17=10.00 mm`、`U4/U5` 缺独立去耦 | 新增 **`C39`（`U4.8=2.42 mm`）** 与 **`C40`（`U5.13=2.26 mm`）**；`U4.5→C22=1.84 mm`、`U5.2→C24=2.18 mm`、`U1.2→C13=2.39 mm`、`U2.22→C17=2.62 mm`、`U8.5→C11=3.22 mm`、`U9/10=2.36~2.76 mm`、`U11=3.21 mm`、`U12=2.64 mm` | 🟢 闭环 |
+| **P1** | **`usb-vbus-cap-001` / `shield-ground-001`**<br>VBUS 退耦与屏蔽壳地孔 | `C15` 仅 `4.7µF/16V` 缺 `100nF`，距 `A4/B4 = 9.18/5.05 mm` | `C15` 升为 **`10µF/25V 0805`（`C15850`）** + 新增 **`C38=100nF`（`C14663`，距 `A4=4.26 mm`）**；`J2.SH` 四角距地孔 **`1.15 mm`** | 🟢 闭环 |
+| **P1** | **`power-output-cap-esr-001` / `mcu-analog-power-001`**<br>LDO 稳定性与 ADC 滤波 | `U7 (AMS1117-3.3)` 输出用低 ESR MLCC；`C3` 距 `U1.12` **`30.44 mm`** | `C7` 升为 **`22µF/16V` 钽电容（`CP_EIA-3528-21`，`C424530`）** 确保 ESR 稳定；`C3` 移至紧邻 **`U1.12` 仅 `2.39 mm`** | 🟢 闭环 |
 
-| 跳线位号 | 功能通道 | **`LC29H(EA)` 移动基线（v2.0 SMT 默认）** | `TAU1201` 双串口独立模式（兼容备选） |
-|---|---|---|---|
-| `R12` | `U2 Pin 3 (1PPS)` → `GNSS1_PPS (GPIO11)` | **贴 `0Ω`** | `DNP` |
-| `R14` | `U3 Pin 3 (1PPS)` → `BOW_PPS (GPIO14)` | **贴 `0Ω`** | `DNP` |
-| `R16` | `U2 Pin 18 (TXD2)` → `GNSS2_MOD_RXD (U3.21)` | **贴 `0Ω`** | `DNP` |
-| `R17` | `U2 Pin 19 (RXD2)` ← `GNSS2_MOD_TXD (U3.20)` | **贴 `0Ω`** | `DNP` |
-| `R27` | `U2 Pin 17 (RESET_CTL)` → `LC_SLV_RST (U3.8)` | **贴 `0Ω`** | `DNP` |
-| `R13` | `U2 Pin 7 (1PPS)` → `GNSS1_PPS (GPIO11)` | `DNP` | **贴 `0Ω`** |
-| `R15` | `U3 Pin 7 (1PPS)` → `BOW_PPS (GPIO14)` | `DNP` | **贴 `0Ω`** |
-| `R28` | `ESP32 GPIO12` → `GNSS2_MOD_RXD` | `DNP` | **贴 `0Ω`** |
-| `R29` | `ESP32 GPIO13` ← `GNSS2_MOD_TXD` | `DNP` | **贴 `0Ω`** |
+*(注：`J1`、`J3` 同步修正为**朝外侧出线**：`J1` 旋转 `90°` 朝右板边 `+X_rel` 出线，`J3` 旋转 `0°` 朝底板边 `-Y_rel` 出线。)*
 
 ---
 
-## 4. 生产交付清单（嘉立创直接下单包）
+## 3. 地磁传感器 (`U5 MMC5983MA`) 抗磁干扰实测
 
-- **PCB 制板 Gerber**：[LowPriceCompass_v2_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip)（下单选 **2 层板、1.6 mm 板厚、外形尺寸 `144 × 131 mm`、单个单片下单即可**，内含 Core + Bow 两块板）
-- **经济型 SMT 贴片（99 颗贴片件，推荐）**：
-  - BOM：[LowPriceCompass_v2_JLC_Economical_BOM.csv](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv)
-  - CPL：[LowPriceCompass_v2_JLC_Economical_CPL.csv](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_CPL.csv)
-  - *手焊件（共 3 颗插件 + 2 颗 GNSS 模组）*：`PS1 (B0505S-1WR3)`、`JP1 (2P 120Ω 跳针)`、`J6 (4P UART0 排针)` 及自购 `U2/U3 (LC29H(EA))`。
-- **标准全贴 SMT（102 颗）**：
-  - BOM：[LowPriceCompass_v2_JLC_SMT_BOM.csv](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_BOM.csv)
-  - CPL：[LowPriceCompass_v2_JLC_SMT_CPL.csv](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_CPL.csv)
-- **图纸与 3D 预览**：
-  - 原理图 PDF：[LowPriceCompass_v2_Schematic.pdf](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_Schematic.pdf)
-  - PCB 版图 PDF：[LowPriceCompass_v2_PCB_Layout.pdf](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_PCB_Layout.pdf)
-  - 3D 渲染图：[Top](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Top.png) ｜ [Iso](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Iso.png) ｜ [Bottom](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Bottom.png)
-  - ERC / DRC 机器报告：[erc_report.json](file:///d:/Work/LowPriceCompass/hardware_v2/erc_report.json) ｜ [drc_report.json](file:///d:/Work/LowPriceCompass/hardware_v2/drc_report.json)
+| 干扰源 | `v1.1` (`100×86`) | 旧 `v2.0` (`144×64`) | `v2.1` (`98×64`) | **现 `v2.2` (`98×64`)** | 结论 |
+|---|---:|---:|---:|---:|---|
+| **`L1` (47µH 屏蔽功率电感)** | `84.0 mm` | `45.5 mm` | `78.2 mm` | **`69.27 mm`** | 保持高磁净空（因 `L1` 随 `U6` 紧凑内收） |
+| **`PS1` (B0505S 隔离变压器)** | `63.5 mm` | `62.2 mm` | `69.6 mm` | **`65.47 mm`** | **优于 `v1.1`** |
+| **`U6` (XL7015E1 开关芯片)** | `79.9 mm` | `46.6 mm` | `68.0 mm` | **`80.98 mm`** | **超越 `v1.1` 历史最佳** |
+| **`U1` (ESP32-S3)** | `38.3 mm` | `33.1 mm` | `38.2 mm` | **`38.18 mm`** | 与 `v1.1` 持平，Wi-Fi 真镂空 |
+| **`J2` (USB-C 铁镍外壳)** | `55.9 mm` | `25.0 mm` | `40.6 mm` | **`40.61 mm`** | 拉远 `+15.6 mm` |
+| **`SW1` (RESET 金属弹片)** | `16.3 mm` | `9.9 mm` | `22.8 mm` | **`23.11 mm`** | **超越 `v1.1`** |
+
+---
+
+## 4. 一板两用 `0Ω` 模式切换矩阵（1 张 PCB → 主舱 / 副舱）
+
+- **玩法 A（小批量打样最省事）**：全部按 **Core 经济型单面 SMT（93 颗）** 贴好；拿回后把副板拆掉 6 颗 Core 电阻、焊上 6 颗 Bow 电阻（不焊 `PS1`），即变身 Bow 副舱（贴 `R39` 让副板 ESP32 休眠）。
+- **玩法 B（量产极致降本）**：**同一张 Gerber 与钢网**，主板走 `Core Economical BOM (93 颗)`，副板走 `Bow Minimal BOM (仅 19 颗贴片件)`，副板成本降 **75%+**！
+
+| 0Ω 位号 | 功能通道 | **Core 主舱（LC29H 默认 SMT）** | Core 主舱（TAU1201 兼容） | **Bow 副舱（改阻 / 精简 BOM）** |
+|---|---|---|---|---|
+| `R12` / `R13` | `U2` 1PPS 源选择（`Pin3 LC29H` / `Pin7 TAU1201`） | **`R12=0Ω`** / `R13=DNP` | `R12=DNP` / **`R13=0Ω`** | **`R12=0Ω`** / `R13=DNP` |
+| `R30` / `R31` | 射频选通（背面陶瓷天线 `ANT1` / 正面 `U.FL J7`） | **`R30=0Ω`** / `R31=DNP` | **`R30=0Ω`** / `R31=DNP` | **`R30=0Ω`** / `R31=DNP` |
+| `R35` / `R36` | `U2.21 (RXD1)` → `ESP32 GPIO9` / `J3.3` | **`R35=0Ω`** / `R36=DNP` | **`R35=0Ω`** / `R36=DNP` | `R35=DNP` / **`R36=0Ω`** |
+| `R37` / `R38` | `U2.20 (TXD1)` → `ESP32 GPIO10` / `J3.4` | **`R37=0Ω`** / `R38=DNP` | **`R37=0Ω`** / `R38=DNP` | `R37=DNP` / **`R38=0Ω`** |
+| `R40` / `R41` | `GNSS 1PPS` → `ESP32 GPIO11` / `J3.5` | **`R40=0Ω`** / `R41=DNP` | **`R40=0Ω`** / `R41=DNP` | `R40=DNP` / **`R41=0Ω`** |
+| `R16` / `R28` | `J3.3 (EXT_RXD)` ← `U2.18 TXD2` / `ESP32 GPIO12` | **`R16=0Ω`** / `R28=DNP` | `R16=DNP` / **`R28=0Ω`** | `DNP` / `DNP` |
+| `R17` / `R29` | `J3.4 (EXT_TXD)` → `U2.19 RXD2` / `ESP32 GPIO13` | **`R17=0Ω`** / `R29=DNP` | `R17=DNP` / **`R29=0Ω`** | `DNP` / `DNP` |
+| `R27` / `R42` | `J3.6 (EXT_RST)` ← `U2.17` (主) / → `U2.8` (副) | **`R27=0Ω`** / `R42=DNP` | `DNP` / `DNP` | `R27=DNP` / **`R42=0Ω`** |
+| `R43` | `J3.8 (EXT_DET)` 接地（双舱在位识别 → `GPIO18=LOW`） | `DNP` | `DNP` | **`R43=0Ω`** |
+| `R39` | `MCU_EN` 接地（全贴板改副板时休眠 ESP32） | `DNP` | `DNP` | 全贴改副板时贴 **`R39=0Ω`** |
+
+---
+
+## 5. 板边接口坐标与线序（`v2.2` 外向出线校准，左下原点 `X_rel, Y_rel`）
+
+- **`J1 (M8 #1 TRUNK)`** — **`(94.40, 32.70) mm`，`rot=90°` 朝右板边 `+X_rel` 出线**（`C157993`）：`1=VIN_RAW (9~33V)`、`2=GND`、`3=N2K_CANH`、`4=N2K_CANL`、`5=ISO_GND`、`6=N2K_SHIELD (4.7nF/2kV)`、`7=RS422_TXP`、`8=RS422_TXN`、**`MP=NC`（不接地，防跨接隔离带）**。
+- **`J3 (M8 #2 EXT，1:1 直连主↔副)`** — **`(82.50, 3.60) mm`，`rot=0°` 朝底板边 `-Y_rel` 出线**（`C157993`）：`1=+5V`、`2=GND`、`3=EXT_RXD`、`4=EXT_TXD`、`5=EXT_PPS`、`6=EXT_RST`、`7=GND`、`8=EXT_DET`、`MP=NC`。
+- **`J2 (USB-C 16P)`** — **`(14.50, 4.00) mm`，`rot=0°` 朝底板边 `-Y_rel` 出线**（`C165948`），后方紧接 `U14 (USBLC6-2SC6, C7519)`。
+- **LED / 按键参考坐标（`X_rel, Y_rel`）**：`D6 (绿)` `(12.20, 56.80)`、`D7 (蓝)` `(62.20, 51.50)`、`D8 (黄)` `(62.20, 48.50)`；`SW1 (RESET)` `(25.50, 29.50)`、`SW2 (BOOT)` `(25.50, 21.00)`。
+
+---
+
+## 6. 嘉立创直接下单文件清单（`v2.3`）
+
+- **高温暴晒选型变更（相对 `v2.2`）**：
+  - `F1`：`BSMD1812-050-60V`（PPTC，`85 °C` 保持电流降至 `0.23 A`）→ **`S1206-SD-1.0A`**（`1206`，`63 V / 1 A` 慢断陶瓷保险丝，`-55 ~ +125 °C`，**`C553934`**）。
+  - 全板 11 颗 `X5R (+85 °C)` 电容 → 全部升级 **`X7R (+125 °C)`**：`C6,C9,C10,C12,C15,C27` = **`TCC0805X7R106K250FT`（`C48543594`，`10µF/25V 0805 X7R`）**；`C16,C25` = **`GRM188Z71A106MA73D`（`C237435`，`10µF/10V 0603 X7R`）**；`C26` = **`CL21B475KOQVPNE`（`C307365`，`4.7µF/16V 0805 X7R`）**；`C14,C23` = **`MSAST168SB7105KTNA01`（`C6916527`，`1µF/25V 0603 X7R`）**。（`Bow Minimal` 中的 `C9,C10,C16` 同步升级 `X7R`；`U1` 暂保留 `ESP32-S3-WROOM-1-N16R8 / C2913202`，后续需注意暴晒控温或评估切 `-N16R2`。）
+  - `PS1 (B0505S-1WR3)` 采购务必认准金升阳原厂（`-40 ~ +105 °C`）。
+- **PCB 制板 Gerber（`98.0 × 64.0 mm`，享受 `<100×100` 特价）**：[LowPriceCompass_v2_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip)
+- **主板 Core 经济型单面 SMT（93 颗，推荐）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_CPL.csv)
+- **主板 Core 标准全贴 SMT（95 颗，含 `U2` 与 `PS1`）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_CPL.csv)
+- **副板 Bow 极致精简单面 SMT（仅 19 颗，同 Gerber/钢网）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Bow_Minimal_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Bow_Minimal_CPL.csv)
+- **图纸与 3D 预览**：[原理图 PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_Schematic.pdf) ｜ [PCB PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_PCB_Layout.pdf) ｜ [3D Top](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Top.png) ｜ [3D Bottom](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Bottom.png) ｜ [3D Iso](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Iso.png)
