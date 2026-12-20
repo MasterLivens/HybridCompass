@@ -454,7 +454,7 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
         const float Hy = mag[1] * cr - mag[2] * sr;
         /* Rotate out the module's mounting yaw: the compass measures in the
          * module's own frame, the reference direction is the baseline. */
-        s_psi_mag_raw_deg = hc_wrap360f((atan2f(-Hy, Hx) - g_cfg.mag_yaw_deg * HC_DEG2RAD)
+        s_psi_mag_raw_deg = hc_wrap360f((atan2f(Hy, Hx) - g_cfg.mag_yaw_deg * HC_DEG2RAD)
                                         * HC_RAD2DEG);
     } else {
         s_psi_mag_raw_deg = NAN;
@@ -501,7 +501,7 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
     const float cr = cosf(rr),  sr = sinf(rr);
     const float Hx = c[0] * cp + c[1] * sr * sp + c[2] * cr * sp;   /* forward */
     const float Hy = c[1] * cr - c[2] * sr;                          /* port    */
-    float psi_mag = atan2f(-Hy, Hx) - g_cfg.mag_yaw_deg * HC_DEG2RAD;  /* magnetic heading,
+    float psi_mag = atan2f(Hy, Hx) - g_cfg.mag_yaw_deg * HC_DEG2RAD;   /* magnetic heading,
                                                                        * reference frame */
     psi_mag = hc_wrap_pi(psi_mag);
     s_heading_mag_deg = hc_wrap360f(psi_mag * HC_RAD2DEG); /* Codex review 2026-12-04 */

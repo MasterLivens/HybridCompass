@@ -531,6 +531,21 @@ int main(void)
     CHECK(!hc_solver_nav().valid);
     CHECK(isnan(hc_solver_nav().heading_true_deg));
     CHECK(fabsf(hc_solver_nav().heading_mag_deg) < 0.01f);
+    /* Rotation sense: the board is right-handed with Z up and X forward,
+     * so Y points left. Facing east (heading 90 deg) the horizontal field
+     * lies along sensor +Y; turning clockwise must INCREASE the heading.
+     * The old atan2(-Hy,Hx) mirrored the compass (turn left -> needle right). */
+    {
+        float m_e[3] = { 0.0f, 45.0f, 0.0f };
+        hc_solver_imu(aa, gg, 0.01f, ++g_now);
+        hc_solver_mag(m_e, g_now);
+        CHECK(hc_solver_nav().mag_valid);
+        CHECK(fabsf(hc_solver_nav().heading_mag_deg - 90.0f) < 0.01f);
+        float m_w[3] = { 0.0f, -45.0f, 0.0f };
+        hc_solver_imu(aa, gg, 0.01f, ++g_now);
+        hc_solver_mag(m_w, g_now);
+        CHECK(fabsf(hc_solver_nav().heading_mag_deg - 270.0f) < 0.01f);
+    }
     /* Codex review 2026-12-05: a pitched fore-aft baseline is independent
      * of board roll. Observations come from the zero-roll reference fixture. */
     for (int roll = -60; roll <= 60; roll += 60) {
