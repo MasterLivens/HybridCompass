@@ -26,7 +26,8 @@ const fixed = {
   gnsshd: 211.5, maghdg: 217.5, magdec: -3.0,
   nsat: 30, gnssage: 42,
   lat: 22.7096340, lon: 114.3891550, posage: 483,
-  magcal: 'stored', rssi: -73, wifi: 'STA up', udp: 'pushing (18100)', hz: 20, url: 'hybridcompass.local',
+  magcal: 'stored', calrun: false, caln: 0, calspan: [0, 0, 0],
+  rssi: -73, wifi: 'STA up', udp: 'pushing (18100)', hz: 20, url: 'hybridcompass.local',
   gbaud: 460800, kbps: [2.3, 1.2], pct: [5, 3], nmea: [30011, 4], ckerr: [5086, 0],
   mod0: 'LC29HEANR11A03S_RSA', mod1: '',
   bl: 0.726, acc: 0.52, qual: 4,
@@ -43,7 +44,8 @@ const suppressed = {
   gnsshd: 133.9, maghdg: 326.5, magdec: -3.0,
   nsat: 0, gnssage: -1,
   lat: null, posage: -1,
-  magcal: 'none', rssi: -73, wifi: 'STA up', udp: 'off', hz: 5, url: 'hybridcompass.local',
+  magcal: 'none', calrun: false, caln: 0, calspan: [0, 0, 0],
+  rssi: -73, wifi: 'STA up', udp: 'off', hz: 5, url: 'hybridcompass.local',
   gbaud: 460800, kbps: [2.1, 1.2], pct: [4, 3], nmea: [120, 2], ckerr: [20, 0],
   mod0: 'LC29HEANR11A03S_RSA', mod1: '',
   bl: null, acc: null, qual: 0,
@@ -126,6 +128,8 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   check('dx: system row', dx.indexOf('free heap 113 kB') >= 0);
   check('push-rate selector initialised from status.json',
         els.hz.value === '20');
+  check('mag cal button shows start and stored state',
+        els.calb.textContent === 'start' && els.cals.textContent === 'stored');
 
   /* ---- 1b: wrap-around continuity (the classic needle bug: 359 -> 1 used
      * to animate 358 degrees the WRONG way round). The applied rotation must
@@ -142,6 +146,17 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
           Math.abs(a2 - a1) < 5);
     check('after wrap the needle still points at 0.2 deg', near(a2, 0.2));
   }
+
+  /* ---- 1c: magnetometer calibration running, spans updating ---- */
+  payload = Object.assign({}, fixed, {
+    magcal: 'none', calrun: true, caln: 1234, calspan: [42.1, 36.7, 44.2]
+  });
+  await ctx.__tick();
+  check('cal running: button turns into stop+store',
+        els.calb.textContent === 'stop+store');
+  check('cal running: sample count and per-axis spans shown',
+        els.cals.textContent.indexOf('n 1234') >= 0 &&
+        els.cals.textContent.indexOf('span 42/37/44') >= 0);
 
   /* ---- 2: suppressed / no data at all ---- */
   for (const id in els) { els[id].innerHTML = ''; els[id].textContent = ''; els[id].style = {}; }
@@ -164,6 +179,9 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
         els.st.innerHTML.indexOf('no GNSS data') >= 0);
   check('suppressed: says no position',
         els.aux.innerHTML.indexOf('no position') >= 0);
+  check('suppressed: cal button idle and says not calibrated',
+        els.calb.textContent === 'start' &&
+        els.cals.textContent === 'not calibrated');
   ['hdg', 'st', 'aux', 'id', 'lg'].forEach(function (id) {
     const v = els[id].innerHTML + ' ' + els[id].textContent;
     check('suppressed: #' + id + ' renders a fabricated number',

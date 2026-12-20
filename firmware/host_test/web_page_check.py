@@ -89,7 +89,7 @@ def main():
                          % len(page))
     if len(page) < 1200:
         raise SystemExit('extracted PAGE is suspiciously short: %d bytes' % len(page))
-    if len(page) > 7500:  # grew on purpose: rate selector + log tail panel
+    if len(page) > 10000:  # grew on purpose: rate selector + log panel + mag cal button
         raise SystemExit('extracted PAGE grew past the compass budget '
                          '(%d bytes) - every page byte is flash .rodata; the '
                          'LC29H redesign deliberately dropped the debug panels'
@@ -105,7 +105,8 @@ def main():
     # The LC29H(EA) backend removed the carrier-phase debug panels from BOTH
     # the page and the JSON. A page-side reference to those keys means one
     # half came back and the other did not (undefined fields in the browser).
-    for need in ('id=log', 'id=fol', '/log?since=', 'id=hz', 'location.reload'):
+    for need in ('id=log', 'id=fol', '/log?since=', 'id=hz', 'location.reload',
+                 'id=calb', 'CAL START', 'calspan'):
         if need not in page:
             raise SystemExit('the page lost required wiring: %r' % need)
     for dead in ('d.pairwhy', 'd.svs', 'd.funnel', 'd.pairdt'):

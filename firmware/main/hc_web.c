@@ -95,6 +95,7 @@ static const char PAGE[] =
     "<path d='M50 24 L54 52 L50 48 L46 52 Z' fill='#4bd'/></svg></div>"
     "<div id=lg></div>"
     "<div id=aux class=dim></div>"
+    "<p class=dim>Mag cal <button id=calb onclick=cal()>start</button> <span id=cals>not calibrated</span></p>"
     "<p class=dim>ws push <select id=hz onchange='pzh(this.value)'>"
     "<option>1</option><option>2</option><option>5</option>"
     "<option>10</option><option>20</option></select> Hz</p>"
@@ -117,7 +118,18 @@ static const char PAGE[] =
     "var busy=0;async function tick(){if(busy)return;busy=1;var d;try{var q=await fetch('/status.json');d=await q.json()}catch(e){nb++;"
     "document.getElementById('st').innerHTML='<span class=bad>no data from the device</span> ('+nb+' fetch failed - check the radio link: NET)';busy=0;return}nb=0;busy=0;render(d)}"
     "function spin(el,deg){var c=el._a||0;var x=((deg-c)%360+540)%360-180;el._a=c+x;el.style.transform='rotate('+el._a+'deg)'}"
+    "var crun=0;"
+    "async function cal(){var b=document.getElementById('calb');b.disabled=1;"
+    "try{var r;if(crun){r=await fetch('/cmd?c='+encodeURIComponent('CAL STOP'));var t=(await r.text()).trim();await fetch('/cmd?c='+encodeURIComponent('CAL REC OFF'));}"
+    "else{await fetch('/cmd?c='+encodeURIComponent('CAL REC ON'));r=await fetch('/cmd?c='+encodeURIComponent('CAL START'));var t=(await r.text()).trim();}"
+    "document.getElementById('o').textContent=t;document.getElementById('cals').textContent=t;}"
+    "catch(e){document.getElementById('cals').textContent='cal failed: '+e}"
+    "b.disabled=0;tick()}"
     "function render(d){if(d.up!=null){if(typeof __up=='number'&&d.up<__up-5)location.reload();__up=d.up}"
+    "var cb=document.getElementById('calb'),cs=document.getElementById('cals');"
+    "crun=d.calrun?1:0;cb.textContent=crun?'stop+store':'start';"
+    "if(crun){var cspan=d.calspan||[0,0,0];cs.textContent='n '+d.caln+'  span '+f(cspan[0],0)+'/'+f(cspan[1],0)+'/'+f(cspan[2],0)+' uT (need >30 each)';}"
+    "else if(d.magcal=='stored'){cs.textContent='stored';}else{cs.textContent='not calibrated';}"
     "if(!hz0&&d.hz){document.getElementById('hz').value=String(d.hz);hz0=1}"
     "document.getElementById('id').textContent=d.ip+' up '+d.up+'s'+(d.url?' | http://'+d.url+'/':'');"
     "var h=d.hdg_true,ok=d.valid&&h!=null;"
@@ -234,6 +246,21 @@ static size_t build_json(char *buf, size_t cap)
     }
     jb(&b, ",\"magcal\":\"%s\"",
        g_cfg.mag_calibrated ? "stored" : (g_cfg.cal_running ? "RUNNING" : "none"));
+    {
+        float sp[3] = { 0.0f, 0.0f, 0.0f };
+        if (g_cfg.cal_running) {
+            for (int i = 0; i < 3; i++) {
+                sp[i] = g_cfg.cal_max[i] - g_cfg.cal_min[i];
+                if (!isfinite(sp[i]) || sp[i] < 0.0f) {
+                    sp[i] = 0.0f;
+                }
+            }
+        }
+        jb(&b, ",\"calrun\":%s,\"caln\":%lu,\"calspan\":[%.1f,%.1f,%.1f]",
+           g_cfg.cal_running ? "true" : "false",
+           (unsigned long)g_cfg.cal_n,
+           (double)sp[0], (double)sp[1], (double)sp[2]);
+    }
 
     /* ---- bench diagnostics: the lines the bench log prints, but on screen.
      * Each row answers one classic "why is there no heading" question. */
