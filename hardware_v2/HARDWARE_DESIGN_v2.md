@@ -2,7 +2,7 @@
 
 > **核心定位**：**一版通用 PCB = Core 主舱 / Bow 副舱**（通过 `0Ω` 电阻或精简副板 BOM 一键切换），单板尺寸 **`98.0 × 64.0 mm`（`< 100×100 mm` 享嘉立创特价打样）**，支持 **PCB 倒装（正面器件朝下，背面整面地平面焊双频陶瓷天线朝天）**，具备 **顶边真镂空 Wi-Fi 天线槽（显式 `R1.0 mm` 内圆角，0 FR-4 重叠）**、**真 `3kV` 无铜水平隔离沟（`2.8 mm` 宽）**、**高温暴晒被动加固（全板 MLCC 零 `X5R` + `125 °C` 慢断陶瓷保险丝）** 与 **`> 65~80 mm` 级高磁净空**。  
 > **工程目录**：[hardware_v2/](file:///d:/Work/LowPriceCompass/hardware_v2)（原 [hardware/](file:///d:/Work/LowPriceCompass/hardware) `v1.1` `100×86 mm` 台架单板保持不动）  
-> **验收结果**：原理图 ERC **`0 Error / 0 Warning`**；PCB DRC **`0 Error / 0 Warning / 0 未连接`**；3 套 BOM/CPL 位号 100% 逐项对齐（`Core Economical 93 颗` / `Core Standard 95 颗` / `Bow Minimal 19 颗`）。
+> **验收结果**：原理图 ERC **`0 Error / 0 Warning`**；PCB DRC **`0 Error / 0 Warning / 0 未连接`**；4 套 BOM/CPL 位号 100% 逐项对齐（`USB-5V 调试精简 57 颗` / `Core Economical 94 颗` / `Core Standard 96 颗` / `Bow Minimal 19 颗`），全套 CPL 已内嵌嘉立创坐标与旋转校准。
 
 ---
 
@@ -62,7 +62,7 @@
 | 0Ω 位号 | 功能通道 | **Core 主舱（LC29H 默认 SMT）** | Core 主舱（TAU1201 兼容） | **Bow 副舱（改阻 / 精简 BOM）** |
 |---|---|---|---|---|
 | `R12` / `R13` | `U2` 1PPS 源选择（`Pin3 LC29H` / `Pin7 TAU1201`） | **`R12=0Ω`** / `R13=DNP` | `R12=DNP` / **`R13=0Ω`** | **`R12=0Ω`** / `R13=DNP` |
-| `R30` / `R31` | 射频选通（背面陶瓷天线 `ANT1` / 正面 `U.FL J7`） | **`R30=0Ω`** / `R31=DNP` | **`R30=0Ω`** / `R31=DNP` | **`R30=0Ω`** / `R31=DNP` |
+| `R30` / `R31` | 射频选通（背面陶瓷天线 `ANT1` / 正面 `U.FL J7`） | `R30=DNP` / **`R31=0Ω`（出厂直通 `J7` IPEX-1）** | `R30=DNP` / **`R31=0Ω`** | **`R30=0Ω`** / `R31=DNP`（改外接天线可贴 `J7`+`R31`） |
 | `R35` / `R36` | `U2.21 (RXD1)` → `ESP32 GPIO9` / `J3.3` | **`R35=0Ω`** / `R36=DNP` | **`R35=0Ω`** / `R36=DNP` | `R35=DNP` / **`R36=0Ω`** |
 | `R37` / `R38` | `U2.20 (TXD1)` → `ESP32 GPIO10` / `J3.4` | **`R37=0Ω`** / `R38=DNP` | **`R37=0Ω`** / `R38=DNP` | `R37=DNP` / **`R38=0Ω`** |
 | `R40` / `R41` | `GNSS 1PPS` → `ESP32 GPIO11` / `J3.5` | **`R40=0Ω`** / `R41=DNP` | **`R40=0Ω`** / `R41=DNP` | `R40=DNP` / **`R41=0Ω`** |
@@ -89,8 +89,13 @@
   - `F1`：`BSMD1812-050-60V`（PPTC，`85 °C` 保持电流降至 `0.23 A`）→ **`S1206-SD-1.0A`**（`1206`，`63 V / 1 A` 慢断陶瓷保险丝，`-55 ~ +125 °C`，**`C553934`**）。
   - 全板 11 颗 `X5R (+85 °C)` 电容 → 全部升级 **`X7R (+125 °C)`**：`C6,C9,C10,C12,C15,C27` = **`TCC0805X7R106K250FT`（`C48543594`，`10µF/25V 0805 X7R`）**；`C16,C25` = **`GRM188Z71A106MA73D`（`C237435`，`10µF/10V 0603 X7R`）**；`C26` = **`CL21B475KOQVPNE`（`C307365`，`4.7µF/16V 0805 X7R`）**；`C14,C23` = **`MSAST168SB7105KTNA01`（`C6916527`，`1µF/25V 0603 X7R`）**。（`Bow Minimal` 中的 `C9,C10,C16` 同步升级 `X7R`；`U1` 暂保留 `ESP32-S3-WROOM-1-N16R8 / C2913202`，后续需注意暴晒控温或评估切 `-N16R2`。）
   - `PS1 (B0505S-1WR3)` 采购务必认准金升阳原厂（`-40 ~ +105 °C`）。
+- **嘉立创实单库存校准与默认射频配置（相对初版 `v2.3`）**：
+  - 替换 3 颗嘉立创无库存/未匹配料号：`D1` → **`C133689`（`SM6T33CA`）**、`U8` → **`C23380830`（`AP2112K-3.3TRG1`）**、`C1` → **`C176690`（`VZH470M1JTR-0810`，`47µF/63V` `D8×L10` `5000h@105°C`）**。
+  - 主板 3 套 BOM（`USB5V_Debug`、`Core Economical`、`Core Standard`）均已纳入正面 IPEX-1 射频座 **`J7`（`U.FL-R-SMT-1(80)`，`C88374`）**，并将默认 `0Ω` 选通电阻由 `R30` 切至 **`R31`**（出厂即直通 `J7` 且自带 `3.3V` 有源天线偏置；后续切背面陶瓷天线只需将这颗 `0603 0Ω` 移回 `R30`）。
+  - **全部 4 套 CPL 已内嵌嘉立创实图验证的坐标/角度校准**（直接上传免手动拖转）：`U1` `Mid Y -3.65 mm`（`-50.8000 → -54.4500`）、`J7` `Mid Y -0.78 mm, Rot +90°`（`-91.5000 → -92.2800, 270°→0°`）、`U7` `+180°`、`U8` `+180°`、`U5` `-90°`（`0°→270°`）、`U9/U10/U11/U12/U14` `-90°`（`90°→0°`）。
 - **PCB 制板 Gerber（`98.0 × 64.0 mm`，享受 `<100×100` 特价）**：[LowPriceCompass_v2_Gerbers_JLCPCB.zip](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Gerbers_JLCPCB.zip)
-- **主板 Core 经济型单面 SMT（93 颗，推荐）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_CPL.csv)
-- **主板 Core 标准全贴 SMT（95 颗，含 `U2` 与 `PS1`）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_CPL.csv)
+- **首板 USB-5V 调试精简贴片（57 颗，已含 `J7`、`D5`、`C7` 且直通 `R31`）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_USB5V_Debug_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_USB5V_Debug_CPL.csv)
+- **主板 Core 经济型单面 SMT（94 颗，不含 `U2`/`PS1`）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_Economical_CPL.csv)
+- **主板 Core 标准全贴 SMT（96 颗，含 `U2` 与 `PS1`）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_JLC_SMT_CPL.csv)
 - **副板 Bow 极致精简单面 SMT（仅 19 颗，同 Gerber/钢网）**：[BOM](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Bow_Minimal_BOM.csv) ｜ [CPL](file:///d:/Work/LowPriceCompass/hardware_v2/fab/LowPriceCompass_v2_Bow_Minimal_CPL.csv)
 - **图纸与 3D 预览**：[原理图 PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_Schematic.pdf) ｜ [PCB PDF](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_PCB_Layout.pdf) ｜ [3D Top](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Top.png) ｜ [3D Bottom](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Bottom.png) ｜ [3D Iso](file:///d:/Work/LowPriceCompass/hardware_v2/LowPriceCompass_v2_3D_Iso.png)

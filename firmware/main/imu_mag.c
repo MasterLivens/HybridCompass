@@ -170,12 +170,15 @@ int hc_i2c_scan(void)
 #define LSM6DS3_WHOAMI     0x6A
 #define ISM330_WHOAMI      0x6B
 
-/* 104 Hz ODR | FS_XL = +/-4 g  (bits 7:4 ODR, bits 3:2 FS) */
-#define LSM_CTRL1_XL_VAL   0x44
+/* 104 Hz ODR | FS_XL = +/-4 g.  FS_XL[1:0] encoding is 00:+/-2g, 01:+/-16g,
+ * 10:+/-4g, 11:+/-8g on both LSM6DS3TR-C and ISM330DHCX: 0x44 selected
+ * +/-16 g while LSM_ACC_LSB assumed 4 g (readings 4x too small). 0x48 = 10. */
+#define LSM_CTRL1_XL_VAL   0x48
 /* 104 Hz ODR | FS_G  = +/-500 dps */
 #define LSM_CTRL2_G_VAL    0x44
-/* BDU + IF_CFG_1 (I2C / SDO pull-up compatible); deliberately no SWRESET bit */
-#define LSM_CTRL3_C_VAL    0x14
+/* BDU (bit6) + IF_INC (bit2); deliberately no SWRESET bit. 0x14 was PP_OD +
+ * IF_INC (BDU off), letting a 12-byte burst read tear across an ODR update. */
+#define LSM_CTRL3_C_VAL    0x44
 
 /* LSB -> SI, for the ranges selected above */
 #define LSM_ACC_LSB         (4.0f * 9.80665f / 32768.0f)   /* m/s^2 per LSB */
