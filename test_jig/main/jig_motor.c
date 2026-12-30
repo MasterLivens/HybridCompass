@@ -177,6 +177,7 @@ static esp_err_t ack_locked(const uint8_t *tx, size_t n, uint8_t code,
         }
     }
     s_st.last_ok_us = esp_timer_get_time();
+    s_st.last_err[0] = '\0';
     return ESP_OK;
 }
 
@@ -214,6 +215,7 @@ static esp_err_t read_pos_locked(char *msg, size_t cap)
     s_st.pos_deg = deg / ratio;
     s_st.pos_valid = true;
     s_st.last_ok_us = esp_timer_get_time();
+    s_st.last_err[0] = '\0';
     if (msg) {
         snprintf(msg, cap, "OK pos raw=%lu neg=%d sign=%s motor=%.2f deg table=%.2f deg",
                  (unsigned long)raw, (int)neg, neg ? "-" : "+",
@@ -239,6 +241,7 @@ static esp_err_t read_status_locked(char *msg, size_t cap)
     s_st.stall = (f & 0x0C) != 0;
     s_st.stat_valid = true;
     s_st.last_ok_us = esp_timer_get_time();
+    s_st.last_err[0] = '\0';
     if (msg) {
         snprintf(msg, cap, "OK status 0x%02X en=%d reached=%d stall=%d limitL=%d limitR=%d",
                  f, s_st.enabled, s_st.reached, s_st.stall,
@@ -257,17 +260,19 @@ static esp_err_t read_version_locked(char *msg, size_t cap)
         if (msg) snprintf(msg, cap, "ERR version read: %s", esp_err_to_name(e));
         return (e != ESP_OK) ? e : ESP_ERR_INVALID_RESPONSE;
     }
-    s_st.fw_ver = rx[2];
-    s_st.hw_series = rx[3];
-    s_st.hw_type = rx[4];
+    /* 1F reply is 7 bytes: [addr][1F][FW_hi][FW_lo][HW_ser:type][HW_ver][6B] */
+    s_st.fw_ver = ((uint16_t)rx[2] << 8) | rx[3];
+    s_st.hw_series = (rx[4] >> 4) & 0x0F;
+    s_st.hw_type = rx[4] & 0x0F;
     s_st.hw_ver = rx[5];
     s_st.ver_known = true;
-    snprintf(s_st.ver_text, sizeof s_st.ver_text, "FW=%u HW=%s%u.%u",
-             s_st.fw_ver, s_st.hw_series ? "Y" : "X", s_st.hw_type, s_st.hw_ver);
+    snprintf(s_st.ver_text, sizeof s_st.ver_text, "FW=%u HW=ser%u/type%u/ver%u",
+             (unsigned)s_st.fw_ver, (unsigned)s_st.hw_series,
+             (unsigned)s_st.hw_type, (unsigned)s_st.hw_ver);
     s_st.last_ok_us = esp_timer_get_time();
+    s_st.last_err[0] = '\0';
     if (msg) {
-        snprintf(msg, cap, "OK version %s (fw=%u series=%u type=%u hw=%u)",
-                 s_st.ver_text, s_st.fw_ver, s_st.hw_series, s_st.hw_type, s_st.hw_ver);
+        snprintf(msg, cap, "OK version %s", s_st.ver_text);
     }
     return ESP_OK;
 }

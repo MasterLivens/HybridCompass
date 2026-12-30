@@ -40,7 +40,8 @@ typedef struct {
 
     /* 0x1F version */
     bool     ver_known;
-    uint8_t  fw_ver, hw_series, hw_type, hw_ver;
+    uint16_t fw_ver;
+    uint8_t  hw_series, hw_type, hw_ver;
     char     ver_text[48];
 
     char     last_err[96];
