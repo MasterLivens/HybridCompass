@@ -165,7 +165,7 @@ test_jig/
   固件默认 `gear_ratio=6.0`；`MOTOR MOVE/JOG` 的角度参数均为**转台输出角**。
 - 控制器通过 Wi-Fi 轮询罗经 `http://<compass-ip>/status.json`（5 Hz），
   读取 `hdg_mag`（磁航向）和 `hdg_true`（真航向）；`COMPASS HOST=<ip>` 可改。
-- 测试命令：`TEST MAG STEP=30 DWELL=1.5 RPM=20`（转台按步进旋转，每点停稳后
+- 测试命令：`TEST MAG STEP=30 DWELL=1.5 SETTLE=4 RPM=20`（转台按步进旋转，每点停稳后
   采样 1.5 s，最终自动回到起点；结果在 `/test.csv`，网页 Compass/auto test 卡
   显示进度与 RMS/max）。`TEST GNSS ...` 用于以后室外单独测卫星航向；
   `TEST INTEG ...` 用于最终整合测试（当前使用 `hdg_true`）。

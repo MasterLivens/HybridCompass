@@ -90,7 +90,7 @@ static int move_timeout_ms(float table_deg, float rpm)
     return ms;
 }
 
-static bool move_rel_wait(float deg, float rpm)
+static bool move_rel_wait(float deg, float rpm, float settle_s)
 {
     char m[192];
     const esp_err_t e = jig_motor_move_rel(deg, rpm, (int)g_jcfg.move_acc, m, sizeof m);
@@ -119,7 +119,9 @@ static bool move_rel_wait(float deg, float rpm)
         }
         vTaskDelay(pdMS_TO_TICKS(90));
     }
-    vTaskDelay(pdMS_TO_TICKS(350));      /* mechanical settle */
+    if (settle_s < 0.0f) settle_s = 0.0f;
+    if (settle_s > 30.0f) settle_s = 30.0f;
+    vTaskDelay(pdMS_TO_TICKS((int)(settle_s * 1000.0f)));   /* mechanical settle */
     return true;
 }
 
@@ -181,7 +183,7 @@ static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
     }
 }
 
-static void run_test(const char *kind, float step, float dwell_s, float rpm)
+static void run_test(const char *kind, float step, float dwell_s, float rpm, float settle_s)
 {
     const int total = (int)(360.0f / step + 0.5f);
     const bool use_mag = (strcasecmp(kind, "MAG") == 0);
@@ -198,7 +200,7 @@ static void run_test(const char *kind, float step, float dwell_s, float rpm)
         if (s_stop) { ok = false; break; }
         if (i > 0) {
             test_progress(i, total, "move +%.1f deg -> index %d/%d", (double)step, i + 1, total);
-            if (!move_rel_wait(step, rpm)) {
+            if (!move_rel_wait(step, rpm, settle_s)) {
                 ok = false;
                 break;
             }
@@ -266,7 +268,7 @@ static void run_test(const char *kind, float step, float dwell_s, float rpm)
     if (ok && !s_stop) {
         test_msg("returning to start");
         const float back = -step * (float)(total - 1);
-        if (!move_rel_wait(back, rpm)) {
+        if (!move_rel_wait(back, rpm, settle_s)) {
             ok = false;
         }
     }
@@ -309,15 +311,16 @@ static void test_task(void *arg)
 {
     (void)arg;
     char kind[8];
-    float step, dwell, rpm;
+    float step, dwell, rpm, settle;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     snprintf(kind, sizeof kind, "%s", s_st.kind);
     step = s_st.step_deg;
     dwell = s_st.dwell_s;
     rpm = s_st.rpm;
+    settle = s_st.settle_s;
     xSemaphoreGive(s_lock);
 
-    run_test(kind, step, dwell, rpm);
+    run_test(kind, step, dwell, rpm, settle);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_task_up = false;
@@ -333,7 +336,7 @@ void jig_test_init_lock(void)
 }
 
 esp_err_t jig_test_start(const char *kind, float step_deg, float dwell_s,
-                         float rpm, char *msg, size_t cap)
+                         float rpm, float settle_s, char *msg, size_t cap)
 {
     jig_test_init_lock();
     if (!s_lock) return ESP_ERR_NO_MEM;
@@ -358,6 +361,10 @@ esp_err_t jig_test_start(const char *kind, float step_deg, float dwell_s,
     }
     if (rpm < 1.0f || rpm > 120.0f || !isfinite(rpm)) {
         if (msg) snprintf(msg, cap, "ERR RPM 1..120");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (settle_s < 0.0f || settle_s > 30.0f || !isfinite(settle_s)) {
+        if (msg) snprintf(msg, cap, "ERR SETTLE 0..30 s");
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -396,6 +403,7 @@ esp_err_t jig_test_start(const char *kind, float step_deg, float dwell_s,
     s_st.step_deg = step_deg;
     s_st.dwell_s = dwell_s;
     s_st.rpm = rpm;
+    s_st.settle_s = settle_s;
     s_st.running = true;
     s_st.done = false;
     s_st.rows = 0;
@@ -417,8 +425,8 @@ esp_err_t jig_test_start(const char *kind, float step_deg, float dwell_s,
         return ESP_ERR_NO_MEM;
     }
     if (msg) {
-        snprintf(msg, cap, "OK test %s started: %d pts, step=%.1f deg, dwell=%.1fs, rpm=%.1f",
-                 kind, total, (double)step_deg, (double)dwell_s, (double)rpm);
+        snprintf(msg, cap, "OK test %s started: %d pts, step=%.1f deg, dwell=%.1fs, settle=%.2fs, rpm=%.1f",
+                 kind, total, (double)step_deg, (double)dwell_s, (double)settle_s, (double)rpm);
     }
     return ESP_OK;
 }

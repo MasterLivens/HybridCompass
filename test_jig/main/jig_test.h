@@ -20,7 +20,7 @@ typedef struct {
     bool  running, done, aborted;
     char  kind[8];              /* MAG | GNSS | INTEG                         */
     int   total, idx, rows;
-    float step_deg, dwell_s, rpm;
+    float step_deg, dwell_s, rpm, settle_s;
     char  msg[160];
     float rms_mag, max_mag;
     float rms_true, max_true;
@@ -29,7 +29,7 @@ typedef struct {
 
 void jig_test_init_lock(void);
 esp_err_t jig_test_start(const char *kind, float step_deg, float dwell_s,
-                         float rpm, char *msg, size_t cap);
+                         float rpm, float settle_s, char *msg, size_t cap);
 void jig_test_stop(void);
 void jig_test_status_get(jig_test_status_t *out);
 /** Build CSV of collected rows; returns bytes written. */

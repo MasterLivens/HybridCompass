@@ -343,7 +343,7 @@ int jig_cmd_exec(const char *line, char *out, size_t cap)
             "  SENSOR | SENSOR CLEAR\r\n"
             "  WIFI STATUS | WIFI SSID=<ssid> PASS=<pass> | WIFI RECONNECT\r\n"
             "  COMPASS [STATUS] | COMPASS HOST=<compass-ip>\r\n"
-            "  TEST MAG|GNSS|INTEG [STEP=30 DWELL=1.5 RPM=10] | TEST STATUS | TEST STOP\r\n"
+            "  TEST MAG|GNSS|INTEG [STEP=30 DWELL=1.5 SETTLE=0.35 RPM=10] | TEST STATUS | TEST STOP\r\n"
             "  LOG | LOG CLEAR\r\n");
     } else if (word(s, "STAT") || word(s, "STATUS")) {
         status_summary(&o);
@@ -436,12 +436,13 @@ int jig_cmd_exec(const char *line, char *out, size_t cap)
                 app(&o, "ERR TEST wants MAG|GNSS|INTEG [STEP= DWELL= RPM=] | STATUS | STOP\r\n");
                 return (int)o.n;
             }
-            float step = 30.0f, dwell = 1.5f, rpm = (float)g_jcfg.move_rpm;
+            float step = 30.0f, dwell = 1.5f, rpm = (float)g_jcfg.move_rpm, settle = 0.35f;
             (void)kv_num(rest, "STEP", &step);
             (void)kv_num(rest, "DWELL", &dwell);
             (void)kv_num(rest, "RPM", &rpm);
+            (void)kv_num(rest, "SETTLE", &settle);
             char msg[192];
-            const esp_err_t e = jig_test_start(kind, step, dwell, rpm, msg, sizeof msg);
+            const esp_err_t e = jig_test_start(kind, step, dwell, rpm, settle, msg, sizeof msg);
             app(&o, "%s\r\n", msg);
             (void)e;
         }
