@@ -32,12 +32,13 @@ void jig_cfg_sanitize(void)
 {
     g_jcfg.wifi_ssid[sizeof g_jcfg.wifi_ssid - 1] = '\0';
     g_jcfg.wifi_pass[sizeof g_jcfg.wifi_pass - 1] = '\0';
+    g_jcfg.compass_host[sizeof g_jcfg.compass_host - 1] = '\0';
     if (g_jcfg.steps_per_rev < 200u || g_jcfg.steps_per_rev > 200000u) {
         g_jcfg.steps_per_rev = 3200u;
     }
     if (!isfinite(g_jcfg.gear_ratio) || g_jcfg.gear_ratio < 0.01f ||
         g_jcfg.gear_ratio > 1000.0f) {
-        g_jcfg.gear_ratio = 1.0f;
+        g_jcfg.gear_ratio = 6.0f;      /* v5.x test jig: 20T:60T belt * 15T:30T bevel */
     }
     if (g_jcfg.move_rpm < 1u || g_jcfg.move_rpm > 3000u) {
         g_jcfg.move_rpm = 10u;
@@ -49,8 +50,9 @@ void jig_cfg_set_defaults(void)
     memset(&g_jcfg, 0, sizeof g_jcfg);
     copy_str(g_jcfg.wifi_ssid, sizeof g_jcfg.wifi_ssid, CONFIG_JIG_WIFI_SSID);
     copy_str(g_jcfg.wifi_pass, sizeof g_jcfg.wifi_pass, CONFIG_JIG_WIFI_PASS);
+    copy_str(g_jcfg.compass_host, sizeof g_jcfg.compass_host, CONFIG_JIG_COMPASS_HOST);
     g_jcfg.steps_per_rev = 3200u;      /* 1.8 deg motor, 16 microsteps */
-    g_jcfg.gear_ratio    = 1.0f;
+    g_jcfg.gear_ratio    = 6.0f;   /* 20T:60T belt x 15T:30T bevel = 6:1 */
     g_jcfg.dir_invert    = false;
     g_jcfg.move_rpm      = 10u;
     g_jcfg.move_acc      = 50u;
@@ -66,6 +68,8 @@ esp_err_t jig_cfg_load(void)
         (void)nvs_get_str(h, "ssid", g_jcfg.wifi_ssid, &n);
         n = sizeof g_jcfg.wifi_pass;
         (void)nvs_get_str(h, "pass", g_jcfg.wifi_pass, &n);
+        n = sizeof g_jcfg.compass_host;
+        (void)nvs_get_str(h, "chost", g_jcfg.compass_host, &n);
 
         uint32_t u = 0;
         if (nvs_get_u32(h, "steps", &u) == ESP_OK) { g_jcfg.steps_per_rev = u; }
@@ -82,8 +86,8 @@ esp_err_t jig_cfg_load(void)
         nvs_close(h);
     }
     jig_cfg_sanitize();
-    ESP_LOGI(TAG, "cfg: ssid='%s' steps=%lu ratio=%.4f invert=%d rpm=%u acc=%u",
-             g_jcfg.wifi_ssid, (unsigned long)g_jcfg.steps_per_rev,
+    ESP_LOGI(TAG, "cfg: ssid='%s' compass='%s' steps=%lu ratio=%.4f invert=%d rpm=%u acc=%u",
+             g_jcfg.wifi_ssid, g_jcfg.compass_host, (unsigned long)g_jcfg.steps_per_rev,
              (double)g_jcfg.gear_ratio, (int)g_jcfg.dir_invert,
              (unsigned)g_jcfg.move_rpm, (unsigned)g_jcfg.move_acc);
     return ESP_OK;
@@ -99,6 +103,7 @@ esp_err_t jig_cfg_save(void)
     }
     nvs_set_str(h, "ssid", g_jcfg.wifi_ssid);
     nvs_set_str(h, "pass", g_jcfg.wifi_pass);
+    nvs_set_str(h, "chost", g_jcfg.compass_host);
     nvs_set_u32(h, "steps", g_jcfg.steps_per_rev);
     uint32_t u;
     memcpy(&u, &g_jcfg.gear_ratio, sizeof u);

@@ -17,10 +17,12 @@
 #include "sdkconfig.h"
 
 #include "jig_cmd.h"
+#include "jig_compass.h"
 #include "jig_log.h"
 #include "jig_motor.h"
 #include "jig_ota.h"
 #include "jig_sensor.h"
+#include "jig_test.h"
 #include "jig_web.h"
 #include "jig_wifi.h"
 
@@ -55,6 +57,13 @@ static const char PAGE[] =
     "<div class=row>RAW <input id=rawb placeholder='01 36 6B' style='width:16em'><button onclick=raw()>send</button></div></div>"
     "<div class=card><h3>Sensor (ITR9606 DO)</h3><div id=sst class=big>--</div><div id=sdet class=dim></div>"
     "<button onclick=c('SENSOR CLEAR')>CLEAR COUNT</button><button onclick=c('SENSOR')>READ</button></div>"
+    "<div class=card><h3>Compass link / auto test</h3><div id=cst class=dim></div>"
+    "<div class=row>Compass IP <input id=cid style='width:12em'><button onclick=setcomp()>SET</button>"
+    "<button onclick=c('COMPASS')>STATUS</button></div>"
+    "<div class=row><button onclick=run('MAG')>RUN MAG SWEEP</button><button onclick=run('GNSS')>RUN GNSS SWEEP</button>"
+    " <input id=step type=number value=30 style='width:4em'> deg <input id=dw type=number step=0.1 value=1.5 style='width:4em'> s"
+    " <button class=red onclick=c('TEST STOP')>STOP TEST</button> <a href='/test.csv'>test.csv</a></div>"
+    "<pre id=tst></pre>"
     "<div class=card><h3>Wi-Fi</h3><div id=wifi class=dim></div>"
     "<div class=row>SSID <input id=ssid style='width:12em'> PASS <input id=pass style='width:10em'>"
     "<button onclick=wifi()>SAVE+CONNECT</button><button onclick=c('WIFI STATUS')>STATUS</button></div></div>"
@@ -69,8 +78,10 @@ static const char PAGE[] =
     "function jog(d){c('MOTOR JOG '+d+' SPD='+document.getElementById('rpm').value)}"
     "function raw(){c('MOTOR RAW '+document.getElementById('rawb').value)}"
     "function wifi(){c('WIFI SSID='+document.getElementById('ssid').value+' PASS='+document.getElementById('pass').value)}"
+    "function setcomp(){c('COMPASS HOST='+document.getElementById('cid').value)}"
+    "function run(k){c('TEST '+k+' STEP='+document.getElementById('step').value+' DWELL='+document.getElementById('dw').value+' RPM='+document.getElementById('rpm').value)}"
     "var f=function(v,n){return (v==null||!isFinite(v))?'--':Number(v).toFixed(n)};"
-    "var ss0=0;"
+    "var ss0=0,cid0=0;"
     "function tick(){fetch('/status.json').then(r=>r.json()).then(d=>{"
     "document.getElementById('meta').textContent='up '+d.up+'s | STA '+d.ip+' | AP '+d.ap+' | '+d.fw;"
     "document.getElementById('mpos').textContent=(d.m_valid?f(d.m_pos,2)+' deg':'--');"
@@ -82,6 +93,13 @@ static const char PAGE[] =
     "document.getElementById('wifi').textContent='STA '+(d.wifi?'UP':'DOWN')+' ssid '+d.ssid+' ip '+d.ip+' rssi '+d.rssi"
     "+' | AP '+d.ap+' | heap '+d.heap+' B | '+d.ota;"
     "if(!ss0&&d.ssid){document.getElementById('ssid').value=d.ssid;ss0=1}"
+    "if(!cid0&&d.c_host){document.getElementById('cid').value=d.c_host;cid0=1}"
+    "document.getElementById('cst').innerHTML=(d.c_online?'<span class=ok>ONLINE</span>':'<span class=bad>OFFLINE</span>')"
+    "+' host '+d.c_host+' valid '+d.c_valid+' src '+d.c_src+' hdg_mag '+f(d.c_hdg_mag,2)+' hdg_true '+f(d.c_hdg_true,2);"
+    "document.getElementById('tst').textContent=(d.t_running?'RUNNING':(d.t_done?'DONE':'idle'))"
+    "+' ['+d.t_kind+' '+d.t_idx+'/'+d.t_total+'] '+d.t_msg+' | rows '+d.t_rows"
+    "+(d.t_rms_mag!=null?' | MAG RMS '+f(d.t_rms_mag,2)+' max '+f(d.t_max_mag,2):'')"
+    "+(d.t_rms_true!=null?' | TRUE RMS '+f(d.t_rms_true,2)+' max '+f(d.t_max_true,2):'');"
     "}).catch(e=>{document.getElementById('meta').textContent='no data: '+e})}"
     "var lseq=0;function logt(){fetch('/log?since='+lseq).then(r=>r.text()).then(t=>{var k=t.indexOf('\\n');"
     "var hd=t.slice(0,k).split(' ');lseq=Number(hd[0].slice(1));var b=t.slice(k+1);"
@@ -167,6 +185,33 @@ static size_t build_json(char *buf, size_t cap)
     jb(&b, ",\"m_ver\":"); jb_esc(&b, m.ver_known ? m.ver_text : "");
     jb(&b, ",\"m_err\":"); jb_esc(&b, m.last_err);
     jb(&b, ",\"m_rx\":"); jb_esc(&b, m.last_rx_hex);
+    {
+        jig_compass_state_t c;
+        jig_compass_status(&c);
+        jb(&b, ",\"c_online\":%s,\"c_valid\":%s,\"c_host\":",
+           c.online ? "true" : "false", c.valid ? "true" : "false");
+        jb_esc(&b, c.host);
+        jb(&b, ",\"c_src\":"); jb_esc(&b, c.src);
+        jb(&b, ",\"c_magcal\":"); jb_esc(&b, c.magcal);
+        jb_num(&b, "c_hdg_mag", c.has_mag ? c.hdg_mag : NAN, 2);
+        jb_num(&b, "c_hdg_true", c.has_true ? c.hdg_true : NAN, 2);
+        jb_num(&b, "c_magcalhd", c.has_cal ? c.magcalhd : NAN, 2);
+    }
+    {
+        jig_test_status_t ts;
+        jig_test_status_get(&ts);
+        jb(&b, ",\"t_running\":%s,\"t_done\":%s,\"t_aborted\":%s,\"t_kind\":",
+           ts.running ? "true" : "false", ts.done ? "true" : "false",
+           ts.aborted ? "true" : "false");
+        jb_esc(&b, ts.kind);
+        jb(&b, ",\"t_idx\":%d,\"t_total\":%d,\"t_rows\":%d,\"t_msg\":",
+           ts.idx + 1, ts.total, ts.rows);
+        jb_esc(&b, ts.msg);
+        jb_num(&b, "t_rms_mag", ts.have_mag_stats ? ts.rms_mag : NAN, 2);
+        jb_num(&b, "t_max_mag", ts.have_mag_stats ? ts.max_mag : NAN, 2);
+        jb_num(&b, "t_rms_true", ts.have_true_stats ? ts.rms_true : NAN, 2);
+        jb_num(&b, "t_max_true", ts.have_true_stats ? ts.max_true : NAN, 2);
+    }
     jb(&b, ",\"s_lvl\":%d,\"s_edges\":%lu,\"s_age\":%d",
        jig_sensor_level() ? 1 : 0, (unsigned long)jig_sensor_edges(), sage);
     jb(&b, ",\"ota\":"); jb_esc(&b, ota);
@@ -268,6 +313,22 @@ static esp_err_t handler_log(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t handler_csv(httpd_req_t *req)
+{
+    char *buf = malloc(32768);
+    if (!buf) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no mem");
+        return ESP_FAIL;
+    }
+    const size_t n = jig_test_csv(buf, 32768);
+    httpd_resp_set_type(req, "text/csv");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"test.csv\"");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_send(req, buf, (long)n);
+    free(buf);
+    return ESP_OK;
+}
+
 static esp_err_t handler_ota(httpd_req_t *req)
 {
     return jig_ota_handle_upload(req);
@@ -294,6 +355,7 @@ esp_err_t jig_web_start(void)
         { .uri = "/status.json", .method = HTTP_GET,  .handler = handler_status },
         { .uri = "/cmd",         .method = HTTP_GET,  .handler = handler_cmd },
         { .uri = "/log",         .method = HTTP_GET,  .handler = handler_log },
+        { .uri = "/test.csv",    .method = HTTP_GET,  .handler = handler_csv },
         { .uri = "/ota",         .method = HTTP_POST, .handler = handler_ota },
     };
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) {

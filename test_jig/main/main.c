@@ -17,6 +17,7 @@
 #include "sdkconfig.h"
 
 #include "jig_cfg.h"
+#include "jig_compass.h"
 #include "jig_log.h"
 #include "jig_motor.h"
 #include "jig_ota.h"
@@ -52,6 +53,7 @@ void app_main(void)
     if (jig_wifi_init() != ESP_OK) {
         ESP_LOGE(TAG, "Wi-Fi init failed - Web UI may be unreachable");
     }
+    jig_compass_start();
     if (jig_web_start() != ESP_OK) {
         ESP_LOGE(TAG, "Web server failed to start");
     }

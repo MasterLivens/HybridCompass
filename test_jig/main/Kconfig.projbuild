@@ -39,6 +39,10 @@ menu "ESP32-S3 Test Jig controller"
         string "Fallback soft-AP passphrase (empty = open)"
         default "jig12345"
 
+    config JIG_COMPASS_HOST
+        string "Default compass device IP (Web status.json, runtime override over Web/NVS)"
+        default ""
+
     config JIG_WEB_PORT
         int "Web server port"
         default 80

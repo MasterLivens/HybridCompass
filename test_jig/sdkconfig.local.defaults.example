@@ -8,3 +8,4 @@
 source "sdkconfig.defaults"
 CONFIG_JIG_WIFI_SSID="LivensOffice2"
 CONFIG_JIG_WIFI_PASS=""
+CONFIG_JIG_COMPASS_HOST="192.168.6.242"

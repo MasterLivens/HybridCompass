@@ -17,10 +17,12 @@
 
 #include "jig_cfg.h"
 #include "jig_cmd.h"
+#include "jig_compass.h"
 #include "jig_log.h"
 #include "jig_motor.h"
 #include "jig_ota.h"
 #include "jig_sensor.h"
+#include "jig_test.h"
 #include "jig_wifi.h"
 
 typedef struct { char *p; size_t n, cap; } out_t;
@@ -166,6 +168,18 @@ static void status_summary(out_t *o)
         jig_sensor_level() ? "BLOCKED(H)" : "open(L)",
         (unsigned long)jig_sensor_edges(),
         le ? "seen" : "never");
+    jig_compass_state_t c;
+    jig_compass_status(&c);
+    app(o, "  compass %s host=%s valid=%d src=%s hdg_mag=%s hdg_true=%s magcal=%s\r\n",
+        c.online ? "ONLINE" : "OFFLINE", c.host,
+        c.valid ? 1 : 0, c.src[0] ? c.src : "?",
+        c.has_mag ? "num" : "null", c.has_true ? "num" : "null",
+        c.magcal[0] ? c.magcal : "?");
+    jig_test_status_t ts;
+    jig_test_status_get(&ts);
+    app(o, "  test %s%s: %s\r\n",
+        ts.running ? "RUNNING" : (ts.done ? "DONE" : "idle"),
+        ts.aborted ? " (aborted)" : "", ts.msg);
     app(o, "  heap internal=%u  free=%u\r\n",
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -328,6 +342,8 @@ int jig_cmd_exec(const char *line, char *out, size_t cap)
             "  MOTOR RAW <hex>        send raw bytes, dump reply (e.g. 01 36 6B)\r\n"
             "  SENSOR | SENSOR CLEAR\r\n"
             "  WIFI STATUS | WIFI SSID=<ssid> PASS=<pass> | WIFI RECONNECT\r\n"
+            "  COMPASS [STATUS] | COMPASS HOST=<compass-ip>\r\n"
+            "  TEST MAG|GNSS|INTEG [STEP=30 DWELL=1.5 RPM=10] | TEST STATUS | TEST STOP\r\n"
             "  LOG | LOG CLEAR\r\n");
     } else if (word(s, "STAT") || word(s, "STATUS")) {
         status_summary(&o);
@@ -356,6 +372,79 @@ int jig_cmd_exec(const char *line, char *out, size_t cap)
         }
     } else if ((rest = word(s, "WIFI"))) {
         cmd_wifi(&o, rest);
+    } else if ((rest = word(s, "COMPASS"))) {
+        if (rest && *rest && word(rest, "HOST")) {
+            float dummy;
+            (void)dummy;
+            /* HOST=<ip> is a string, parse directly rather than kv_num */
+            const char *hp = strchr(rest, '=');
+            if (!hp) {
+                app(&o, "ERR usage: COMPASS HOST=<ip> | COMPASS STATUS\r\n");
+            } else {
+                char hbuf[40];
+                snprintf(hbuf, sizeof hbuf, "%s", hp + 1);
+                char *e = hbuf;
+                while (*e && !isspace((unsigned char)*e)) e++;
+                *e = '\0';
+                snprintf(g_jcfg.compass_host, sizeof g_jcfg.compass_host, "%s", hbuf);
+                jig_cfg_save();
+                jig_compass_set_host(g_jcfg.compass_host);
+                app(&o, "OK compass host=%s (stored)\r\n", g_jcfg.compass_host);
+            }
+        } else {
+            jig_compass_state_t c;
+            jig_compass_status(&c);
+            app(&o, "COMPASS %s host=%s valid=%d src=%s magcal=%s mag=%.2f true=%.2f cal=%.2f raw=%.2f\r\n",
+                c.online ? "ONLINE" : "OFFLINE", c.host, c.valid ? 1 : 0,
+                c.src[0] ? c.src : "?", c.magcal[0] ? c.magcal : "?",
+                (double)(c.has_mag ? c.hdg_mag : NAN),
+                (double)(c.has_true ? c.hdg_true : NAN),
+                (double)(c.has_cal ? c.magcalhd : NAN),
+                (double)(c.has_raw ? c.maghdg : NAN));
+            if (c.online) {
+                app(&o, "  last_ok=%lld ms ago ok=%lu err=%lu\r\n",
+                    (long long)((esp_timer_get_time() - c.ts_us) / 1000LL),
+                    (unsigned long)c.polls_ok, (unsigned long)c.polls_err);
+            }
+            if (c.last_err[0]) app(&o, "  last_err: %s\r\n", c.last_err);
+        }
+    } else if ((rest = word(s, "TEST"))) {
+        jig_test_status_t ts;
+        jig_test_status_get(&ts);
+        if (!rest || !*rest || word(rest, "STATUS")) {
+            app(&o, "TEST %s%s kind=%s idx=%d/%d rows=%d msg=%s\r\n",
+                ts.running ? "RUNNING" : (ts.done ? "DONE" : "IDLE"),
+                ts.aborted ? " (ABORTED)" : "", ts.kind, ts.idx + 1, ts.total,
+                ts.rows, ts.msg);
+            if (ts.have_mag_stats) {
+                app(&o, "  MAG RMS=%.2f deg max=%.2f deg\r\n",
+                    (double)ts.rms_mag, (double)ts.max_mag);
+            }
+            if (ts.have_true_stats) {
+                app(&o, "  TRUE RMS=%.2f deg max=%.2f deg\r\n",
+                    (double)ts.rms_true, (double)ts.max_true);
+            }
+        } else if (word(rest, "STOP") || word(rest, "ABORT")) {
+            jig_test_stop();
+            app(&o, "OK test stop requested\r\n");
+        } else {
+            const char *kind = NULL;
+            if (word(rest, "MAG")) kind = "MAG";
+            else if (word(rest, "GNSS")) kind = "GNSS";
+            else if (word(rest, "INTEG")) kind = "INTEG";
+            if (!kind) {
+                app(&o, "ERR TEST wants MAG|GNSS|INTEG [STEP= DWELL= RPM=] | STATUS | STOP\r\n");
+                return (int)o.n;
+            }
+            float step = 30.0f, dwell = 1.5f, rpm = (float)g_jcfg.move_rpm;
+            (void)kv_num(rest, "STEP", &step);
+            (void)kv_num(rest, "DWELL", &dwell);
+            (void)kv_num(rest, "RPM", &rpm);
+            char msg[192];
+            const esp_err_t e = jig_test_start(kind, step, dwell, rpm, msg, sizeof msg);
+            app(&o, "%s\r\n", msg);
+            (void)e;
+        }
     } else if ((rest = word(s, "LOG"))) {
         if (rest && word(rest, "CLEAR")) {
             jig_log_capture_clear();

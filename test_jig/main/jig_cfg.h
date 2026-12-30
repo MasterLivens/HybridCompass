@@ -16,6 +16,7 @@
 typedef struct {
     char     wifi_ssid[JIG_SSID_MAX];
     char     wifi_pass[JIG_PASS_MAX];
+    char     compass_host[40];   /* compass device IP/URL for status.json polling */
 
     /* ZDT X42S Emm firmware geometry / motion defaults. */
     uint32_t steps_per_rev;   /* microstep * motor full steps; default 16*200 = 3200 */
