@@ -1,0 +1,51 @@
+menu "ESP32-S3 Test Jig controller"
+
+    config JIG_MOTOR_UART_NUM
+        int "Motor UART port (esp32s3: 0/1/2)"
+        default 1
+        range 0 2
+        help
+            UART used for the ZDT closed-loop stepper TTL link (115200 8N1).
+
+    config JIG_MOTOR_TX_GPIO
+        int "Motor UART TX GPIO (controller -> motor RX)"
+        default 17
+
+    config JIG_MOTOR_RX_GPIO
+        int "Motor UART RX GPIO (motor TX -> controller)"
+        default 18
+
+    config JIG_MOTOR_BAUD
+        int "Motor UART baud rate"
+        default 115200
+
+    config JIG_SENSOR_GPIO
+        int "Home sensor ITR9606 DO GPIO (-1 = not fitted)"
+        default 16
+
+    config JIG_WIFI_SSID
+        string "Default station SSID (empty = AP only until configured over Web)"
+        default ""
+
+    config JIG_WIFI_PASS
+        string "Default station passphrase"
+        default ""
+
+    config JIG_AP_SSID
+        string "Fallback soft-AP SSID"
+        default "HCjig"
+
+    config JIG_AP_PASS
+        string "Fallback soft-AP passphrase (empty = open)"
+        default "jig12345"
+
+    config JIG_WEB_PORT
+        int "Web server port"
+        default 80
+
+    config JIG_LOG_RING_KB
+        int "In-RAM log mirror size, kB (Web Logs panel)"
+        default 16
+        range 4 64
+
+endmenu

@@ -1,0 +1,10 @@
+# Local overlay TEMPLATE — copy to sdkconfig.local.defaults (git-ignored) and
+# fill in the bench Wi-Fi credentials. Passwords stay out of git.
+#
+#   cp sdkconfig.local.defaults.example sdkconfig.local.defaults
+#   powershell.exe -ExecutionPolicy Bypass -File idf.ps1 -Action flash -Port COMx -Overlay local
+#
+# The overlay is additive: idf.ps1 passes "sdkconfig.defaults;sdkconfig.local.defaults".
+source "sdkconfig.defaults"
+CONFIG_JIG_WIFI_SSID="LivensOffice2"
+CONFIG_JIG_WIFI_PASS=""

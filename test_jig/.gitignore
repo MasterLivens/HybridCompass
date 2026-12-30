@@ -1,0 +1,15 @@
+# ESP-IDF build output and generated config
+build/
+build_*/
+sdkconfig
+sdkconfig.*
+!sdkconfig.*.defaults
+sdkconfig.old
+*.log
+
+# local Wi-Fi overlay holds the password; only the template is committed
+sdkconfig.local.defaults
+!sdkconfig.local.defaults.example
+
+managed_components/
+__pycache__/
