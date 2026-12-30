@@ -141,6 +141,8 @@ static void compass_task(void *arg)
             s_st.has_raw  = json_num(buf, "maghdg", &s_st.maghdg);
             s_st.has_roll = json_num(buf, "roll", &s_st.roll_deg);
             s_st.has_pitch= json_num(buf, "pitch", &s_st.pitch_deg);
+            s_st.has_rot  = json_num(buf, "rot", &s_st.rot_dps);
+            s_st.has_b    = json_num(buf, "B", &s_st.b_uT);
             json_str(buf, "src", s_st.src, sizeof s_st.src);
             json_str(buf, "magcal", s_st.magcal, sizeof s_st.magcal);
             s_st.last_err[0] = '\0';
@@ -157,7 +159,7 @@ static void compass_task(void *arg)
             }
         }
         xSemaphoreGive(s_mtx);
-        vTaskDelay(pdMS_TO_TICKS(200));
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 
@@ -173,6 +175,7 @@ void jig_compass_start(void)
     s_st.hdg_true = NAN;
     s_st.magcalhd = NAN;
     s_st.maghdg = NAN;
+    s_st.roll_deg = s_st.pitch_deg = s_st.rot_dps = s_st.b_uT = NAN;
     s_st.ts_us = 0;
     s_started = true;
     xTaskCreatePinnedToCore(compass_task, "compass", 6144, NULL, 4, NULL, 0);
@@ -195,6 +198,7 @@ void jig_compass_status(jig_compass_state_t *out)
     if (!s_mtx) {
         memset(out, 0, sizeof *out);
         out->hdg_mag = out->hdg_true = out->magcalhd = out->maghdg = NAN;
+        out->roll_deg = out->pitch_deg = out->rot_dps = out->b_uT = NAN;
         return;
     }
     xSemaphoreTake(s_mtx, portMAX_DELAY);

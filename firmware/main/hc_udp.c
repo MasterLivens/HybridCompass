@@ -250,6 +250,7 @@ static void tlm_task(void *arg)
     dst.sin_family = AF_INET;
 
     for (;;) {
+        const TickType_t loop_start = xTaskGetTickCount();
         if (s_reopen) {
             s_reopen = false;
             if (sock >= 0) {
@@ -407,7 +408,12 @@ static void tlm_task(void *arg)
             }
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1000 / (g_cfg.tlm_rate_hz ? g_cfg.tlm_rate_hz : 1)));
+        const uint32_t hz = g_cfg.tlm_rate_hz ? g_cfg.tlm_rate_hz : 1u;
+        const TickType_t period = pdMS_TO_TICKS(1000u / hz);
+        const TickType_t spent = xTaskGetTickCount() - loop_start;
+        if (period > 0 && spent < period) {
+            vTaskDelay(period - spent);
+        }
     }
 }
 

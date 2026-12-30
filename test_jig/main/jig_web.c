@@ -63,6 +63,7 @@ static const char PAGE[] =
     "<div class=row><button onclick=run('MAG')>RUN MAG SWEEP</button><button onclick=run('GNSS')>RUN GNSS SWEEP</button>"
     " <input id=step type=number value=30 style='width:4em'> deg <input id=dw type=number step=0.1 value=1.5 style='width:4em'> s"
     " settle <input id=settle type=number step=0.1 value=0.4 style='width:4em'> s"
+    " quiet <input id=quiet type=number step=0.1 value=0 style='width:4em'> s"
     " <button class=red onclick=c('TEST STOP')>STOP TEST</button> <a href='/test.csv'>test.csv</a></div>"
     "<pre id=tst></pre>"
     "<div class=card><h3>Wi-Fi</h3><div id=wifi class=dim></div>"
@@ -80,7 +81,7 @@ static const char PAGE[] =
     "function raw(){c('MOTOR RAW '+document.getElementById('rawb').value)}"
     "function wifi(){c('WIFI SSID='+document.getElementById('ssid').value+' PASS='+document.getElementById('pass').value)}"
     "function setcomp(){c('COMPASS HOST='+document.getElementById('cid').value)}"
-    "function run(k){c('TEST '+k+' STEP='+document.getElementById('step').value+' DWELL='+document.getElementById('dw').value+' SETTLE='+document.getElementById('settle').value+' RPM='+document.getElementById('rpm').value)}"
+    "function run(k){c('TEST '+k+' STEP='+document.getElementById('step').value+' DWELL='+document.getElementById('dw').value+' SETTLE='+document.getElementById('settle').value+' QUIET='+document.getElementById('quiet').value+' RPM='+document.getElementById('rpm').value)}"
     "var f=function(v,n){return (v==null||!isFinite(v))?'--':Number(v).toFixed(n)};"
     "var ss0=0,cid0=0;"
     "function tick(){fetch('/status.json').then(r=>r.json()).then(d=>{"
@@ -100,7 +101,8 @@ static const char PAGE[] =
     "document.getElementById('tst').textContent=(d.t_running?'RUNNING':(d.t_done?'DONE':'idle'))"
     "+' ['+d.t_kind+' '+d.t_idx+'/'+d.t_total+'] '+d.t_msg+' | rows '+d.t_rows"
     "+(d.t_rms_mag!=null?' | MAG RMS '+f(d.t_rms_mag,2)+' max '+f(d.t_max_mag,2):'')"
-    "+(d.t_rms_true!=null?' | TRUE RMS '+f(d.t_rms_true,2)+' max '+f(d.t_max_true,2):'');"
+    "+(d.t_rms_true!=null?' | TRUE RMS '+f(d.t_rms_true,2)+' max '+f(d.t_max_true,2):'')"
+    "+(d.t_rms_magcal!=null?' | MAGCAL RMS '+f(d.t_rms_magcal,2)+' max '+f(d.t_max_magcal,2):'');"
     "}).catch(e=>{document.getElementById('meta').textContent='no data: '+e})}"
     "var lseq=0;function logt(){fetch('/log?since='+lseq).then(r=>r.text()).then(t=>{var k=t.indexOf('\\n');"
     "var hd=t.slice(0,k).split(' ');lseq=Number(hd[0].slice(1));var b=t.slice(k+1);"
@@ -212,6 +214,8 @@ static size_t build_json(char *buf, size_t cap)
         jb_num(&b, "t_max_mag", ts.have_mag_stats ? ts.max_mag : NAN, 2);
         jb_num(&b, "t_rms_true", ts.have_true_stats ? ts.rms_true : NAN, 2);
         jb_num(&b, "t_max_true", ts.have_true_stats ? ts.max_true : NAN, 2);
+        jb_num(&b, "t_rms_magcal", ts.have_magcal_stats ? ts.rms_magcal : NAN, 2);
+        jb_num(&b, "t_max_magcal", ts.have_magcal_stats ? ts.max_magcal : NAN, 2);
     }
     jb(&b, ",\"s_lvl\":%d,\"s_edges\":%lu,\"s_age\":%d",
        jig_sensor_level() ? 1 : 0, (unsigned long)jig_sensor_edges(), sage);

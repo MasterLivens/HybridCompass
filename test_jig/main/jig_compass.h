@@ -20,8 +20,8 @@ typedef struct {
     float   hdg_mag, hdg_true, magcalhd, maghdg;
     char    src[16];
     char    magcal[16];
-    float   roll_deg, pitch_deg;
-    bool    has_roll, has_pitch;
+    float   roll_deg, pitch_deg, rot_dps, b_uT;
+    bool    has_roll, has_pitch, has_rot, has_b;
     int64_t ts_us;              /* local time of the last successful poll     */
     uint32_t polls_ok, polls_err;
     char    last_err[64];

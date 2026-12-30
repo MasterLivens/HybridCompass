@@ -165,10 +165,15 @@ test_jig/
   固件默认 `gear_ratio=6.0`；`MOTOR MOVE/JOG` 的角度参数均为**转台输出角**。
 - 控制器通过 Wi-Fi 轮询罗经 `http://<compass-ip>/status.json`（5 Hz），
   读取 `hdg_mag`（磁航向）和 `hdg_true`（真航向）；`COMPASS HOST=<ip>` 可改。
-- 测试命令：`TEST MAG STEP=30 DWELL=1.5 SETTLE=4 RPM=20`（转台按步进旋转，每点停稳后
-  采样 1.5 s，最终自动回到起点；结果在 `/test.csv`，网页 Compass/auto test 卡
-  显示进度与 RMS/max）。`TEST GNSS ...` 用于以后室外单独测卫星航向；
-  `TEST INTEG ...` 用于最终整合测试（当前使用 `hdg_true`）。
+- 测试命令（推荐）：`TEST MAG STEP=30 DWELL=2 SETTLE=0.5 QUIET=0.8 RPM=10`
+  （`QUIET` = 到位后等待 IMU 稳定的连续秒数，0=关闭；`SETTLE` 仍兼容）。
+  转台按步进旋转，每点稳定后采样，最终自动回到起点；结果在 `/test.csv`，网页
+  Compass/auto test 卡显示进度与 RMS/max。`TEST GNSS ...` 用于以后室外单独测
+  卫星航向；`TEST INTEG ...` 用于最终整合测试。
+- `test.csv` 列：旧列在前（`idx..kind` 保持兼容），后追加
+  `magcal_avg_deg,magcal_delta_deg,magcal_err_deg,n_magcal,magraw_avg_deg,raw_err_deg,
+  rot_avg_dps,rot_std_dps,roll_avg_deg,roll_std_deg,pitch_avg_deg,pitch_std_deg,
+  b_avg_uT,b_std_uT,quiet_ms`。
 - 每个点至少采集 3 个有效罗经样本，丢包时自动延长采样窗口（防止单点样本
   过少把误差算偏）。
 - 测试用例：`MAG`（室内，当前 `src=MAG`）、`GNSS`（需室外 RTK，`hdg_true`），

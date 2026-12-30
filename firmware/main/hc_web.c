@@ -228,6 +228,9 @@ static size_t build_json(char *buf, size_t cap)
        (n.src == HC_SRC_EKF ? "EKF-hold" : "none")));
     jb(&b, ",\"valid\":%s,\"fix\":%s", n.valid ? "true" : "false",
        d.fix ? "true" : "false");
+    jb_num(&b, "roll", n.roll_deg, 2);
+    jb_num(&b, "pitch", n.pitch_deg, 2);
+    jb_num(&b, "rot", n.rot_rads * HC_RAD2DEG, 2);
     jb_num(&b, "hdg_true", n.heading_true_deg, 2);
     jb_num(&b, "hdg_mag", n.heading_mag_deg, 2);
     /* The two needles: GNSS raw solved angle (float or fixed, published or not -

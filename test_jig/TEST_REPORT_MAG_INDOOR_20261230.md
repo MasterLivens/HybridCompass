@@ -262,3 +262,98 @@ idx,target_deg,motor_pos_deg,motor_delta_deg,mag_avg_deg,mag_delta_deg,mag_err_d
 3. **罗经**：在治具上重新做磁校准（`CAL START/STOP` + `CAL REC ON` 存档）后再测；
    同时在 CSV 增加 `magcalhd`（直读校准磁航向）列，以区分磁校准误差 vs EKF/陀螺误差。
 4. 建议下一轮验证顺序：机械紧固/静音等待 → 磁校准 → `TEST MAG SETTLE=4` 复测。
+
+
+---
+
+## 7. 按 TEST_PROGRAM_IMPROVEMENTS.md 改进后的复测（2026-12-30 追加）
+
+### 7.1 实现的改进
+
+**测试治具 `test_jig/`**
+- `jig_test.c` CSV 末尾追加列（旧列顺序/含义不变）：
+  `magcal_avg_deg,magcal_delta_deg,magcal_err_deg,n_magcal,magraw_avg_deg,raw_err_deg,
+  rot_avg_dps,rot_std_dps,roll_avg_deg,roll_std_deg,pitch_avg_deg,pitch_std_deg,
+  b_avg_uT,b_std_uT,quiet_ms`
+- `magcalhd`（直读校准磁航向）不再用 `valid` 门控，独立做圆周平均并计算相对参考角误差；
+  `DONE` 消息、`status.json`、`TEST STATUS` 同时给出 `MAG` 与 `MAGCAL` 的 RMS/max
+- 新增 `QUIET=<秒>`：到位 + `SETTLE` 后，按优先级等待 IMU 安静：
+  有 `rot/roll/pitch` 时要求连续 `QUIET` 秒 `|rot|<0.5°/s` 且相邻
+  `roll/pitch` 变化 <0.05°；无这些字段时退回 `magcalhd` 稳定判据；最长等 15 s，
+  超时也继续并在 `quiet_ms` 记录实际等待时间
+- `jig_compass.c` 轮询周期 200→100 ms，并解析 `rot`、`B` 字段
+- `host_test/imu_vibe_check.py`：后台轮询治具 `/status.json`，CSV 追加
+  `jig_pos_deg,jig_reached,jig_en`；按 `t_cmd`/`t_reached` 自动分段
+  `pre/move/post`；分 phase 统计 + gyro 峰值/积分 + 停后衰减时间 + 回程确认
+  （`--no-return` 可选）；实测采样率 11–12 Hz（HTTP/UDP 接收侧）
+
+**罗经配套 `firmware/`（P1）**
+- `/status.json` 增加 `roll,pitch,rot`（`hc_web.c`）
+- `hc_udp.c` telemetry 循环改为按 `loop_start` 扣减耗时（不再固定 `vTaskDelay`）；
+  实测罗经 `TLM STATUS` 的 `sent` 计数 5 s 增加 **100（=20 Hz）**；PC 实际收到
+  ~12 Hz 是接收侧/网络丢包，不是发送端周期问题。
+
+> 备注：第一次跑 `QUIET` 时每个点都等满 15 s 超时——因为原判据还要求相邻
+> `magcalhd` 变化 <0.1°，而实测 `magcalhd` 静止时逐次采样有 0.1–2° 的尖峰噪声。
+> 按文档“优先级 1”在有 `rot/roll/pitch` 时不再把 magcalhd 作为逐样本判据后，
+> 复测每个点 `quiet_ms` 为 1.35–8.30 s，不再超时。
+
+### 7.2 复测命令与结果
+
+```bash
+curl -s "http://192.168.6.164/cmd?c=TEST%20MAG%20STEP=30%20DWELL=2%20SETTLE=0.5%20QUIET=0.8%20RPM=10"
+# DONE MAG: 12 pts, MAG RMS=5.75 deg, max=11.42 deg | MAGCAL RMS=5.41 max=10.44
+```
+
+原始 CSV：`test_jig/test_data/mag_sweep_quiet_20261230.csv`
+
+| idx | target | motor | mag_err(hdg_mag) | magcal_err(直读) | n_magcal | quiet_ms | roll_std | rot_std |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0° | −0.006° | 0.00 | 0.00 | 5 | 1350 | 0.000 | 0.010 |
+| 1 | 30° | 29.994° | −5.320 | −6.443 | 7 | 5101 | 0.003 | 0.082 |
+| 2 | 60° | 59.994° | −9.933 | −10.443 | 8 | 4100 | 0.005 | 0.105 |
+| 3 | 90° | 89.995° | −11.417 | −10.354 | 7 | 5403 | 0.000 | 0.174 |
+| 4 | 120° | 119.994° | −7.448 | −6.644 | 9 | 8303 | 0.000 | 0.262 |
+| 5 | 150° | 149.994° | −4.064 | −2.745 | 9 | 6349 | 0.000 | 0.140 |
+| 6 | 180° | 179.994° | −1.501 | −0.811 | 3 | 7602 | 0.005 | 0.042 |
+| 7 | 210° | 209.990° | −3.199 | −1.643 | 8 | 4950 | 0.573(!) | 0.102 |
+| 8 | 240° | 239.994° | −2.076 | −0.335 | 8 | 5149 | 0.009 | 0.032 |
+| 9 | 270° | 269.995° | +2.197 | +2.258 | 7 | 6050 | 0.000 | 0.017 |
+| 10 | 300° | 299.994° | +4.222 | +4.263 | 7 | 4101 | 0.005 | 0.060 |
+| 11 | 330° | 329.994° | +5.281 | +3.901 | 6 | 5849 | 0.000 | 0.023 |
+
+关键结论：
+
+1. **`magcal_err` 与 `mag_err` 几乎逐点一致**（差值约 0–2°，RMS 5.41° vs 5.75°，
+   max 10.44° vs 11.42°）。这说明当前约 5° RMS 的误差主要来自**磁航向本身
+   （磁力计校准残差/随角度变化的磁场干扰）**，而不是 EKF/陀螺动态滞后。
+2. 之前 `settle=0.35` 的 8.78°→`SETTLE=4` 的 6.40°→本轮 `QUIET` 的 5.75°，
+   机械晃动影响在逐步收敛；但 `QUIET` 后仍有 5.4° 直读磁误差，需重点查校准/环境。
+3. 测点 7（210°）`roll_std=0.573°` 明显异常（其它点 ≤0.009°），可能该点采样窗口
+   期间仍有扰动或一次机构扰动；`quiet_ms` 为 4.95 s（未超时）。后续可在测试记录里
+   标记 roll_std 超阈值告警。
+4. 转台台面随角度存在倾斜变化：`roll_avg` 从 −1.20° 到 +0.60°，`pitch_avg` 从
+   −1.23° 到 +0.84°（约 1–2° 变化）；这可能是转台轴/安装不垂直或柔性晃动，
+   也可能叠加磁干扰，建议机械检查水平度/刚度。
+
+### 7.3 IMU 脚本改进后的复测（新数据）
+
+原始文件：`test_data/imu_static_20261230_p0.csv`、`imu_move_20261230_p0.csv`
+
+- 静止 8 s（100 样本，12.5 Hz）：roll σ0.0014°/p2p0.006°，pitch σ0.0023°/p2p0.008°，
+  gyro z σ0.0185°/s，`acc_norm` σ0.0070/p2p0.039 m/s²，`|B|` 42.78±0.071 µT。
+- 30° 点动（RPM=20，自动分段 pre 23 / move 24 / post 93 样本）：
+  - move 期间 `gz` 峰值（去静态偏置）**31.17°/s**，积分角度 **−31.18°**（与指令 30° 接近）；
+  - 停后 `|gz−bias|` 降到 <1°/s 需 **4.00 s**；post 积分残余偏航 **1.65°**；
+  - post 0–3 s `gz` σ6.69°/s，post >3 s σ0.60°/s；automatic phase labels 与 jig
+    `m_reached`/`m_pos` 记录一致。
+
+### 7.4 下一步（更新）
+
+1. **磁校准/环境为主**：在治具上重新做完整磁校准（优先用 `CAL REC ON` 存档 +
+   `mag_fit.py` 完整椭球拟合/若支持交叉轴软铁则升级算法），并做“电机通电 vs 断电”
+   同角度对照，判断误差是否来自电机/金属随角度磁场。
+2. **机械**：检查转台水平/轴垂直/刚度；`quiet_ms` 仍 1.3–8.3 s、roll/pitch 随角度
+   变化 1–2°，建议机械修正并降低加速度。
+3. **测试程序**：后续可加 roll_std/rot_std 超阈值告警和返回起点误差行；
+   `magcalhd` 已记录，下一轮可直接比较。

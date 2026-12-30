@@ -343,7 +343,7 @@ int jig_cmd_exec(const char *line, char *out, size_t cap)
             "  SENSOR | SENSOR CLEAR\r\n"
             "  WIFI STATUS | WIFI SSID=<ssid> PASS=<pass> | WIFI RECONNECT\r\n"
             "  COMPASS [STATUS] | COMPASS HOST=<compass-ip>\r\n"
-            "  TEST MAG|GNSS|INTEG [STEP=30 DWELL=1.5 SETTLE=0.35 RPM=10] | TEST STATUS | TEST STOP\r\n"
+            "  TEST MAG|GNSS|INTEG [STEP=30 DWELL=2 SETTLE=0.5 QUIET=0.8 RPM=10] | TEST STATUS | TEST STOP\r\n"
             "  LOG | LOG CLEAR\r\n");
     } else if (word(s, "STAT") || word(s, "STATUS")) {
         status_summary(&o);
@@ -424,6 +424,10 @@ int jig_cmd_exec(const char *line, char *out, size_t cap)
                 app(&o, "  TRUE RMS=%.2f deg max=%.2f deg\r\n",
                     (double)ts.rms_true, (double)ts.max_true);
             }
+            if (ts.have_magcal_stats) {
+                app(&o, "  MAGCAL RMS=%.2f deg max=%.2f deg\r\n",
+                    (double)ts.rms_magcal, (double)ts.max_magcal);
+            }
         } else if (word(rest, "STOP") || word(rest, "ABORT")) {
             jig_test_stop();
             app(&o, "OK test stop requested\r\n");
@@ -436,13 +440,14 @@ int jig_cmd_exec(const char *line, char *out, size_t cap)
                 app(&o, "ERR TEST wants MAG|GNSS|INTEG [STEP= DWELL= RPM=] | STATUS | STOP\r\n");
                 return (int)o.n;
             }
-            float step = 30.0f, dwell = 1.5f, rpm = (float)g_jcfg.move_rpm, settle = 0.35f;
+            float step = 30.0f, dwell = 1.5f, rpm = (float)g_jcfg.move_rpm, settle = 0.35f, quiet = 0.0f;
             (void)kv_num(rest, "STEP", &step);
             (void)kv_num(rest, "DWELL", &dwell);
             (void)kv_num(rest, "RPM", &rpm);
             (void)kv_num(rest, "SETTLE", &settle);
+            (void)kv_num(rest, "QUIET", &quiet);
             char msg[192];
-            const esp_err_t e = jig_test_start(kind, step, dwell, rpm, settle, msg, sizeof msg);
+            const esp_err_t e = jig_test_start(kind, step, dwell, rpm, settle, quiet, msg, sizeof msg);
             app(&o, "%s\r\n", msg);
             (void)e;
         }
