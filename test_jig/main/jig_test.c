@@ -24,6 +24,10 @@
 
 static const char *TAG = "test";
 
+/* The IMU gyro Z residual bias is ~0.45..0.65 deg/s on the bench; a 0.5 deg/s
+ * threshold made every QUIET wait hit the 15 s timeout (report 2026-12-31 §7.3). */
+#define QUIET_ROT_LIMIT_DPS  1.0f
+
 typedef struct {
     int   idx;
     float target_deg;
@@ -38,6 +42,7 @@ typedef struct {
     float roll_avg, roll_std;
     float pitch_avg, pitch_std;
     float b_avg, b_std;
+    float gnss_qual, gnss_bl, gnss_acc;
     uint32_t quiet_ms;
     bool  valid;
 } test_row_t;
@@ -166,7 +171,7 @@ static void wait_stable(float settle_s, float quiet_s, uint32_t *out_ms)
             if (use_rot) {
                 if (!c.has_rot || !c.has_roll || !c.has_pitch) {
                     ok = false;
-                } else if (fabsf(c.rot_dps) >= 0.5f) {
+                } else if (fabsf(c.rot_dps) >= QUIET_ROT_LIMIT_DPS) {
                     ok = false;
                 }
                 if (ok && prev_ok) {
@@ -276,6 +281,7 @@ typedef struct {
     int   n_mag, n_true, n_magcal, n_magraw;
     float rot_avg, rot_std, roll_avg, roll_std, pitch_avg, pitch_std;
     float b_avg, b_std;
+    float gnss_qual, gnss_bl, gnss_acc;
 } sample_t;
 
 static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
@@ -284,8 +290,10 @@ static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
     out->mag_avg = out->true_avg = out->magcal_avg = out->magraw_avg = NAN;
     out->rot_avg = out->rot_std = out->roll_avg = out->roll_std = NAN;
     out->pitch_avg = out->pitch_std = out->b_avg = out->b_std = NAN;
+    out->gnss_qual = out->gnss_bl = out->gnss_acc = NAN;
     circ_t cmag = {0}, ctrue = {0}, ccal = {0}, craw = {0};
     lin_t lrot = {0}, lroll = {0}, lpitch = {0}, lb = {0};
+    lin_t lqual = {0}, lbl = {0}, lacc = {0};
     int64_t last_ts = 0;
     bool saw_cal = false;
     const int64_t start = esp_timer_get_time();
@@ -304,8 +312,18 @@ static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
         if (c.online && c.ts_us && c.ts_us != last_ts) {
             last_ts = c.ts_us;
             if (c.valid) {
-                if (c.has_mag && isfinite(c.hdg_mag)) circ_add(&cmag, c.hdg_mag);
-                if (c.has_true && isfinite(c.hdg_true)) circ_add(&ctrue, c.hdg_true);
+                /* hdg_mag is GNSS-derived while src=GNSS; only sample it as a
+                 * magnetic measurement when MAG is actually the source. */
+                if (strcasecmp(c.src, "MAG") == 0 &&
+                    c.has_mag && isfinite(c.hdg_mag)) {
+                    circ_add(&cmag, c.hdg_mag);
+                }
+                /* GNSS heading only counts when actually fixed (TAR quality=4),
+                 * never an EKF hold or magnetic fallback labelled GNSS. */
+                if (strcasecmp(c.src, "GNSS") == 0 && c.fix &&
+                    c.has_true && isfinite(c.hdg_true)) {
+                    circ_add(&ctrue, c.hdg_true);
+                }
             }
             if (c.has_cal && isfinite(c.magcalhd)) {
                 saw_cal = true;
@@ -316,6 +334,9 @@ static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
             if (c.has_roll && isfinite(c.roll_deg)) lin_add(&lroll, c.roll_deg);
             if (c.has_pitch && isfinite(c.pitch_deg)) lin_add(&lpitch, c.pitch_deg);
             if (c.has_b && isfinite(c.b_uT)) lin_add(&lb, c.b_uT);
+            if (c.has_qual) lin_add(&lqual, (float)c.qual);
+            if (c.has_bl && isfinite(c.bl_m)) lin_add(&lbl, c.bl_m);
+            if (c.has_acc && isfinite(c.acc_deg)) lin_add(&lacc, c.acc_deg);
         }
         vTaskDelay(pdMS_TO_TICKS(60));
     }
@@ -331,6 +352,9 @@ static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
     out->roll_avg = lin_mean(&lroll); out->roll_std = lin_std(&lroll);
     out->pitch_avg = lin_mean(&lpitch); out->pitch_std = lin_std(&lpitch);
     out->b_avg = lin_mean(&lb); out->b_std = lin_std(&lb);
+    out->gnss_qual = lin_mean(&lqual);
+    out->gnss_bl = lin_mean(&lbl);
+    out->gnss_acc = lin_mean(&lacc);
 }
 
 static void fmt_f(char *dst, size_t cap, float v)
@@ -396,6 +420,9 @@ static void run_test(const char *kind, float step, float dwell_s, float rpm,
         row.roll_avg = smp.roll_avg; row.roll_std = smp.roll_std;
         row.pitch_avg = smp.pitch_avg; row.pitch_std = smp.pitch_std;
         row.b_avg = smp.b_avg; row.b_std = smp.b_std;
+        row.gnss_qual = smp.gnss_qual;
+        row.gnss_bl = smp.gnss_bl;
+        row.gnss_acc = smp.gnss_acc;
         row.quiet_ms = qms;
 
         if (i == 0) {
@@ -589,15 +616,23 @@ esp_err_t jig_test_start(const char *kind, float step_deg, float dwell_s,
         if (msg) snprintf(msg, cap, "ERR compass link offline (%s)", c.last_err);
         return ESP_ERR_INVALID_STATE;
     }
-    if (strcasecmp(kind, "MAG") == 0 && !c.has_mag) {
-        if (msg) snprintf(msg, cap, "ERR compass hdg_mag is null (valid=%d src=%s)",
-                          c.valid, c.src);
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (strcasecmp(kind, "MAG") != 0 && !c.has_true) {
-        if (msg) snprintf(msg, cap, "ERR compass hdg_true is null (valid=%d src=%s)",
-                          c.valid, c.src);
-        return ESP_ERR_INVALID_STATE;
+    if (strcasecmp(kind, "MAG") == 0) {
+        if (!c.valid || !c.has_mag || strcasecmp(c.src, "MAG") != 0) {
+            if (msg) snprintf(msg, cap,
+                              "ERR TEST MAG requires src=MAG (valid=%d src=%s; "
+                              "wait until GNSS fixed is off or use TEST GNSS/INTEG)",
+                              c.valid, c.src);
+            return ESP_ERR_INVALID_STATE;
+        }
+    } else {
+        if (!c.valid || !c.has_true || strcasecmp(c.src, "GNSS") != 0 || !c.fix) {
+            if (msg) snprintf(msg, cap,
+                              "ERR compass GNSS heading not fixed (valid=%d src=%s "
+                              "fix=%d qual=%d) - wait for $PQTMTAR qual=4",
+                              c.valid, c.src, c.fix ? 1 : 0,
+                              c.has_qual ? c.qual : -1);
+            return ESP_ERR_INVALID_STATE;
+        }
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -675,7 +710,8 @@ size_t jig_test_csv(char *buf, size_t cap)
         "magcal_avg_deg,magcal_delta_deg,magcal_err_deg,n_magcal,"
         "magraw_avg_deg,raw_err_deg,"
         "rot_avg_dps,rot_std_dps,roll_avg_deg,roll_std_deg,"
-        "pitch_avg_deg,pitch_std_deg,b_avg_uT,b_std_uT,quiet_ms\n";
+        "pitch_avg_deg,pitch_std_deg,b_avg_uT,b_std_uT,quiet_ms,"
+        "gnss_qual,gnss_bl_m,gnss_acc_deg\n";
     const size_t hl = strlen(hdr);
     if (hl + 1 >= cap) return 0;
     memcpy(buf, hdr, hl);
@@ -691,6 +727,7 @@ size_t jig_test_csv(char *buf, size_t cap)
         char ma[24], md[24], me[24], ta[24], td[24], te[24];
         char ca[24], cd[24], ce[24], ra[24], re[24];
         char rta[24], rts[24], rla[24], rls[24], pia[24], pis[24], ba[24], bs[24];
+        char gq[24], gbl[24], gacc[24];
         fmt_f(ma, sizeof ma, r->mag_avg);
         fmt_f(md, sizeof md, r->mag_delta);
         fmt_f(me, sizeof me, r->mag_err);
@@ -706,17 +743,22 @@ size_t jig_test_csv(char *buf, size_t cap)
         fmt_f(rla, sizeof rla, r->roll_avg); fmt_f(rls, sizeof rls, r->roll_std);
         fmt_f(pia, sizeof pia, r->pitch_avg); fmt_f(pis, sizeof pis, r->pitch_std);
         fmt_f(ba, sizeof ba, r->b_avg); fmt_f(bs, sizeof bs, r->b_std);
-        char line[640];
+        fmt_f(gq, sizeof gq, r->gnss_qual);
+        fmt_f(gbl, sizeof gbl, r->gnss_bl);
+        fmt_f(gacc, sizeof gacc, r->gnss_acc);
+        char line[704];
         const int w = snprintf(line, sizeof line,
                                "%d,%.2f,%.3f,%.3f,%s,%s,%s,%s,%s,%s,%d,%d,%d,%s,"
-                               "%s,%s,%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%lu\n",
+                               "%s,%s,%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%lu,"
+                               "%s,%s,%s\n",
                                r->idx, (double)r->target_deg, (double)r->motor_pos,
                                (double)r->motor_delta,
                                ma, md, me, ta, td, te,
                                r->n_mag, r->n_true, r->valid ? 1 : 0, s_st.kind,
                                ca, cd, ce, r->n_magcal,
                                ra, re, rta, rts, rla, rls, pia, pis, ba, bs,
-                               (unsigned long)r->quiet_ms);
+                               (unsigned long)r->quiet_ms,
+                               gq, gbl, gacc);
         if (w > 0 && o + (size_t)w < cap) {
             memcpy(buf + o, line, (size_t)w);
             o += (size_t)w;

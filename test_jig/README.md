@@ -175,6 +175,9 @@ test_jig/
   `magcal_avg_deg,magcal_delta_deg,magcal_err_deg,n_magcal,magraw_avg_deg,raw_err_deg,
   rot_avg_dps,rot_std_dps,roll_avg_deg,roll_std_deg,pitch_avg_deg,pitch_std_deg,
   b_avg_uT,b_std_uT,quiet_ms`。
+  追加 GNSS 元数据列（末尾）：`gnss_qual,gnss_bl_m,gnss_acc_deg`。
+  `TEST GNSS`/`INTEG` 只接受 `src=GNSS && fix=true`（`$PQTMTAR qual=4`）；
+  `QUIET` 的 `|rot|` 门限已放宽到 1.0°/s（当前陀螺残余偏置约 0.45~0.65°/s）。
 - 每个点至少采集 3 个有效罗经样本，丢包时自动延长采样窗口（防止单点样本
   过少把误差算偏）。
 - 测试用例：`MAG`（室内，当前 `src=MAG`）、`GNSS`（需室外 RTK，`hdg_true`），

@@ -16,6 +16,13 @@ typedef struct {
     bool    online;
     char    host[40];
     bool    valid;
+    bool    fix;                /* LC29H fixed heading (TAR quality == 4) */
+    bool    has_fix;
+    int     qual;               /* LC29H TAR quality (4 = Fixed, 5 = Float) */
+    bool    has_qual;
+    float   bl_m;               /* measured baseline length from TAR */
+    float   acc_deg;            /* heading accuracy estimate from TAR */
+    bool    has_bl, has_acc;
     bool    has_mag, has_true, has_cal, has_raw;
     float   hdg_mag, hdg_true, magcalhd, maghdg;
     char    src[16];

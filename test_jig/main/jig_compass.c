@@ -135,6 +135,22 @@ static void compass_task(void *arg)
             s_st.online = true;
             s_st.ts_us = now;
             s_st.valid = json_bool(buf, "valid");
+            s_st.fix = json_bool(buf, "fix");
+            s_st.has_fix = true;
+            {
+                float q = 0.0f;
+                if (json_num(buf, "qual", &q)) {
+                    s_st.qual = (int)(q + 0.5f);
+                    s_st.has_qual = true;
+                } else {
+                    s_st.has_qual = false;
+                }
+                float v = 0.0f;
+                s_st.has_bl = json_num(buf, "bl", &v);
+                if (s_st.has_bl) s_st.bl_m = v;
+                s_st.has_acc = json_num(buf, "acc", &v);
+                if (s_st.has_acc) s_st.acc_deg = v;
+            }
             s_st.has_mag  = json_num(buf, "hdg_mag", &s_st.hdg_mag);
             s_st.has_true = json_num(buf, "hdg_true", &s_st.hdg_true);
             s_st.has_cal  = json_num(buf, "magcalhd", &s_st.magcalhd);
