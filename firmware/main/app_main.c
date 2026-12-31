@@ -532,9 +532,9 @@ static void print_status(void)
     /* What the magnetometer itself thinks, independent of whether the safety
      * gates accept it. Uncalibrated or disturbed readings are printed anyway -
      * labelled, never published. */
-    ESP_LOGI(TAG, "MAGHDG: raw tilt-compensated heading %6.2f deg (%s) - "
+    ESP_LOGI(TAG, "MAGHDG: raw %6.2f deg | calibrated %6.2f deg (%s) - "
                   "diagnostic only, output path decides separately",
-             (double)d.mag_heading_raw_deg,
+             (double)d.mag_heading_raw_deg, (double)d.mag_heading_cal_deg,
              d.mag_calibrated ? "calibrated" : "NOT CALIBRATED");
     /* Bench alignment aid: carrier-phase heading and compass heading on one line,
      * in the same (true) frame, with their difference. Rotate the 9-axis module
@@ -544,16 +544,19 @@ static void print_status(void)
     {
         const bool have_fix = isfinite(d.accepted_fix_deg);
         const float g_hdg = have_fix ? d.accepted_fix_deg : d.best_heading_deg;
-        if (isfinite(g_hdg) && isfinite(d.mag_heading_raw_deg)) {
-            const float mag_true = hc_wrap360f(d.mag_heading_raw_deg + g_cfg.declination_deg);
+        const bool use_cal = isfinite(d.mag_heading_cal_deg);
+        const float mag_mag = use_cal ? d.mag_heading_cal_deg : d.mag_heading_raw_deg;
+        if (isfinite(g_hdg) && isfinite(mag_mag)) {
+            const float mag_true = hc_wrap360f(mag_mag + g_cfg.declination_deg);
             const float diff = hc_wrap180f(g_hdg - mag_true);
             ESP_LOGI(TAG, "ALIGN: GNSS baseline %7.2f deg true (%s, %d ms old)"
-                          " | compass %7.2f deg mag = %7.2f deg true (dec %+.1f, %d ms old)"
+                          " | compass %7.2f deg mag = %7.2f deg true (dec %+.1f, %d ms old, %s)"
                           " | GNSS - compass = %+.1f deg%s",
                      (double)g_hdg, have_fix ? "accepted fix" : "best candidate",
                      d.gnss_age_ms,
-                     (double)d.mag_heading_raw_deg, (double)mag_true,
-                     (double)g_cfg.declination_deg, d.mag_age_ms, (double)diff,
+                     (double)mag_mag, (double)mag_true,
+                     (double)g_cfg.declination_deg, d.mag_age_ms,
+                     use_cal ? "calibrated" : "raw", (double)diff,
                      (have_fix && fabsf(diff) < 10.0f) ? "  <- close enough to align by" : "");
             if (fabsf(diff) > 2.0f && have_fix) {
                 ESP_LOGW(TAG, "ALIGN: the compass X axis sits %+.1f deg off the reference direction:"
@@ -563,7 +566,7 @@ static void print_status(void)
         } else {
             ESP_LOGI(TAG, "ALIGN: waiting for both headings (GNSS %s, compass %s)",
                      isfinite(g_hdg) ? "ok" : "no usable carrier-phase heading yet",
-                     isfinite(d.mag_heading_raw_deg) ? "ok" : "no magnetometer data");
+                     isfinite(mag_mag) ? "ok" : "no magnetometer data");
         }
     }
     const uint32_t w_imu = (uint32_t)(s_task_imu  ? uxTaskGetStackHighWaterMark(s_task_imu)  : 0);
