@@ -1,206 +1,234 @@
-# 楼顶开阔地 GNSS 航向联合测试任务 — 2026-12-31
+# 楼顶开阔地 GNSS 航向联合调试任务 — 2026-12-31
 
-> 给新会话的独立任务文件：带设备到楼顶/开阔地，等 LC29H(EA) Moving Base 进入
-> RTK Fixed，用 `$PQTMTAR` 真北航向与罗经/转台联合测试。
-> 历史状态见 `test_jig/TEST_REPORT_HANDOFF_20261230.md` 第 7 节；
-> 当前固件/治具提交：罗经 `38b75d0`（IMU 自恢复），治具 `5f01ce8`
-> （QUIET 阈值 1.0°/s、GNSS 固定门控、CSV 加 `gnss_qual/gnss_bl_m/gnss_acc_deg`）。
-> 两个设备都已通过网页 OTA 上机。
-
----
-
-## 1. 目标
-
-1. 确认 LC29H(EA) Moving Base 在室外能稳定进入 **RTK Fixed 航向**
-   （`$PQTMTAR qual=4`、`bl` 与真实基线一致、`acc` 可用、`src=GNSS`、`fix=true`）。
-2. 用转台角度作为机械基准，记录 **GNSS 真航向**、**直读校准磁航向 `magcalhd`**
-   与 **发布真航向** 的对比数据。
-3. 采集 360° 数据，量化：
-   - GNSS 航向 vs 转台角误差（`true_err`，RMS/max）；
-   - 磁罗经校准残差（`magcal_err`，RMS/max）与随角度变化规律；
-   - 两者之间的常值偏置（`MYAW`/安装方向）及一次/二次谐波残差，供后续
-     GNSS 辅助校准/纠偏评估。
-4. 复核 IMU 自恢复、`MOTOR HOME` 归零与绝对航向语义，并写明是否仍存在 180°
-   安装方向问题（不靠猜，记录证据）。
+> **这是调试任务，不是单纯验收测试。**
+> 新会话需要带设备到楼顶/开阔地，边测边调、定位根因、必要时修改固件/治具/脚本并
+> OTA，最终把 GNSS Moving Base 航向、磁罗经和 IMU/EKF 的联调问题收敛掉。
+> 参考：`test_jig/TEST_REPORT_HANDOFF_20261230.md`（含 §7 归零后复测）、
+> `test_jig/TEST_REPORT_MAG_INDOOR_20261230.md`、`test_jig/TASK_ROOFTOP_GNSS_20261231.md`。
+> 当前基线：罗经 `firmware` commit `38b75d0`（IMU 自恢复），治具 `5f01ce8`
+> （QUIET 1.0°/s、GNSS fix 门控、CSV 加 `gnss_qual/gnss_bl_m/gnss_acc_deg`）。
 
 ---
 
-## 2. 出发前 / 到楼顶后的硬性检查
+## 1. 调试目标（不是只看 PASS/FAIL）
 
-### 2.1 软件与网络
+1. **让 LC29H(EA) Moving Base 在室外稳定输出 RTK Fixed 真航向**
+   - 目标：`$PQTMTAR qual=4` 持续、`src=GNSS`、`fix=true`、`bl` 与真实基线一致、
+     `acc` 合理、`nsat`/PPS 正常；调不通就查串口数据、天线、主从级联、供电、
+     模块配置/版本，直到可用。
+2. **确认绝对航向与安装方向**
+   - 用运动方向（航迹 COG/SOG）或已知参考/整机旋转确认 GNSS 真航向的定义；
+   - 查清之前怀疑的 180° 安装反向：到底装反的是磁罗经板、基线/天线顺序，还是
+     挡片/零点；`MYAW`（磁罗经 X 轴偏航）和 `HOF`（GNSS 基线到船头偏置）是
+     两件事，不能只改一个；记录最终物理/配置结论。
+3. **定位并改善磁罗经残差**
+   - 室内已经知道：直读 `magcal_err` RMS≈5.8°、max≈11.3°（1/2 次谐波明显），
+     `hdg_mag` 与 `magcalhd` 误差趋势一致 → 不是 EKF 滞后；
+   - 在楼顶用 GNSS 真航向作绝对参考，逐航向采集 `magcalhd`、`hdg_true`（以及原始
+     `$HCLPI` 的 mag xyz/roll/pitch），区分：硬磁/软铁校准模型残差、随转台/电机
+     角度变化的外部磁场、转轴倾斜（roll/pitch 随角度变化 1–2°）等；
+   - 需要时直接改 `firmware`（校准模型/参数）或 `test_jig`/PC 脚本，重新 OTA 并
+     复测；不要只报告“误差大”。
+4. **排查 IMU/EKF/QUIET 相关遗留问题**
+   - 已知静止 `rot` 残余偏置约 0.44–0.63°/s，旧 0.5°/s QUIET 阈值导致 15 s
+     超时（已改 1.0°/s）；若仍异常，查 EKF gyro bias 收敛/静止偏置/温度漂移，
+     必要时改 solver 并跑宿主测试；
+   - 确认 IMU 自恢复（`38b75d0`）在长时间/移动中不再 `imu=none`；出现掉线要
+     看日志 `9-axis recovery:` 与硬件连接，并修到稳定。
+5. **把调试方法/结果留成可复用资产**
+   - 修复提交（firmware/test_jig/host_test）、原始 CSV、日志、可复现命令、
+     新报告（建议 `test_jig/TEST_REPORT_GNSS_ROOFTOP_20261231.md`）和仍未解决
+     的假设/风险。
 
-- 罗经当前默认地址例子：`192.168.6.242`（旧 DHCP 地址；楼顶热点若变化用
-  `python host_test/discover.py` 或看日志 `station got IP ...`）。
-- 治具地址例子：`192.168.6.164`；治具仍有兜底 AP `HCjig` / `jig12345` /
-  `192.168.4.1`。
-- **重要**：罗经 Wi-Fi SSID/密码来自编译配置/ NVS，当前是 `LivensOffice2`。
-  楼顶请用同名同密码的热点/路由（或出发前确认罗经 NVS 已保存目标热点凭据），
-  否则罗经上电后可能 `ip=0.0.0.0` 且无 USB 时无法下发改网命令。建议随身带
-  USB-C 数据线作为应急。
-- 两个设备都要能网页/OTA 访问；不需要串口。
+---
 
-### 2.2 出发前确认固件与传感器
+## 2. 权限与工作方式
+
+- 可以修改 `firmware/`、`test_jig/`、`host_test/`；改完按仓库流程 build/OTA
+  到设备（无 USB 依赖）：
+  - 罗经：`host_test/idf.ps1 -Action build -Overlay local`，
+    `curl -X POST --data-binary "@build_local/hybridcompass.bin" http://<IP>/ota`；
+  - 治具：`test_jig/idf.ps1 -Action build -Overlay local`，
+    `curl -X POST --data-binary "@build_local/test_jig.bin" http://<jigIP>/ota`。
+- 改了 `firmware/main/*.c` 必须跑 `sh host_test/run_host_tests.sh`（宿主测试 +
+  语法扫描）；治具改动至少 build 通过并确认网页/Command 可用。
+- 网络设备地址可能变，用 `python host_test/discover.py` 找；当前参考：
+  - 罗经 `192.168.6.242`（mDNS `hybridcompass-d1d0.local`）
+  - 治具 `192.168.6.164`（AP 兜底 `HCjig` / `jig12345` / `192.168.4.1`）
+- **Wi-Fi 警告**：罗经默认 STA 热点是 `LivensOffice2`（编译时配置/ NVS）。
+  去楼顶要么保持同名同密码热点，要么出发前确认罗经 NVS 已有目标热点凭据；
+  否则无 USB 时改网困难。建议带 USB-C 数据线作应急。
+- 修改/OTA 前先记录当前状态（`status.json`、`STAT`、`/log`）；任何 NVS 参数
+  变更（`MYAW`/`HOF`/校准等）记录原值、新值和依据，不要盲目覆盖现场校准。
+
+---
+
+## 3. 出发前 / 到楼顶后的检查
+
+### 3.1 设备健康（必须先满足）
 
 ```bash
+# 罗经
 curl -s "http://<罗经IP>/status.json"
 curl -s "http://<罗经IP>/cmd?c=STAT"
+curl -s "http://<罗经IP>/log?since=0"
+
+# 治具
 curl -s "http://<治具IP>/status.json"
 curl -s "http://<治具IP>/cmd?c=COMPASS%20STATUS"
+curl -s "http://<治具IP>/cmd?c=COMPASS%20HOST%3D<罗经IP>"
 ```
 
-必须满足：
+- 罗经 `STAT`：`imu=LSM6DS3TR-C @0x6B who=0x6A`（或 ISM330）且 `mag=MMC5983MA`；
+  `read errors imu=0 mag=0`；`magcal=stored`、`gate=gate ok`、`magcalhd` 有值。
+  若 `imu=none`：看日志是否有 `9-axis recovery:`；不恢复就查 LSM6DS3TR-C 供电/
+  I2C 焊点，并用 `REINIT SENS` 临时验证；必要时修硬件连接。
+- 治具：`m_ok=true`，`MOTOR CFG` 应为 `steps=3200 ratio=6.0 invert=0`；
+  `COMPASS HOST` 指向罗经当前 IP；`MOTOR STATUS` 正常。
+- **归零**：确认 ITR9606 挡片存在（`SENSOR` 能看到边沿）。执行
+  `MOTOR HOME` 应成功并 `MOTOR ZERO`（当前新固件 `MOTOR HOME [SPD= DIR= MAX=
+  TIMEOUT=]` 已实现；没有边沿会超时报错且不写零）。若传感器暂无法装回零，
+  至少手动对准后用 `MOTOR ZERO` 并记录归零基准。
+- 气象/场地：楼顶开阔、远离金属护栏/空调/钢筋/电机磁场，天线朝上；
+  建议用稳定供电（充满的充电宝/独立电源），避免中途掉电。
 
-- 罗经 `STAT`：`imu=LSM6DS3TR-C @0x6B who=0x6A`（或 `ISM330DHCX`），
-  `mag=MMC5983MA`，`read errors imu=0 mag=0`；当前应看到 `src=MAG valid=1`（未
-  GNSS 修复前）或 `src=GNSS`（已固定）。若又出现 `imu=none`，先看日志中
-  `9-axis recovery:` 是否自动恢复（`38b75d0` 固件已支持每 5 s 重探缺失的一半，
-  同时检查 LSM6DS3TR-C 模块供电/I2C 焊点；`REINIT SENS` 仍可作为手动兜底）。
-- 罗经 `magcal=stored`、`gate=gate ok`、`magcalhd` 有数值；`myaw`/`hofs` 当前
-  记录值（如仍为 0 也先记录不动）。
-- 治具：`m_ok=true`、`MOTOR CFG` 为 `steps=3200 ratio=6.0 invert=0`；
-  `COMPASS HOST` 指向罗经当前 IP；`s_lvl/s_edges` 正常（见归零）。
-- **归零**：把 ITR9606 挡片/传感器装好（`SENSOR` 能看到边沿）。执行
-  `curl "http://<治具IP>/cmd?c=MOTOR%20HOME"` 应输出 `OK HOME edge found ...
-  counter zeroed, pos≈0.0 deg` 且之后 `s_lvl=1(blocked)`；若没有挡片/边沿会
-  超时报错且**不会写零**，此时手动对准后用 `MOTOR ZERO`。
-- 出发前记录罗经安装方向/挡片/X 轴朝向；如果怀疑 180° 装反，先确认再决定
-  物理装回或配置补偿（`MYAW` 是磁罗经 X 轴偏航偏置，`HOF` 是 GNSS 基线到船头
-  偏置，两者不是同一件事，不能只改一个）。相对转角扫描不受 180° 常值偏置影响，
-  但绝对航向/输出必须确认。
+### 3.2 天线/移动基线安装（决定能否做旋转联调）
 
-### 2.3 天线安装（最关键）
-
-- 两颗同型号、支持 LC29H(EA) 的 GNSS 天线，基线长度与配置一致（当前
-  `CONFIG_HC_BASELINE_MM=730`，实际测得的 `bl` 应在 ~0.73 m 附近，偏差过大要查；
-  Quectel 要求基线 ≥0.2 m，两者同一参考平面、刚性固定、开阔无遮挡）。
-- 主/从模块 cascade 已按 Moving Base 接好：主模块 UART1 ↔ ESP32 GPIO9/10；
-  主 UART2 Pin18/19 ↔ 从 UART1 Pin21/20；主 Pin17 RESET_CTL ↔ 从 Pin8 RESET_N；
-  从模块不接 ESP32。从模块供电和共地。
-- **要跑 `TEST GNSS` 与转台角度对比，必须让两颗 GNSS 天线及其基线随转台/罗经
-  一起刚性旋转**（同一个小平台/木板上固定：罗经 + 两颗天线，基线方向与罗经 X/
-  船头对齐）。如果天线固定在地面而只转罗经，`$PQTMTAR` 航向不会随转台变化，
-  `TEST GNSS` 的 `true_err` 无意义——那种情况只能做静态/整机手动旋转测试，
-  见 §4 备选方案。
+- 两颗同型号 GNSS 天线，基线长度与配置匹配（当前配置 ≈0.73 m；`$PQTMTAR`
+  的 `bl` 应接近实际基线，Quectel 要求 ≥0.2 m），同一参考平面、刚性固定、
+  无遮挡，两根馈线可靠。
+- LC29H(EA) 主从级联（从模块不接 MCU）：
+  - 主 UART1（Pin20 TXD1/Pin21 RXD1）↔ ESP32 GPIO10/9（WROOM 18/17）
+  - 主 UART2 Pin18 TXD2 → 从 UART1 Pin21 RXD1；主 Pin19 RXD2 ← 从 Pin20 TXD1
+  - 主 Pin17 RESET_CTL → 从 Pin8 RESET_N；两颗共地、3.3V 供电
+- **如果要用 `TEST GNSS` 与转台角度对比，必须把罗经 + 两颗天线 + 基线一起装在
+  转台上随转台刚性旋转**。只转罗经、天线固定时 GNSS 航向不会随转台变化，
+  `TEST GNSS` 的 `true_err` 无意义（见 §5 备选）。
+- 注意连续 360° 同向旋转线缆会缠绕：用 330° 步进后反向回起点，或确认有足够
+  余量/滑环；不要盲目多圈。
 
 ---
 
-## 3. 楼顶测试步骤
+## 4. 调试流程（建议顺序，允许循环迭代）
 
-### 步骤 A：静态等待 RTK Fixed 并确认航向
+### 阶段 A：GNSS Moving Base 到 RTK Fixed
 
-1. 接电源（USB/充电宝/船电源均可），打开 Wi-Fi，确认两设备在线。
-2. 把整个组件放到楼顶开阔处，天线朝上、远离金属护栏/空调/钢筋，等待收星。
-3. 观察罗经日志（网页 Logs，或 `curl "http://<IP>/log?since=0"`）或直接查
-   `/status.json`：
-   - 期望日志出现 `LC29H: ant1 $PQTMTAR qual=4 -> FIX | hdg=... pitch=... bl=0.7xx m acc=... sv=...`；
-   - `/status.json` 关键字段：
-     ```
-     "src":"GNSS", "valid":true, "fix":true, "qual":4,
-     "bl":0.7xx, "acc":..., "nsat":..., "hdg_true":..., "gnsshd":...,
-     "magcalhd":..., "magdec":-3.0, "myaw":..., "hofs":...
-     ```
-   - `gnssage` 应很小且持续刷新；`PPS` 至少 a1 锁定；`STAT time` 显示
-     `LC29H(EA) $PQTMTAR RTK-FIXED`。
-   - 注意：`src=GNSS` 时发布的 `hdg_mag` 是 GNSS 真航向减去磁偏角推导的，
-     **不是**磁力计直读；比较磁罗经请用 `magcalhd`（磁北）与 `hdg_true`（真北）
-     加磁偏角关系，不要用 `hdg_mag` 当磁力计。
-4. 记录静态状态快照：`status.json`、`/log` 片段、`ALIGN:` 行（若出现）、
-   `hdg_true`、`magcalhd`、`qual/bl/acc/nsat/pps`。
+1. 接好两颗天线，放到开阔处；观察日志（网页 Logs 或 `/log?since=0`）：
+   - `LC29H: ant1 $PQTMTAR qual=4 -> FIX | hdg=... pitch=... bl=... acc=... sv=...`
+   - `/status.json`：`src=GNSS`、`valid=true`、`fix=true`、`qual=4`、
+     `bl≈实际基线`、`acc`、`nsat`、`gnssage` 小、`PPS a1` 锁定。
+2. 若不通，按层次排查并记录：
+   - UART：`mod0`/`mod1` 版本、`a1 rx`/`nmea` 增长、`ckerr`、`drop`；
+   - 天线/供电/级联线/模块位置（室内塔窗 vs 楼顶）；
+   - `$PQTMTAR` 是否 `qual=4`；不够就继续等/换位置，不要用 `qual=0/5` 数据
+     当 Fixed 参考。
+3. 静态记录：连续抓 `status.json`/日志 30–60 s，保存快照；记录 `ALIGN:` 行
+   （若出现）和 `hdg_true`/`magcalhd` 数学关系（`hdg_true` 真北，
+   `magcalhd` 磁北；`hdg_mag` 在 `src=GNSS` 时是 GNSS 推导值，不是磁力计）。
 
-### 步骤 B：360° 转台 GNSS+磁罗经联合扫描（主测试）
+### 阶段 B：绝对方向/安装方向核对（调试，不靠猜）
 
-前提：**罗经 + 两颗 GNSS 天线 + 基线一起装在转台上随转台旋转**，且室外
-`qual=4` 已固定。
+- 记录 `MYAW`、`HOF`、`DEC`（当前 dec=-3.0）及 `hdg_mag`/`magcalhd`/`hdg_true`。
+- 若要验证 180° 装反/绝对基准：
+  - 利用 GNSS 航迹 COG（移动时 >0.5–1 m/s，看 `RMC`/位置轨迹）与
+    `$PQTMTAR` 航向对比；若恒差 180°，说明天线基线或船头定义反了；
+  - 或用手动已知方向/磁罗盘基准；分别确认是磁罗经安装方向还是 GNSS 基线/
+    天线方向；
+  - 若装反：优先物理装回正确方向；确需配置补偿时，区分 `MYAW`（磁 X 轴）与
+    `HOF`（基线→船头），记录最终理由；不要只用其中一项掩盖另一项。
+- 在楼顶 360° 旋转中（若天线随转台），`true_err` 的常值偏置就是整体安装/方向
+  偏置，一次/二次谐波才是转台轴倾斜/校准残差——用数据说话。
 
-```bash
-# 治具命令；TEST GNSS 已严格门控：必须 src=GNSS && fix=true 才启动
-curl -s "http://<治具IP>/cmd?c=TEST%20GNSS%20STEP=30%20DWELL=2%20SETTLE=0.5%20QUIET=0.8%20RPM=10"
+### 阶段 C：磁罗经 vs GNSS 联合采集与残差调试
 
-# 看进度（12 点，约几十秒；若某点等不到固定样本会自动重试最多 3 s）
-curl -s "http://<治具IP>/status.json"
+- 若天线随转台：运行 `TEST GNSS`（严格 `src=GNSS && fix` 才采样）：
+  ```bash
+  curl -s "http://<治具IP>/cmd?c=TEST%20GNSS%20STEP=30%20DWELL=2%20SETTLE=0.5%20QUIET=0.8%20RPM=10"
+  curl -s "http://<治具IP>/test.csv" -o test_jig/test_data/mag_sweep_gnss_rooftop_20261231.csv
+  ```
+  - 看 `true_err_deg`（GNSS vs 转台）与 `magcal_err_deg`（直读磁 vs 转台）；
+    `gnss_qual` 应 4，`gnss_bl_m` 应≈实际基线，`gnss_acc_deg` 记录；
+  - `mag_err_deg`/`mag_avg` 在 `src=GNSS` 时不要用于磁罗经评估（是 GNSS 推导）；
+  - 同时可用 `udp_tool.py`/遥测采集 `$HCLPI` 原始 `mag xyz/roll/pitch`，或在
+    `status.json`/新命令里补原始向量字段，便于离线拟合。
+- 若天线不能随转台：见 §5，整机手动/船转 360° 采集；不要用 `TEST GNSS` 对
+  转台角。
+- 拿到数据后，先做离线分析（Python）：
+  - 画 `magcal_err`/`true_err` vs 角度，分解 1/2 次谐波与常值；
+  - 区分“磁校准模型残差 vs 角度磁场干扰 vs 转轴倾斜（roll/pitch 随角度）”；
+  - 验证 360° 平均常值偏移（可作为 `MYAW` 候选）、周期项（需校准模型/软铁
+    拟合）；不要直接把未验证系数写入 NVS。
+  - 如决定升级算法：改 `mag_fit.py`/固件（完整 2D/3D 椭球、交叉轴软铁），
+    先离线交叉验证，再 OTA；写回参数留旧值备份。
+- 对比 `TEST INTEG`/`TEST MAG` 行为：GNSS 固定时 `src=GNSS`，`TEST MAG` 会报错，
+  这是设计；磁罗经数据从 `TEST GNSS` 的 `magcal_err` 或室内 `src=MAG` 测试看。
 
-# 完成后下载 CSV
-curl -s http://<治具IP>/test.csv -o test_jig/test_data/mag_sweep_gnss_rooftop_20261231.csv
-```
+### 阶段 D：IMU/EKF/QUIET 调试（按需）
 
-- `TEST GNSS` 与 `TEST INTEG` 现在都要求 `src=GNSS && fix=true`；启动时若
-  GNSS 未固定会返回：
-  `ERR compass GNSS heading not fixed (valid=.. src=.. fix=.. qual=..)`，
-  等 RTK Fixed 后重试。
-- CSV 新列（末尾）：`gnss_qual,gnss_bl_m,gnss_acc_deg`。
-  - `true_err_deg`：GNSS 真航向相对转台角（期望接近 0；若整体 180° 装反则
-    常值偏置 180°，记录即可）；
-  - `magcal_err_deg`：**直读校准磁航向**相对转台角（磁罗经误差，当前室内约
-    5~6° RMS 系统残差；本轮记录它的角度曲线）；
-  - `mag_avg/mag_err` 在 `src=GNSS` 时是 GNSS 推导值，**不要用它评估磁力计**；
-  - `n_true` 只统计 `src=GNSS && fix=true` 的样本；`n_magcal` 统计直读样本；
-  - `quiet_ms`：`QUIET` 门限已从 0.5 放宽到 1.0°/s（旧报告静止 rot 残余
-    偏置 0.44~0.63°/s；新固件实测 `rot` 见下表）。应不再每点等满 15 s。
-- 如果 `TEST GNSS` 中途某点 `n_true<3`，可能该点 RTK 闪断/失锁；看
-  `gnss_qual/gnss_bl_m` 和罗经日志 `$PQTMTAR`；不要用失锁段拟合。
-- `TEST MAG` 在 GNSS 已固定时会被拒绝（因为 `src=GNSS`，`hdg_mag` 不是磁测
-  量）；这是预期行为，用 `TEST GNSS`/`TEST INTEG` 的 `magcal_err` 列即可。
-
-### 步骤 C（可选）：不同基线/静态重复性
-
-- 在 0°/90°/180°/270° 分别静止 10 s，记录 `hdg_true`、`magcalhd`、
-  `bl/acc/qual/nsat` 的均值/标准差；对比 4 个方向的 GNSS 航向是否随转台正确变化。
-- 若测试过程中出现 `qual=5`（Float）或 `qual=0`，记录时间戳与原因，不计入
-  固定航向统计。
-
-### 步骤 D：保存与报告
-
-- 原始 CSV：`test_jig/test_data/mag_sweep_gnss_rooftop_20261231.csv`
-- 同时保存静态 `/status.json` 快照和日志片段（建议新报告
-  `test_jig/TEST_REPORT_GNSS_ROOFTOP_20261231.md`）。
-- 报告至少包含：
-  1. RTK Fixed 时间、`qual`、`bl`、`acc`、`nsat`、PPS 状态；
-  2. `true_err` RMS/max（GNSS vs 转台）；`magcal_err` RMS/max（磁罗经直读）；
-  3. `true` 与 `magcal` 的逐点差（含常值、1/2 次谐波趋势）；
-  4. 安装方向/`MYAW`/`HOF` 结论（仅当有 360° 数据和方向证据后提出具体值）；
-  5. `quiet_ms`、`roll/pitch/rot` 范围、是否有 IMU 恢复日志、归零点是否稳定；
-  6. 发现的问题和下一步建议。
+- 查 `/status.json` 的 `roll/pitch/rot`、`errs`、日志 `9-axis recovery:`；
+- 静止 `rot` 仍偏 0.4–0.6°/s 时：判断是 gyro 零偏未收敛还是噪声；当前测试
+  阈值已改 1.0°/s；若影响诊断可修 solver 的 gyro bias 估计（先 host 回归）；
+- `TEST` 期间 `quiet_ms` 若仍经常超时：记录 `rot/roll/pitch` 序列，按实测调整
+  判据（不要只看常数阈值），记录到报告。
 
 ---
 
-## 4. 备选：天线不能随转台旋转时怎么做
+## 5. 备选方案：天线不能随转台旋转时
 
-如果楼顶无法把两颗天线固定在转台上一起转：
-
-- **不要**运行 `TEST GNSS`/`TEST MAG` 与转台角度对比——GNSS 航向不会随转台
-  变化，`true_err` 会人为巨大，数据无效。
-- 改为 **整机手动旋转测试**：把罗经 + 两颗天线装在同一块非磁性刚性板上（或船
-  上），在开阔地手动/用船缓慢转 360°，用简单的 PC 轮询脚本或网页日志记录
-  同一时刻的 `hdg_true`、`gnsshd`、`magcalhd`、`maghdg`、`roll/pitch`、
-  `qual/bl/acc`；每次停在不同航向停留几秒。再与方位角/手动磁罗盘/参考方向
-  对比，或仅收集数据用于后续 GNSS 辅助校准拟合。
-- 仍可检验：GNSS Fixed 是否稳定、`bl` 是否合理、静态 `ALIGN:` 行、
-  `MYAW` 常值偏置；但完整的 360° 数学误差曲线不在该轮内完成。
+- **不要**用 `TEST GNSS` 与转台角对比（GNSS 航向不随转台变，`true_err` 无效）。
+- 把罗经 + 两颗天线装在同一块非磁性刚性板/整机船体上，在开阔地缓慢手动旋转
+  360°（或船慢转/绕圈），每停一个航向用 PC 轮询/脚本同时记录：
+  `hdg_true, gnsshd, magcalhd, maghdg, roll, pitch, qual, bl, acc, src, fix`；
+  停留数秒后转下一个航向，保存 CSV/日志。
+- GNSS Fixed 时仍可用 `ALIGN:`/静态 `hdg_true` vs `magcalhd` 得到常值偏置；
+  完整 360° 周期误差通过手动旋转数据离线拟合。
 
 ---
 
-## 5. 常见故障对照
+## 6. 故障对照
 
-| 现象 | 处理 |
+| 现象 | 调试处理 |
 |---|---|
-| `TEST GNSS` 返回 `GNSS heading not fixed` | 等室外 RTK Fixed；看 `/status.json` 的 `src=GNSS`、`fix=true`、`qual=4`；检查两颗天线/级联线/供电；看日志 `$PQTMTAR` 是否 `qual=4` |
-| 日志 `LC29H: waiting for $PQTMTAR` | 等星/检查天线；确认 `mod0` 有版本回复、`a1 rx>0 nmea` 增长；从模块必须接主模块 UART2，不接 MCU |
-| GNSS 航向不随转台变化 | 天线没有和罗经一起转；按 §2.3/§4 处理 |
-| `STAT imu=none` / `src=NONE` | 看日志 `9-axis recovery`；`38b75d0` 固件每 5s 重探缺失 IMU；若一直不恢复查 LSM6DS3TR-C 供电/I2C 焊点；可 `REINIT SENS` 兜底 |
-| `MOTOR HOME` 超时 | 检查 ITR9606 挡片/传感器（`SENSOR` 应有边沿）；手动对准后 `MOTOR ZERO`；不要把没挡片的 `HOME` 当成功 |
-| `quiet_ms=15xxx` 超时 | 当前门限已 1.0°/s；若仍超时看 `/status.json` 的 `rot/roll/pitch` 是否抖动/IMU 异常，报告记录 `rot_avg/rot_std` |
-| `TEST MAG` 被拒绝 | 户外 GNSS 固定时 `src=GNSS`，`hdg_mag` 是 GNSS 推导值；用 `TEST GNSS`/`TEST INTEG` 并看 `magcal_err` 列；室内/无 GNSS 时再用 `TEST MAG` |
+| `TEST GNSS` 报 `GNSS heading not fixed` | 等室外 RTK Fixed；查 `src=GNSS`、`fix=true`、`qual=4`；查天线/级联/供电；看日志 `$PQTMTAR`；不要用 `qual=0/5` |
+| `LC29H: waiting for $PQTMTAR` | 查主模块 UART1 `a1 rx/nmea`、版本 `mod0`、从模块到主 UART2 级联；确认两颗天线/供电 |
+| GNSS 航向不随转台变 | 天线没和罗经一起转；改 §3.2 安装或走 §5 手动整机旋转 |
+| `STAT imu=none` / `src=NONE` | 看 `9-axis recovery` 日志；`38b75d0` 固件每 5 s 重探缺失半链；不恢复查 LSM6DS3TR-C 供电/I2C 焊点；`REINIT SENS` 兜底 |
+| `MOTOR HOME` 失败/超时 | 查 ITR9606 挡片/传感器 `SENSOR` 边沿；手动对准后 `MOTOR ZERO`；不要把无挡片 HOME 当成功 |
+| `quiet_ms` 常 15xxx | 阈值现已 1.0°/s；若仍超时看 `rot/roll/pitch` 抖动与 IMU 掉线；记录后按需调判据 |
+| `TEST MAG` 被拒 | GNSS 固定时 `src=GNSS`、`hdg_mag` 是 GNSS 推导；用 `TEST GNSS`/`TEST INTEG` 并看 `magcal_err`；室内/无 GNSS 时才用 `TEST MAG` |
+| `hdg_mag` 与 `magcalhd` 差很多 | `src=GNSS` 时 `hdg_mag` 不是磁力计输出；比较磁罗经看 `magcalhd` 和 `magcal_err`；检查 `DEC=-3` 与 `MYAW/HOF` |
 
 ---
 
-## 6. 本文件对应代码/文档索引
+## 7. 交付要求（调试结束）
 
-- 本任务：`test_jig/TASK_ROOFTOP_GNSS_20261231.md`
-- 最近交接：`test_jig/TEST_REPORT_HANDOFF_20261230.md`（§7 归零后复测）
+1. **代码/配置**：所有改动（firmware/test_jig/脚本）提交并 push；固件已 OTA
+   验证；`host_test/run_host_tests.sh` 通过（如改固件）；NVS 参数变更记录原值/
+   新值/依据。
+2. **数据与报告**：写 `test_jig/TEST_REPORT_GNSS_ROOFTOP_20261231.md`，包含：
+   - 设备版本/提交、天线与基线安装方式、是否随转台旋转；
+   - RTK Fixed 时间、`qual/bl/acc/nsat`、PPS 状态、失败/重试；
+   - 静态 `ALIGN:`/`hdg_true` vs `magcalhd`；
+   - 旋转/静态数据表：`true_err`、`magcal_err`（RMS/max/均值/谐波）、
+     `gnss_qual/bl/acc`、`quiet_ms`、`roll/pitch/rot`；
+   - 安装方向/180° 结论、`MYAW`/`HOF` 建议或修改记录；
+   - IMU 自恢复/`MOTOR HOME`/QUIET 观察；
+   - 未解决问题和下一步假设。
+3. **原始文件**：CSV 放 `test_jig/test_data/`，命名含 `gnss_rooftop`/日期；
+   保留相关 `/status.json`、日志片段（或保存到报告目录）。
+4. **不要**用一次测试结果掩盖问题：没通就继续查，至少要给出根因/排除证据和
+   下一轮可执行步骤，而不是只写“FAIL”。
+
+---
+
+## 8. 文件与命令索引
+
+- 现任交接：`test_jig/TEST_REPORT_HANDOFF_20261230.md`（§7 最新复测）
 - 历史详细报告：`test_jig/TEST_REPORT_MAG_INDOOR_20261230.md`
-- 测试程序改进清单：`test_jig/TEST_PROGRAM_IMPROVEMENTS.md`
-- 固件（罗经）：commit `38b75d0`（IMU 自恢复）+ 更早 `2c0cc69`/`6d20ad7`；
-  `/status.json` 含 `roll,pitch,rot`、`magcalhd`、`gnsshd`、`qual`、`bl`、`acc`。
-- 治具：commit `5f01ce8`（QUIET 1.0°/s、GNSS fix 门控、`gnss_qual/bl/acc` 列）；
-  `MOTOR HOME` 已在 `38b75d0`/`test_jig` 中实现并 OTA。
-- 设备管理全部走网页/OTA；罗经无 USB 也能用（保持同一 Wi-Fi 热点）。
+- 改进清单：`test_jig/TEST_PROGRAM_IMPROVEMENTS.md`
+- 本任务：`test_jig/TASK_ROOFTOP_GNSS_20261231.md`
+- 罗经/治具 OTA/构建脚本：`firmware/host_test/idf.ps1`、
+  `test_jig/idf.ps1`；发现设备：`python host_test/discover.py`
+- 设备状态：`curl http://<IP>/status.json`、`/cmd?c=STAT`、`/log?since=0`、
+  `/test.csv`；网页 `http://<IP>/`
+- 罗经固件基线：`38b75d0`；治具基线：`5f01ce8`
