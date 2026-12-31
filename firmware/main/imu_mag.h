@@ -57,6 +57,13 @@ esp_err_t hc_sensors_init(hc_sensor_stat_t *stat_out);
 
 const hc_sensor_stat_t *hc_sensors_status(void);
 
+/** Re-probe/re-configure ONLY the IMU (or magnetometer) in place, releasing any
+ * previous handle first. Used by the 100 Hz sensor task's periodic recovery so
+ * a missing IMU never resets a healthy magnetometer and vice versa.
+ * Returns ESP_OK if that device is now present and configured. */
+esp_err_t hc_imu_reprobe(void);
+esp_err_t hc_mag_reprobe(void);
+
 /** 6-axis read. acc in m/s^2, gyro in rad/s (body frame, sensor axes). */
 esp_err_t hc_imu_read(float acc[3], float gyro[3]);
 

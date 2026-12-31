@@ -106,6 +106,7 @@ MOTOR POS | STATUS | VER
 MOTOR ENABLE | DISABLE | STOP | ZERO
 MOTOR MOVE <deg 0..360> [SPD=rpm ACC=n]     绝对位置（Emm mode 01）
 MOTOR JOG <deg> [SPD=rpm ACC=n]             相对位置（Emm mode 02）
+MOTOR HOME [SPD=rpm DIR=1|-1 MAX=deg TIMEOUT=s]  传感器边沿回零并 MOTOR ZERO
 MOTOR CFG [STEPS=n RATIO=f INVERT=0|1 SPD=rpm ACC=n]  存 NVS
 MOTOR RAW <hex>              直接发原始帧并显示回包，如 MOTOR RAW 01 36 6B
 SENSOR | SENSOR CLEAR

@@ -474,9 +474,128 @@ static void sens_rst_apply(int mode)
     vTaskDelay(pdMS_TO_TICKS(60));   /* MMC5983MA needs up to 50 ms for OTP load */
 }
 
+/* Release one device handle and clear only that device's status, so a periodic
+ * recovery of the missing/failed half never disturbs the working peer. */
+static void imu_detach(void)
+{
+    if (s_imu_dev) {
+        (void)i2c_master_bus_rm_device(s_imu_dev);
+        s_imu_dev = NULL;
+    }
+    s_stat.kind = HC_IMU_NONE;
+    s_stat.imu_addr = 0;
+    s_stat.whoami_txt[0] = '\0';
+}
+
+static void mag_detach(void)
+{
+    if (s_mag_dev) {
+        (void)i2c_master_bus_rm_device(s_mag_dev);
+        s_mag_dev = NULL;
+    }
+    s_stat.mag_present = false;
+    s_stat.mag_addr = 0;
+    s_stat.bridge_valid = false;
+    memset(s_stat.bridge_off_uT, 0, sizeof s_stat.bridge_off_uT);
+    memset(s_stat.bdiff_uT, 0, sizeof s_stat.bdiff_uT);
+    s_bridge_valid = false;
+    memset(s_bridge_off, 0, sizeof s_bridge_off);
+    memset(s_bdiff, 0, sizeof s_bdiff);
+}
+
+/* Probe + configure just the IMU. On failure s_stat.kind is HC_IMU_NONE and the
+ * old handle has been released, so the caller may retry safely. */
+static esp_err_t imu_probe_and_configure(void)
+{
+    imu_detach();
+    static const uint8_t imu_addrs[] = { 0x6A, 0x6B };
+    for (size_t i = 0; i < sizeof imu_addrs; i++) {
+        const uint8_t a = imu_addrs[i];
+        if (i2c_master_probe(s_bus, a, HC_I2C_TIMEOUT) != ESP_OK) {
+            continue;
+        }
+        uint8_t who = 0;
+        if (imu_attach(a) != ESP_OK) {
+            imu_detach();
+            continue;
+        }
+        if (reg_read(s_imu_dev, LSM_REG_WHO_AM_I, &who, 1) != ESP_OK) {
+            imu_detach();
+            continue;
+        }
+        if (who == LSM6DS3_WHOAMI) {
+            s_stat.kind = HC_IMU_LSM6DS3;
+        } else if (who == ISM330_WHOAMI) {
+            s_stat.kind = HC_IMU_ISM330DHCX;
+        } else {
+            ESP_LOGW(TAG, "IMU at 0x%02X reports WHO_AM_I 0x%02X (ignored)", a, who);
+            imu_detach();
+            continue;
+        }
+        s_stat.imu_addr = a;
+        snprintf(s_stat.whoami_txt, sizeof s_stat.whoami_txt,
+                 "%s @0x%02X who=0x%02X",
+                 (s_stat.kind == HC_IMU_LSM6DS3) ? "LSM6DS3TR-C" : "ISM330DHCX", a, who);
+
+        reg_write(s_imu_dev, LSM_REG_CTRL3_C, 0x01);   /* SWRESET */
+        vTaskDelay(pdMS_TO_TICKS(20));
+        reg_write(s_imu_dev, LSM_REG_CTRL3_C, LSM_CTRL3_C_VAL);   /* BDU + IF_CFG_1 */
+        if (s_stat.kind == HC_IMU_ISM330DHCX) {
+            reg_write(s_imu_dev, LSM_REG_CTRL6_C, 0x01);  /* X-FIFO WTM=1 */
+            reg_write(s_imu_dev, LSM_REG_CTRL7_G, 0x00);  /* full gyro FS */
+        }
+        reg_write(s_imu_dev, LSM_REG_CTRL1_XL, LSM_CTRL1_XL_VAL);
+        reg_write(s_imu_dev, LSM_REG_CTRL2_G,  LSM_CTRL2_G_VAL);
+        vTaskDelay(pdMS_TO_TICKS(20));
+        return ESP_OK;
+    }
+    imu_detach();
+    return ESP_ERR_NOT_FOUND;
+}
+
+static esp_err_t mag_probe_and_configure(void)
+{
+    mag_detach();
+    if (i2c_master_probe(s_bus, MMC_ADDR, HC_I2C_TIMEOUT) != ESP_OK ||
+        mag_attach(MMC_ADDR) != ESP_OK) {
+        mag_detach();
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (mag_configure() != ESP_OK) {
+        ESP_LOGE(TAG, "magnetometer at 0x30 failed configuration - magnetic path disabled");
+        mag_detach();
+        return ESP_FAIL;
+    }
+    s_stat.mag_present = true;
+    s_stat.mag_addr = MMC_ADDR;
+    hc_mag_set_reset();                 /* degauss pulse at boot */
+    float m0[3];
+    if (hc_mag_read(m0) == ESP_OK) {
+        ESP_LOGI(TAG, "mag first sample (uT, mid-scale removed): "
+                      "X %+.1f  Y %+.1f  Z %+.1f  |B| %.1f",
+                 (double)m0[0], (double)m0[1], (double)m0[2],
+                 (double)sqrtf(m0[0] * m0[0] + m0[1] * m0[1] + m0[2] * m0[2]));
+    }
+    return ESP_OK;
+}
+
+esp_err_t hc_imu_reprobe(void)
+{
+    return imu_probe_and_configure();
+}
+
+esp_err_t hc_mag_reprobe(void)
+{
+    return mag_probe_and_configure();
+}
+
 esp_err_t hc_sensors_init(hc_sensor_stat_t *stat_out)
 {
+    /* Release any handles left from a previous full init (REINIT SENS). */
+    imu_detach();
+    mag_detach();
     memset(&s_stat, 0, sizeof s_stat);
+    s_bridge_valid = false;
 
     /* Retry discovery: a bench module on jumper wires can seat poorly, and a
      * single failed scan would otherwise disable the whole magnetic fallback for
@@ -509,66 +628,8 @@ esp_err_t hc_sensors_init(hc_sensor_stat_t *stat_out)
     gpio_set_direction((gpio_num_t)PIN_IMU_INT1, GPIO_MODE_INPUT);
 #endif
 
-    /* --- IMU: LSM6DS3TR-C (0x6A) then ISM330DHCX (0x6B/0x6A) -------------- */
-    static const uint8_t imu_addrs[] = { 0x6A, 0x6B };
-    for (size_t i = 0; i < sizeof imu_addrs; i++) {
-        const uint8_t a = imu_addrs[i];
-        if (i2c_master_probe(s_bus, a, HC_I2C_TIMEOUT) != ESP_OK) {
-            continue;
-        }
-        uint8_t who = 0;
-        if (imu_attach(a) != ESP_OK) {
-            continue;
-        }
-        if (reg_read(s_imu_dev, LSM_REG_WHO_AM_I, &who, 1) != ESP_OK) {
-            continue;
-        }
-        if (who == LSM6DS3_WHOAMI) {
-            s_stat.kind = HC_IMU_LSM6DS3;
-        } else if (who == ISM330_WHOAMI) {
-            s_stat.kind = HC_IMU_ISM330DHCX;
-        } else {
-            ESP_LOGW(TAG, "IMU at 0x%02X reports WHO_AM_I 0x%02X (ignored)", a, who);
-            s_imu_dev = NULL;
-            continue;
-        }
-        s_stat.imu_addr = a;
-        snprintf(s_stat.whoami_txt, sizeof s_stat.whoami_txt,
-                 "%s @0x%02X who=0x%02X",
-                 (s_stat.kind == HC_IMU_LSM6DS3) ? "LSM6DS3TR-C" : "ISM330DHCX", a, who);
-
-        reg_write(s_imu_dev, LSM_REG_CTRL3_C, 0x01);   /* SWRESET */
-        vTaskDelay(pdMS_TO_TICKS(20));
-        reg_write(s_imu_dev, LSM_REG_CTRL3_C, LSM_CTRL3_C_VAL);   /* BDU + IF_CFG_1 */
-        if (s_stat.kind == HC_IMU_ISM330DHCX) {
-            reg_write(s_imu_dev, LSM_REG_CTRL6_C, 0x01);  /* X-FIFO WTM=1 */
-            reg_write(s_imu_dev, LSM_REG_CTRL7_G, 0x00);  /* full gyro FS */
-        }
-        reg_write(s_imu_dev, LSM_REG_CTRL1_XL, LSM_CTRL1_XL_VAL);
-        reg_write(s_imu_dev, LSM_REG_CTRL2_G,  LSM_CTRL2_G_VAL);
-        vTaskDelay(pdMS_TO_TICKS(20));
-        break;
-    }
-
-    /* --- magnetometer: MMC5983MA @0x30 ----------------------------------- */
-    if (i2c_master_probe(s_bus, MMC_ADDR, HC_I2C_TIMEOUT) == ESP_OK &&
-        mag_attach(MMC_ADDR) == ESP_OK) {
-        if (mag_configure() == ESP_OK) {
-            s_stat.mag_present = true;
-            s_stat.mag_addr = MMC_ADDR;
-            hc_mag_set_reset();                 /* degauss pulse at boot */
-            float m0[3];
-            if (hc_mag_read(m0) == ESP_OK) {
-                                ESP_LOGI(TAG, "mag first sample (uT, mid-scale removed): "
-                              "X %+.1f  Y %+.1f  Z %+.1f  |B| %.1f",
-                         (double)m0[0], (double)m0[1], (double)m0[2],
-                         (double)sqrtf(m0[0] * m0[0] + m0[1] * m0[1] + m0[2] * m0[2]));
-            }
-        } else {
-            s_stat.mag_present = false;
-            ESP_LOGE(TAG, "magnetometer at 0x30 failed configuration - magnetic path disabled");
-        }
-    }
+    (void)imu_probe_and_configure();
+    (void)mag_probe_and_configure();
 
     /* --- BNO085 fallback (J9) -------------------------------------------- */
     for (uint8_t a = 0x4A; a <= 0x4B; a++) {

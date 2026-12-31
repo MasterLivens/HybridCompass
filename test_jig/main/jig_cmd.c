@@ -185,6 +185,77 @@ static void status_summary(out_t *o)
         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
 }
 
+/* ITR9606 edge homing: rotate slowly in the chosen direction until the vane
+ * first blocks the slot (HIGH); if already blocked, wait for it to clear and
+ * then take the next rising edge. Stop immediately, zero the motor position
+ * counter (0A), and leave the table at that repeatable home point.
+ * Returns true on success. Blocks while searching (low SPD; bounded MAX/TIMEOUT). */
+static bool motor_home(out_t *o, float rpm, float dir, float max_deg, float timeout_s)
+{
+    if (!isfinite(rpm) || rpm < 1.0f) rpm = 10.0f;
+    if (rpm > 100.0f) rpm = 100.0f;
+    const float d = (dir < 0.0f) ? -1.0f : 1.0f;
+    if (!isfinite(max_deg) || max_deg < 10.0f) max_deg = 370.0f;
+    if (max_deg > 400.0f) max_deg = 400.0f;
+    const double ratio = (g_jcfg.gear_ratio > 0.01f) ? (double)g_jcfg.gear_ratio : 6.0;
+    const double table_dps = (double)rpm * 6.0 / ratio;   /* Emm RPM -> table deg/s */
+    double auto_to = (double)max_deg / (table_dps > 0.01 ? table_dps : 1.0) + 6.0;
+    if (timeout_s <= 0.0f || !isfinite(timeout_s)) timeout_s = (float)auto_to;
+    if (timeout_s < 5.0f) timeout_s = 5.0f;
+    if (timeout_s > 180.0f) timeout_s = 180.0f;
+
+    const bool start_blocked = jig_sensor_level();
+    bool saw_open = !start_blocked;
+    char msg[192];
+    const esp_err_t e = jig_motor_move_rel(d * max_deg, rpm, (int)g_jcfg.move_acc,
+                                           msg, sizeof msg);
+    if (e != ESP_OK) {
+        app(o, "ERR HOME move failed: %s\r\n", msg);
+        return false;
+    }
+    app(o, "HOME searching %.0f deg %s at %.0f RPM (timeout %.0f s, sensor level=%d edges=%lu)...\r\n",
+        (double)max_deg, d > 0 ? "+" : "-", (double)rpm, (double)timeout_s,
+        jig_sensor_level() ? 1 : 0, (unsigned long)jig_sensor_edges());
+
+    const int64_t deadline = esp_timer_get_time() + (int64_t)(timeout_s * 1000000.0f);
+    bool found = false;
+    while (esp_timer_get_time() < deadline) {
+        if (jig_sensor_level()) {
+            if (saw_open) {
+                found = true;
+                break;
+            }
+        } else {
+            saw_open = true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+
+    if (found) {
+        char stop_msg[96] = "";
+        (void)jig_motor_stop(stop_msg, sizeof stop_msg);
+        vTaskDelay(pdMS_TO_TICKS(80));
+        char zero_msg[96] = "";
+        const esp_err_t ze = jig_motor_zero(zero_msg, sizeof zero_msg);
+        char pos_msg[96] = "";
+        (void)jig_motor_read_pos(pos_msg, sizeof pos_msg);
+        jig_motor_status_t st;
+        jig_motor_status_get(&st);
+        app(o, "OK HOME edge found (dir=%+d spd=%.0f rpm max=%.0f deg) - %s, %s, pos=%.2f deg (%s)\r\n",
+            d > 0 ? 1 : -1, (double)rpm, (double)max_deg,
+            ze == ESP_OK ? "counter zeroed" : "ZERO FAILED",
+            stop_msg, (double)st.pos_deg, pos_msg);
+        return ze == ESP_OK;
+    }
+
+    char stop_msg[96] = "";
+    (void)jig_motor_stop(stop_msg, sizeof stop_msg);
+    app(o, "ERR HOME timeout/no sensor edge after %.0f s (level=%d edges=%lu) - motor stopped, counter NOT zeroed\r\n",
+        (double)timeout_s, jig_sensor_level() ? 1 : 0,
+        (unsigned long)jig_sensor_edges());
+    return false;
+}
+
 static void cmd_motor(out_t *o, const char *rest)
 {
     if (!rest || !*rest || word(rest, "STATUS")) {
@@ -237,6 +308,15 @@ static void cmd_motor(out_t *o, const char *rest)
         e = jig_motor_read_status(msg, sizeof msg);
     } else if (word(rest, "VER")) {
         e = jig_motor_read_version(msg, sizeof msg);
+    } else if (word(rest, "HOME")) {
+        float rpm = (float)g_jcfg.move_rpm;
+        float dir = 1.0f, max_deg = 370.0f, timeout = 0.0f;
+        (void)kv_num(rest, "SPD", &rpm);
+        (void)kv_num(rest, "DIR", &dir);
+        (void)kv_num(rest, "MAX", &max_deg);
+        (void)kv_num(rest, "TIMEOUT", &timeout);
+        (void)motor_home(o, rpm, dir, max_deg, timeout);
+        return;
     } else if (word(rest, "MOVE") || word(rest, "JOG")) {
         const bool abs_move = (word(rest, "MOVE") != NULL);
         const char *p = abs_move ? word(rest, "MOVE") : word(rest, "JOG");
@@ -337,6 +417,7 @@ int jig_cmd_exec(const char *line, char *out, size_t cap)
             "  MOTOR POS | STATUS | VER\r\n"
             "  MOTOR ENABLE | DISABLE | STOP | ZERO\r\n"
             "  MOTOR MOVE <deg 0..360> [SPD=rpm ACC=n]   absolute\r\n"
+            "  MOTOR HOME [SPD=rpm DIR=1|-1 MAX=deg TIMEOUT=s]  sensor edge home + zero\r\n"
             "  MOTOR JOG <deg> [SPD=rpm ACC=n]            relative\r\n"
             "  MOTOR CFG [STEPS=n RATIO=f INVERT=0|1 SPD=rpm ACC=n]\r\n"
             "  MOTOR RAW <hex>        send raw bytes, dump reply (e.g. 01 36 6B)\r\n"

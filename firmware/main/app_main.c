@@ -50,7 +50,6 @@
 
 static const char *TAG = "app";
 
-static volatile bool s_sens_init_ok;   /* 9-axis chain answered at least once */
 static TaskHandle_t s_task_imu, s_task_solve, s_task_nav;
 
 #define MAG_SETRESET_PERIOD_US  300000000LL  /* manual degauss every 5 min; the part
@@ -68,45 +67,19 @@ static void task_sensors(void *arg)
     int64_t last_setreset = esp_timer_get_time();
     int64_t last_sens_retry = esp_timer_get_time();
     int div = 0;
+    bool imu_dirty = false, mag_dirty = false;
+    bool missing_warned = false;
 
     for (;;) {
         vTaskDelayUntil(&last, period);
         const int64_t now = esp_timer_get_time();
         const float dt = (float)IMU_PERIOD_MS * 0.001f;
 
-        /* Self-recovering bring-up: if the 9-axis rail/module was off at boot,
-         * re-probe every 5 s instead of staying disabled until the next reset.
-         * The same path is taken when a healthy chain starts failing: a bench
-         * module bumped/power-cycled mid-run keeps I2C ACKing but comes back with
-         * its registers reset to power-on defaults (MMC5983MA then reports an
-         * all-zero field and T_OUT = 0), so its configuration has to be re-pushed. */
-        const hc_sensor_stat_t *st = hc_sensors_status();
-        const uint32_t errsum = st->n_imu_read_err + st->n_mag_read_err;
-        static uint32_t s_last_errsum;
-        const float mag_sum = fabsf(st->mag_last[0]) + fabsf(st->mag_last[1]) +
-                              fabsf(st->mag_last[2]);
-        const bool mag_dead = st->mag_present && mag_sum < 5.0f;   /* |B| < 5 uT is impossible */
-        if (s_sens_init_ok && (errsum != s_last_errsum || mag_dead)) {
-            s_sens_init_ok = false;
-            ESP_LOGW(TAG, "9-axis chain degraded (%s, imu/mag read errors=%u) - re-probing "
-                          "and re-configuring in place", mag_dead ? "zero field output" : "read errors",
-                     (unsigned)errsum);
-        }
-        s_last_errsum = errsum;
-
-        if (!s_sens_init_ok && now - last_sens_retry > 5000000) {
-            last_sens_retry = now;
-            hc_sensor_stat_t fresh;
-            if (hc_sensors_init(&fresh) == ESP_OK) {
-                s_sens_init_ok = true;
-                ESP_LOGI(TAG, "9-axis chain came up on a later probe (%s) - magnetic "
-                              "fallback enabled", fresh.whoami_txt);
-            }
-        }
-
+        /* Reads first: any failure marks that single sensor dirty. */
         if (hc_imu_read(acc, gyr) == ESP_OK) {
             hc_solver_imu(acc, gyr, dt, now);
         } else {
+            imu_dirty = true;
             hc_solver_invalidate_imu();      /* SPEC §5.2 #2 */
         }
 
@@ -117,6 +90,50 @@ static void task_sensors(void *arg)
                     hc_magcal_extend(mag);
                 }
                 hc_solver_mag(mag, now);
+            } else {
+                mag_dirty = true;
+            }
+        }
+
+        const hc_sensor_stat_t *st = hc_sensors_status();
+        const float mag_sum = fabsf(st->mag_last[0]) + fabsf(st->mag_last[1]) +
+                              fabsf(st->mag_last[2]);
+        const bool mag_dead = st->mag_present && mag_sum < 5.0f;   /* |B| < 5 uT is impossible */
+        if (st->kind == HC_IMU_NONE) {
+            imu_dirty = true;
+        }
+        if (!st->mag_present || mag_dead) {
+            mag_dirty = true;
+        }
+
+        /* Self-recovering bring-up: re-probe/re-configure ONLY the missing or
+         * failed half every 5 s.  The previous code treated "magnetometer
+         * answered" as the whole 9-axis chain being ready, so a missing IMU
+         * stayed dead forever until a manual REINIT SENS; and re-initializing
+         * the whole chain reset the counters, retriggering the loop. */
+        if ((imu_dirty || mag_dirty) && now - last_sens_retry >= 5000000LL) {
+            last_sens_retry = now;
+            bool recovered = false;
+            if (imu_dirty && hc_imu_reprobe() == ESP_OK) {
+                imu_dirty = false;
+                recovered = true;
+            }
+            if (mag_dirty && hc_mag_reprobe() == ESP_OK) {
+                mag_dirty = false;
+                recovered = true;
+            }
+            st = hc_sensors_status();
+            if (recovered) {
+                missing_warned = false;
+                ESP_LOGI(TAG, "9-axis recovery: IMU=%s | MAG=%s",
+                         st->kind != HC_IMU_NONE ? st->whoami_txt : "none",
+                         st->mag_present ? "MMC5983MA" : "none");
+            } else if ((st->kind == HC_IMU_NONE || !st->mag_present) && !missing_warned) {
+                missing_warned = true;
+                ESP_LOGW(TAG, "9-axis chain incomplete (IMU=%s MAG=%s) - retrying the "
+                              "missing part every 5 s",
+                         st->kind != HC_IMU_NONE ? st->whoami_txt : "none",
+                         st->mag_present ? "MMC5983MA" : "none");
             }
         }
 
@@ -654,12 +671,14 @@ void app_main(void)
     ESP_ERROR_CHECK(hc_i2c_bus_init());
     hc_sensor_stat_t sstat;
     const esp_err_t sens_err = hc_sensors_init(&sstat);
-    if (sens_err == ESP_OK) {
-        s_sens_init_ok = true;
-    }
     if (sens_err != ESP_OK) {
-        ESP_LOGW(TAG, "sensor bring-up incomplete (%s): magnetic fallback unavailable, "
-                      "carrier-phase path still runs", esp_err_to_name(sens_err));
+        ESP_LOGW(TAG, "sensor bring-up incomplete (%s): the sensor task will keep "
+                      "re-probing the missing part every 5 s", esp_err_to_name(sens_err));
+    } else if (sstat.kind == HC_IMU_NONE || !sstat.mag_present) {
+        ESP_LOGW(TAG, "sensor bring-up PARTIAL: IMU=%s MAG=%s - the sensor task will "
+                      "re-probe the missing part every 5 s",
+                 sstat.kind != HC_IMU_NONE ? sstat.whoami_txt : "none",
+                 sstat.mag_present ? "MMC5983MA" : "none");
     }
     hc_mag_reg_dump();
 
