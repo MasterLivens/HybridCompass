@@ -559,9 +559,13 @@ static void print_status(void)
                      use_cal ? "calibrated" : "raw", (double)diff,
                      (have_fix && fabsf(diff) < 10.0f) ? "  <- close enough to align by" : "");
             if (fabsf(diff) > 2.0f && have_fix) {
-                ESP_LOGW(TAG, "ALIGN: the compass X axis sits %+.1f deg off the reference direction:"
-                              " rotate the module, or set CONFIG_HC_MAG_YAW_TENTHS=%d (NVS 'myaw'=%+.1f)",
-                         (double)(-diff), (int)lroundf(-diff * 10.0f), (double)(-diff));
+                /* Suggest the TOTAL MYAW, not the delta: once MYAW is non-zero,
+                 * printing -diff as the new value would undo the existing yaw. */
+                const float new_yaw = hc_wrap360f(g_cfg.mag_yaw_deg - diff);
+                ESP_LOGW(TAG, "ALIGN: compass is %+.1f deg from reference; rotate the module or "
+                              "set CONFIG_HC_MAG_YAW_TENTHS=%d (NVS 'myaw'=%+.1f, current=%+.1f)",
+                         (double)(-diff), (int)lroundf(new_yaw * 10.0f), (double)new_yaw,
+                         (double)g_cfg.mag_yaw_deg);
             }
         } else {
             ESP_LOGI(TAG, "ALIGN: waiting for both headings (GNSS %s, compass %s)",
