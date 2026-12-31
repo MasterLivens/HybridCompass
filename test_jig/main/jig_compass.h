@@ -28,7 +28,9 @@ typedef struct {
     char    src[16];
     char    magcal[16];
     float   roll_deg, pitch_deg, rot_dps, b_uT;
+    float   magx_uT, magy_uT, magz_uT;
     bool    has_roll, has_pitch, has_rot, has_b;
+    bool    has_magvec;
     int64_t ts_us;              /* local time of the last successful poll     */
     uint32_t polls_ok, polls_err;
     char    last_err[64];

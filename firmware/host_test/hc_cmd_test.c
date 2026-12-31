@@ -478,6 +478,16 @@ int main(void)
     CHECK(has("ERR"));
     run("CAL LOAD OFF=1,2,3 SC=0.05,1,1 FIELD=40");   /* scale < 0.2  */
     CHECK(has("ERR"));
+    run("CAL LOAD OFF=1,2,3 FIELD=40 MAT=1.02,0.05,0.01,0.05,0.98,0.02,0.01,0.02,1.01");
+    CHECK(has("offline calibration loaded"));
+    run("CAL STATUS");
+    CHECK(has("MAT=") && has("full"));
+    run("CAL LOAD OFF=1,2,3 FIELD=40 MAT=1,0,0,0,0,1,0,1,0");  /* det=0 */
+    CHECK(has("ERR"));
+    run("CAL LOAD OFF=1,2,3 FIELD=40 MAT=-1,0,0,0,1,0,0,0,1"); /* mirror */
+    CHECK(has("ERR"));
+    run("CAL LOAD OFF=1,2,3 SC=1,1,1 FIELD=40 MAT=1,0,0,0,1,0,0,0,1");
+    CHECK(has("offline calibration loaded"));
     run("MAGSNAP");
     CHECK(has("$HCMAG,"));
 

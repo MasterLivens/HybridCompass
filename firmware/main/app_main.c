@@ -66,6 +66,7 @@ static void task_sensors(void *arg)
     float acc[3], gyr[3], mag[3];
     int64_t last_setreset = esp_timer_get_time();
     int64_t last_sens_retry = esp_timer_get_time();
+    int64_t last_loop_us = esp_timer_get_time();
     int div = 0;
     bool imu_dirty = false, mag_dirty = false;
     bool missing_warned = false;
@@ -73,7 +74,14 @@ static void task_sensors(void *arg)
     for (;;) {
         vTaskDelayUntil(&last, period);
         const int64_t now = esp_timer_get_time();
-        const float dt = (float)IMU_PERIOD_MS * 0.001f;
+        /* Use the real elapsed time, not a hard-coded 10 ms: when I2C or a
+         * recovery pass slips a tick, fixed dt under-integrates the gyro
+         * (measured 2-3% heading rate loss at 100 deg/s on 2026-12-31). */
+        float dt = (float)(now - last_loop_us) * 1.0e-6f;
+        last_loop_us = now;
+        if (!(dt > 0.0f) || dt > 0.1f) {
+            dt = (float)IMU_PERIOD_MS * 0.001f;
+        }
 
         /* Reads first: any failure marks that single sensor dirty. */
         if (hc_imu_read(acc, gyr) == ESP_OK) {
@@ -159,19 +167,64 @@ static void task_solver(void *arg)
     (void)arg;
 #if CONFIG_HC_GNSS_BACKEND_LC29HEA
     int64_t solved_stamp_us = 0;
+    int64_t no_fix_since_us = 0;
+    int64_t last_attempt_us = 0;
+    int attempts = 0;
+    bool had_pos = false;
+    double last_lat = 0.0, last_lon = 0.0;
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(20));
+        const int64_t now = esp_timer_get_time();
         hc_ext_heading_t h;
         int ant = -1;
-        if (!hc_lc29h_heading(&h, &ant, HC_GNSS_MAX_AGE_MS)) {
-            continue;
+        const bool have = hc_lc29h_heading(&h, &ant, HC_GNSS_MAX_AGE_MS);
+        if (have && h.stamp_us != solved_stamp_us) {
+            solved_stamp_us = h.stamp_us;
+            hc_solver_ext_heading(&h);
         }
-        if (h.stamp_us == solved_stamp_us) {
-            continue;                      /* already processed this sentence */
+
+        /* P0-3: if heading stays unfixed while the receiver has a fixed,
+         * stationary position, re-send the LC29H init commands (max 2 tries,
+         * 30 s apart).  This cannot force a real RTK fix through multipath,
+         * but it recovers a module left in a bad state after high-rate turns. */
+        const bool fixed = have && h.fixed;
+        if (fixed) {
+            no_fix_since_us = 0;
+            last_attempt_us = 0;
+            attempts = 0;
+        } else {
+            if (no_fix_since_us == 0) {
+                no_fix_since_us = now;
+            }
+            hd_pos_t p;
+            if (hc_gnss_position(0, &p, 3000, NULL)) {
+                if (had_pos) {
+                    const double dlat = (p.lat_deg - last_lat) * 111320.0;
+                    const double dlon = (p.lon_deg - last_lon) * 111320.0 *
+                                        cosf((float)(p.lat_deg * 0.01745329252));
+                    if (dlat * dlat + dlon * dlon > 25.0) {  /* moved >5 m */
+                        no_fix_since_us = now;
+                        attempts = 0;
+                        last_attempt_us = 0;
+                    }
+                }
+                last_lat = p.lat_deg;
+                last_lon = p.lon_deg;
+                had_pos = true;
+            } else {
+                had_pos = false;
+            }
+            if (attempts < 2 && now - no_fix_since_us > 30000000LL &&
+                now - last_attempt_us > 30000000LL) {
+                attempts++;
+                last_attempt_us = now;
+                const int a = (ant >= 0) ? ant : 0;
+                ESP_LOGW(TAG, "GNSS heading unfixed >30 s at a fixed position - re-sending "
+                              "LC29H init commands on ANT%d (attempt %d/2)", a + 1, attempts);
+                hc_gnss_enable_stream(a, true);
+            }
         }
-        solved_stamp_us = h.stamp_us;
-        hc_solver_ext_heading(&h);
     }
 #else
     double solved_t = -1.0;

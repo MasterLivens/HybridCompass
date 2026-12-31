@@ -62,6 +62,32 @@ static const char *TAG = "solver";
                                    * slipped satellites - see the reference swap below  */
 #define IMU_TAU_S         1.0f  /* accel roll/pitch complementary time const */
 #define IMU_HOLD_MAX_US   60000000LL /* keep gyro-integrated heading <= 60 s */
+/* Stationary gyro-bias observer: a constant Z-rate offset is invisible to the
+ * heading EKF over bench timescales (the 6 deg / 15 deg heading measurements
+ * are too noisy to separate it from heading random walk), leaving ROT at
+ * 0.4-0.6 deg/s at rest and stalling the jig's QUIET criterion for 15 s per
+ * point.  A 2 s window that is genuinely still provides a trustworthy bias
+ * observation; blending it slowly into the EKF state removes the offset
+ * without mistaking a normal turn for bias. */
+#define GYRO_STAT_WINDOW_S   2.0f
+#define GYRO_STAT_STD_LIMIT  0.006f  /* rad/s (~0.34 deg/s) per-axis window std  */
+#define GYRO_STAT_MEAN_LIMIT 0.06f   /* rad/s (~3.4 deg/s) |mean_z - bias| still  */
+#define GYRO_STAT_ACC_TOL    1.5f    /* m/s^2 around 9.81, rejects shove/accel */
+#define GYRO_STAT_BLEND      0.35f   /* per 2 s window; ~10 s to settle        */
+
+/* Reliability gates (2026-12-31 afternoon report P0-1/P0-2) */
+#define ACC_SHOCK_TOL_MPS2   1.5f    /* |acc| departures from g = shock/bump  */
+#define ACC_SHOCK_HOLD_US    300000LL
+#define GNSS_ACC_MAX_DEG     2.5f
+#define GNSS_BL_TOL_FRAC     0.15f
+#define GNSS_INNOV_GATE_DEG  5.0f    /* normal EKF update window              */
+#define GNSS_INNOV_CONFIRM_DEG 3.0f  /* consecutive pending frames agreement  */
+#define GNSS_CONFIRM_FRAMES  3u
+#define GNSS_CONFIRM_MAX_US  1500000LL
+#define MAG_NORM_MIN_FRAC    0.50f
+#define MAG_NORM_MAX_FRAC    1.60f
+#define MAG_INNOV_GATE_DEG   30.0f
+#define MAG_SIGMA_BASE_DEG   4.0f
 
 #define sq(x) ((x) * (x))
 
@@ -126,6 +152,10 @@ static float veh_roll_rad(void)  { return s_roll  + g_cfg.mount_roll_deg  * HC_D
 static float veh_pitch_rad(void) { return s_pitch + g_cfg.mount_pitch_deg * HC_DEG2RAD; }
 static float s_rot_rads;
 static int64_t s_last_imu_us, s_last_mag_us, s_last_gnss_us, s_last_magdiag_us;
+/* stationary-window accumulation (see GYRO_STAT_* above) */
+static float s_gs_t;
+static float s_gs_sum[3], s_gs_sq[3];
+static uint32_t s_gs_n;
 /* Codex review 2026-12-04: only an accepted heading may renew IMU hold. */
 static int64_t s_last_fix_us;
 /* how many real samples each sensor has delivered - the gate for "no angle exists yet" (a timestamp alone cannot tell, host clocks start at 0) */
@@ -137,6 +167,16 @@ static float s_psi_mag_raw_deg = NAN;
 /* Codex review 2026-12-04: calibrated magnetic angle has its own reference. */
 static float s_heading_mag_deg = NAN;
 static bool  s_mag_seeded;             /* first compass sample after boot */
+/* reliability gate state (see constants above) */
+static bool    s_acc_shock;
+static int64_t s_last_shock_us;
+static float   s_gnss_pend_deg;
+static uint32_t s_gnss_pend_n;
+static int64_t s_gnss_pend_us;
+static uint32_t s_gnss_reject, s_mag_reject;
+static char    s_gnss_gate[64];
+static float   s_gnss_score, s_mag_score;
+static float   s_gnss_innov_deg = NAN, s_mag_innov_deg = NAN;
 
 /* Epoch-to-epoch DOUBLE-difference noise statistic (Welford).
  *
@@ -220,14 +260,32 @@ void hc_solver_init(void)
     s_psi_mag_raw_deg = NAN;
     s_heading_mag_deg = NAN;
     s_mag_seeded = false;
+    s_acc_shock = false;
+    s_last_shock_us = 0;
+    s_gnss_pend_deg = NAN;
+    s_gnss_pend_n = 0;
+    s_gnss_pend_us = 0;
+    s_gnss_reject = s_mag_reject = 0;
+    s_gnss_gate[0] = '\0';
+    s_gnss_score = s_mag_score = 0.0f;
+    s_gnss_innov_deg = s_mag_innov_deg = NAN;
     s_psi = 0.0f;
     s_psi_ok = 0.0f;
     s_ekf_recover_us = 0;
     s_bias = 0.0f;
     s_P[0][0] = sq(1.0f * HC_DEG2RAD);   /* 1 deg initial uncertainty */
     s_P[0][1] = s_P[1][0] = 0.0f;
-    s_P[1][1] = sq(0.01f * HC_DEG2RAD);
+    /* A real MEMS gyro zero-rate offset is up to a few deg/s, not 0.01 deg/s:
+     * the old prior made the EKF mathematically unable to learn it. */
+    s_P[1][1] = sq(1.0f * HC_DEG2RAD);   /* 1 deg/s initial bias sigma       */
     s_roll = s_pitch = s_bias = 0.0f;
+    s_rot_rads = 0.0f;
+    s_gs_t = 0.0f;
+    s_gs_n = 0;
+    for (int i = 0; i < 3; i++) {
+        s_gs_sum[i] = 0.0f;
+        s_gs_sq[i] = 0.0f;
+    }
     s_imu_ok = s_mag_ok = s_gnss_fix = s_ever_fixed = false;
     /* Codex review 2026-12-04: clear ages and counters on reinitialization. */
     s_last_imu_us = s_last_mag_us = s_last_gnss_us = s_last_magdiag_us = s_last_fix_us = 0;
@@ -266,6 +324,17 @@ hc_solver_diag_t hc_solver_diag(void)
                             ? s_heading_mag_deg : NAN;
     d.mag_calibrated = g_cfg.mag_calibrated;
     memcpy(d.mag_gate, s_mag_gate, sizeof d.mag_gate);
+    d.gnss_score = s_gnss_score;
+    d.mag_score = s_mag_score;
+    d.gnss_innov_deg = s_gnss_innov_deg;
+    d.mag_innov_deg = s_mag_innov_deg;
+    d.acc_shock = s_acc_shock ||
+                  (s_last_shock_us && now - s_last_shock_us < ACC_SHOCK_HOLD_US);
+    d.imu_ok = s_imu_ok && s_last_imu_us && now >= s_last_imu_us &&
+               (now - s_last_imu_us) < (int64_t)HC_NAV_MAX_AGE_MS * 1000;
+    d.gnss_reject = (int)s_gnss_reject;
+    d.mag_reject = (int)s_mag_reject;
+    memcpy(d.gnss_gate, s_gnss_gate, sizeof d.gnss_gate);
     d.gnss_age_ms = (s_n_gnss && now >= s_last_gnss_us)
                       ? (int)((now - s_last_gnss_us) / 1000) : -1;
     d.mag_age_ms  = (s_n_magdiag && now >= s_last_magdiag_us)
@@ -350,7 +419,7 @@ static void ekf_predict(float dt, float gyro_z)
     s_P[0][0] = p00 + 1.0e-4f * dt;    /* heading process noise  (rad^2/s) */
     s_P[0][1] = p01;
     s_P[1][0] = p10;
-    s_P[1][1] = p11 + 1.0e-8f * dt;    /* gyro bias random walk            */
+    s_P[1][1] = p11 + 1.0e-7f * dt;    /* gyro bias random walk            */
 
     if (ekf_sane()) {
         ekf_snapshot();
@@ -425,7 +494,65 @@ void hc_solver_imu(const float acc[3], const float gyro[3], float dt, int64_t no
      * heading increases. Negating the raw rate here keeps the EKF prediction
      * and the reported rate-of-turn on the same convention as HDT/HDM. */
     const float gz_cw = -gyro[2];
+
+    /* Stationary window -> gyro-bias observation. The detector must not reject
+     * a constant bias on X/Y (those axes often sit 2-3 deg/s off zero on this
+     * MEMS); only motion VARIANCE within the window plus a bounded Z-rate
+     * departure from the current bias state decide "still". Skip any window
+     * that saw non-gravity acceleration; only a genuinely quiet window may pull
+     * the bias state. */
+    const float amag = sqrtf(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
+    const bool shock_now = fabsf(amag - 9.80665f) > ACC_SHOCK_TOL_MPS2;
+    if (shock_now) {
+        s_last_shock_us = now_us;
+    }
+    s_acc_shock = shock_now ||
+                  (s_last_shock_us && now_us - s_last_shock_us < ACC_SHOCK_HOLD_US);
+    if (fabsf(amag - 9.80665f) > GYRO_STAT_ACC_TOL) {
+        s_gs_t = 0.0f;
+        s_gs_n = 0;
+        for (int i = 0; i < 3; i++) {
+            s_gs_sum[i] = 0.0f;
+            s_gs_sq[i] = 0.0f;
+        }
+    } else {
+        s_gs_t += dt;
+        s_gs_n++;
+        for (int i = 0; i < 3; i++) {
+            s_gs_sum[i] += gyro[i];
+            s_gs_sq[i] += gyro[i] * gyro[i];
+        }
+    }
+    bool gyro_still = false;
+    float bias_meas = 0.0f;
+    if (s_gs_t >= GYRO_STAT_WINDOW_S && s_gs_n >= 20u) {
+        float mean[3], std_max = 0.0f;
+        const float inv_n = 1.0f / (float)s_gs_n;
+        for (int i = 0; i < 3; i++) {
+            mean[i] = s_gs_sum[i] * inv_n;
+            float var = s_gs_sq[i] * inv_n - mean[i] * mean[i];
+            if (var < 0.0f) var = 0.0f;
+            const float sd = sqrtf(var);
+            if (sd > std_max) std_max = sd;
+        }
+        const float mean_cw = -mean[2];
+        if (std_max < GYRO_STAT_STD_LIMIT &&
+            fabsf(mean_cw - s_bias) < GYRO_STAT_MEAN_LIMIT) {
+            gyro_still = true;
+            bias_meas = mean_cw;    /* same cw convention as gz_cw */
+        }
+        s_gs_t = 0.0f;
+        s_gs_n = 0;
+        for (int i = 0; i < 3; i++) {
+            s_gs_sum[i] = 0.0f;
+            s_gs_sq[i] = 0.0f;
+        }
+    }
+
     xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
+    if (gyro_still && isfinite(bias_meas)) {
+        s_bias += GYRO_STAT_BLEND * (bias_meas - s_bias);
+    }
     s_rot_rads = gz_cw - s_bias;
     ekf_predict(dt, gz_cw);
     xSemaphoreGive(s_ekf_lock);
@@ -488,24 +615,41 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
     }
 
     float c[3];
+    float d[3];
     for (int i = 0; i < 3; i++) {
-        c[i] = (mag[i] - g_cfg.mag_offset[i]) * g_cfg.mag_scale[i];
+        d[i] = mag[i] - g_cfg.mag_offset[i];
+    }
+    if (g_cfg.mag_mat_set) {
+        for (int i = 0; i < 3; i++) {
+            c[i] = g_cfg.mag_mat[i][0] * d[0] +
+                   g_cfg.mag_mat[i][1] * d[1] +
+                   g_cfg.mag_mat[i][2] * d[2];
+        }
+    } else {
+        for (int i = 0; i < 3; i++) {
+            c[i] = d[i] * g_cfg.mag_scale[i];
+        }
     }
     const float norm = sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
     const float nom = g_cfg.mag_field_nominal_uT > 5.0f ? g_cfg.mag_field_nominal_uT : 45.0f;
-    if (norm < 0.25f * nom || norm > 3.0f * nom) {
+    const float norm_ratio = norm / nom;
+    if (norm_ratio < MAG_NORM_MIN_FRAC || norm_ratio > MAG_NORM_MAX_FRAC) {
         char why[192];
         snprintf(why, sizeof why,
-                 "|B|=%.1f outside %.1f..%.1f uT (nominal %.1f): interference, hard iron, "
-                 "or nominal field mis-set", (double)norm, (double)(0.25f * nom),
-                 (double)(3.0f * nom), (double)nom);
+                 "|B|=%.1f (%.2fx nominal %.1f) outside %.2f..%.2f: interference or bad cal",
+                 (double)norm, (double)norm_ratio, (double)nom,
+                 (double)MAG_NORM_MIN_FRAC, (double)MAG_NORM_MAX_FRAC);
         mag_refuse(why);
         s_mag_ok = false;              /* hard-iron disturbance / bad sensor  */
+        s_mag_score = 0.0f;
         return;
     }
     s_mag_ok = true;
     s_mag_gate[0] = '\0';
     s_last_mag_us = now_us;
+    float mag_score = 100.0f - fabsf(norm_ratio - 1.0f) * 100.0f;
+    if (mag_score < 0.0f) mag_score = 0.0f;
+    if (mag_score > 100.0f) mag_score = 100.0f;
 
     /* tilt compensation into the horizontal plane */
     const float rp = veh_pitch_rad(), rr = veh_roll_rad();
@@ -529,19 +673,55 @@ void hc_solver_mag(const float mag[3], int64_t now_us)
 
     /* Only help the filter when the carrier-phase solution is not fixing;
      * otherwise the 1-2 cm baseline beats a magnetometer by an order of
-     * magnitude and would only inject local interference. */
+     * magnitude and would only inject local interference.  The measurement
+     * sigma is now adaptive (4 deg at full score instead of the old fixed
+     * 15 deg) so the EKF follows the compass at normal/high turn rates; a
+     * shock or a large gyro/mag innovation pauses only the fusion, not the
+     * diagnostic angle. */
     if (!s_gnss_fix) {
         xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
-        if (!s_mag_seeded && !s_ever_fixed) {
-            /* First real compass sample after boot: seed the EKF directly
-             * instead of waiting for the loose (15 deg sigma) updates to pull
-             * a 0 deg initial state around - that took tens of seconds and
-             * looked like "the needle settles after a while". */
+        const float psi_true_deg = hc_wrap360f(psi_true * HC_RAD2DEG);
+        const float pred_deg = hc_wrap360f(s_psi * HC_RAD2DEG);
+        const float innov_deg = hc_wrap180f(psi_true_deg - pred_deg);
+        s_mag_innov_deg = innov_deg;
+        const bool seed = (!s_mag_seeded && !s_ever_fixed);
+        bool apply = true;
+        if (seed) {
+            /* First real compass sample after boot: seed the EKF directly. */
             s_psi = psi_true;
             s_mag_seeded = true;
+        } else if (s_acc_shock) {
+            apply = false;
+            s_mag_score = 30.0f;
+            s_mag_reject++;
+            mag_refuse("accel shock - magnetic fusion paused");
+        } else if (fabsf(innov_deg) > MAG_INNOV_GATE_DEG) {
+            apply = false;
+            s_mag_score = mag_score * 0.2f;
+            s_mag_reject++;
+            char why[96];
+            snprintf(why, sizeof why, "mag/gyro innovation %+.1f deg > %.0f: update skipped",
+                     (double)innov_deg, (double)MAG_INNOV_GATE_DEG);
+            mag_refuse(why);
         }
-        ekf_update_heading(psi_true, sq(15.0f * HC_DEG2RAD));
+        if (apply) {
+            float sig_deg = MAG_SIGMA_BASE_DEG *
+                            (100.0f / (mag_score > 25.0f ? mag_score : 25.0f));
+            if (sig_deg < 3.0f) sig_deg = 3.0f;
+            if (fabsf(innov_deg) > 5.0f) {
+                sig_deg += 0.1f * fabsf(innov_deg);
+            }
+            if (sig_deg > 15.0f) sig_deg = 15.0f;
+            s_mag_score = mag_score;
+            s_mag_gate[0] = '\0';
+            if (!seed) {
+                ekf_update_heading(psi_true, sq(sig_deg * HC_DEG2RAD));
+            }
+        }
         xSemaphoreGive(s_ekf_lock);
+    } else {
+        s_mag_score = mag_score;
+        s_mag_innov_deg = NAN;
     }
     nav_publish();
 }
@@ -1424,7 +1604,33 @@ void hc_solver_ext_heading(const hc_ext_heading_t *h)
     }
     const int64_t now = (h->stamp_us > 0) ? h->stamp_us : esp_timer_get_time();
     const bool valid = h->valid && isfinite(h->heading_deg);
-    const bool fix   = valid && h->fixed;
+    const bool module_fix = valid && h->fixed;
+    const bool imu_fresh = s_imu_ok && s_last_imu_us &&
+                           (now - s_last_imu_us) < (int64_t)HC_NAV_MAX_AGE_MS * 1000;
+    const bool acc_ok = isfinite(h->acc_heading_deg) &&
+                        h->acc_heading_deg <= GNSS_ACC_MAX_DEG;
+    bool bl_ok = false;
+    if (isfinite(h->baseline_m) && g_cfg.baseline_m > 0.05f) {
+        bl_ok = fabsf(h->baseline_m - g_cfg.baseline_m) <=
+                GNSS_BL_TOL_FRAC * g_cfg.baseline_m;
+    } else if (!isfinite(h->baseline_m) && !h->from_tar) {
+        bl_ok = true;                  /* $xxHDT fallback carries no baseline */
+    }
+    const bool fix_ok = module_fix && bl_ok && acc_ok && imu_fresh && !s_acc_shock;
+
+    /* Reliability score (diagnostic): module fix + accuracy + baseline + IMU. */
+    float score = 0.0f;
+    if (module_fix) score += 40.0f;
+    if (acc_ok) {
+        score += 20.0f;
+    } else if (isfinite(h->acc_heading_deg) && h->acc_heading_deg < 10.0f) {
+        score += 20.0f * (10.0f - h->acc_heading_deg) / (10.0f - GNSS_ACC_MAX_DEG);
+    }
+    if (bl_ok) score += 20.0f;
+    if (imu_fresh && !s_acc_shock) score += 20.0f;
+    if (score < 0.0f) score = 0.0f;
+    if (score > 100.0f) score = 100.0f;
+    s_gnss_score = score;
 
     s_diag.best_heading_deg  = valid ? hc_wrap360f(h->heading_deg) : NAN;
     s_diag.best_pitch_deg    = isfinite(h->pitch_deg) ? h->pitch_deg : NAN;
@@ -1440,65 +1646,130 @@ void hc_solver_ext_heading(const hc_ext_heading_t *h)
     s_diag.ext_quality       = (int)h->quality;
     s_diag.ext_baseline_m    = isfinite(h->baseline_m) ? h->baseline_m : NAN;
     s_diag.ext_acc_deg       = isfinite(h->acc_heading_deg) ? h->acc_heading_deg : NAN;
-    s_diag.fix               = fix;
-    if (fix) {
-        s_diag.accepted_fix_deg = s_diag.best_heading_deg;
-    }
+    s_diag.gnss_fixed        = fix_ok;
+    s_diag.gnss_acc_ok       = acc_ok;
+    s_diag.gnss_bl_ok        = bl_ok;
+    s_diag.acc_shock         = s_acc_shock;
+    s_diag.imu_ok            = imu_fresh;
 
     s_last_gnss_us = now;
     s_n_gnss++;
     const bool was_fix = s_gnss_fix;
-    s_gnss_fix = fix;
+    bool accepted = false;
 
-    if (fix) {
-        s_ever_fixed  = true;
-        s_last_fix_us = now;
-
-        xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
-        float heading = s_diag.best_heading_deg;
+    if (!fix_ok) {
+        s_gnss_fix = false;
+        s_gnss_pend_n = 0;
+        if (!module_fix) {
+            snprintf(s_gnss_gate, sizeof s_gnss_gate,
+                     "module not Fixed (qual=%u valid=%d)", (unsigned)h->quality,
+                     valid ? 1 : 0);
+        } else if (!bl_ok) {
+            snprintf(s_gnss_gate, sizeof s_gnss_gate,
+                     "baseline %.3f m vs cfg %.3f m (>%.0f%%)",
+                     (double)h->baseline_m, (double)g_cfg.baseline_m,
+                     (double)(GNSS_BL_TOL_FRAC * 100.0f));
+        } else if (!acc_ok) {
+            snprintf(s_gnss_gate, sizeof s_gnss_gate,
+                     "acc %.2f deg > %.1f deg",
+                     isfinite(h->acc_heading_deg) ? (double)h->acc_heading_deg : -1.0,
+                     (double)GNSS_ACC_MAX_DEG);
+        } else if (s_acc_shock) {
+            snprintf(s_gnss_gate, sizeof s_gnss_gate, "accel shock");
+        } else {
+            snprintf(s_gnss_gate, sizeof s_gnss_gate, "IMU stale");
+        }
+        s_gnss_innov_deg = NAN;
+    } else {
+        float heading = hc_wrap360f(h->heading_deg);
 #if !CONFIG_HC_BASELINE_ALIGN_STERN_AFT
         heading = hc_wrap360f(heading + 180.0f);
 #endif
         heading = hc_wrap360f(heading + g_cfg.heading_offset_deg);
-        if (!isfinite(heading)) {
-            /* only way: corrupt config (NVS/cmd wrote NaN past the load-time
-             * sanitiser).  Do not feed the filter - it would poison s_psi. */
-            mag_refuse("heading measurement non-finite (config?)");
-        } else {
-        float sig_deg = isfinite(h->acc_heading_deg) ? h->acc_heading_deg : 0.5f;
-        if (sig_deg < 0.15f) { sig_deg = 0.15f; }
-        if (sig_deg > 15.0f) { sig_deg = 15.0f; }
 
-        const float meas  = heading * HC_DEG2RAD;
-        const float innov = hc_wrap180f(heading - hc_wrap360f(s_psi * HC_RAD2DEG));
-        if (fabsf(innov) > 10.0f || !was_fix) {
-            const float prev_hdg = hc_wrap360f(s_psi * HC_RAD2DEG);
-            s_psi      = hc_wrap_pi(meas);
-            s_P[0][0]  = sq(sig_deg * HC_DEG2RAD);
-            s_P[0][1]  = s_P[1][0] = 0.0f;
-            if (fabsf(innov) > 10.0f) {
-                ESP_LOGW(TAG, "EKF re-aligned to LC29H fix: %+.1f deg step (was %.2f, now %.2f)",
-                         (double)innov, (double)prev_hdg, (double)heading);
-            }
+        xSemaphoreTake(s_ekf_lock, portMAX_DELAY);
+        if (!isfinite(heading)) {
+            mag_refuse("heading measurement non-finite (config?)");
+            snprintf(s_gnss_gate, sizeof s_gnss_gate, "heading non-finite");
         } else {
-            ekf_update_heading(meas, sq(sig_deg * HC_DEG2RAD));
+            float sig_deg = isfinite(h->acc_heading_deg) ? h->acc_heading_deg : 0.5f;
+            if (sig_deg < 0.15f) sig_deg = 0.15f;
+            if (sig_deg > 3.0f) sig_deg = 3.0f;
+            const float meas = heading * HC_DEG2RAD;
+            const float cur_deg = hc_wrap360f(s_psi * HC_RAD2DEG);
+            const float innov = hc_wrap180f(heading - cur_deg);
+            s_gnss_innov_deg = innov;
+            const float abs_innov = fabsf(innov);
+
+            if (abs_innov <= GNSS_INNOV_GATE_DEG) {
+                ekf_update_heading(meas, sq(sig_deg * HC_DEG2RAD));
+                s_gnss_pend_n = 0;
+                s_gnss_gate[0] = '\0';
+                accepted = true;
+            } else {
+                /* Do not let a single outlier/bogus Fixed frame snap the EKF:
+                 * require GNSS_CONFIRM_FRAMES consistent frames close together. */
+                const bool same_pending =
+                    s_gnss_pend_n > 0 &&
+                    now >= s_gnss_pend_us &&
+                    (now - s_gnss_pend_us) <= GNSS_CONFIRM_MAX_US &&
+                    fabsf(hc_wrap180f(heading - s_gnss_pend_deg)) <=
+                        GNSS_INNOV_CONFIRM_DEG;
+                if (same_pending) {
+                    s_gnss_pend_n++;
+                } else {
+                    s_gnss_pend_deg = heading;
+                    s_gnss_pend_n = 1;
+                }
+                s_gnss_pend_us = now;
+                if (s_gnss_pend_n >= GNSS_CONFIRM_FRAMES) {
+                    const float prev_hdg = cur_deg;
+                    s_psi = hc_wrap_pi(meas);
+                    s_P[0][0] = sq(sig_deg * HC_DEG2RAD);
+                    s_P[0][1] = s_P[1][0] = 0.0f;
+                    s_gnss_pend_n = 0;
+                    s_gnss_gate[0] = '\0';
+                    accepted = true;
+                    ESP_LOGW(TAG, "EKF realigned to LC29H fix after %u frames: %+.1f deg "
+                                  "(was %.2f, now %.2f)",
+                             (unsigned)GNSS_CONFIRM_FRAMES, (double)innov,
+                             (double)prev_hdg, (double)heading);
+                } else {
+                    s_gnss_reject++;
+                    snprintf(s_gnss_gate, sizeof s_gnss_gate,
+                             "innovation %+.1f deg > %.1f (pending %u/%u)",
+                             (double)innov, (double)GNSS_INNOV_GATE_DEG,
+                             (unsigned)s_gnss_pend_n, (unsigned)GNSS_CONFIRM_FRAMES);
+                }
+            }
         }
         xSemaphoreGive(s_ekf_lock);
+
+        if (accepted) {
+            s_ever_fixed = true;
+            s_last_fix_us = now;
+            s_gnss_fix = true;
+            s_diag.accepted_fix_deg = s_diag.best_heading_deg;
+        } else {
+            s_gnss_fix = was_fix;
         }
     }
+    s_diag.fix = s_gnss_fix;
 
     static bool ext_logged_state;
-    if (fix != ext_logged_state) {
-        ext_logged_state = fix;
-        ESP_LOGI(TAG, "LC29H heading %s: raw %.2f deg  pitch %.2f deg  qual=%u  sv=%u  bl=%.3f m  acc=%.2f deg",
-                 fix ? "FIXED" : "UNFIXED",
+    if (s_gnss_fix != ext_logged_state) {
+        ext_logged_state = s_gnss_fix;
+        ESP_LOGI(TAG, "LC29H heading %s: raw %.2f deg pitch %.2f deg qual=%u sv=%u "
+                      "bl=%.3f m acc=%.2f deg score=%.0f%s%s",
+                 s_gnss_fix ? "FIXED" : "UNFIXED",
                  (double)s_diag.best_heading_deg, (double)s_diag.best_pitch_deg,
                  (unsigned)h->quality, (unsigned)h->used_sv,
-                 (double)h->baseline_m, (double)h->acc_heading_deg);
+                 (double)h->baseline_m, (double)h->acc_heading_deg, (double)score,
+                 s_gnss_gate[0] ? " gate=" : "", s_gnss_gate);
     }
 
     xSemaphoreTake(s_nav_lock, portMAX_DELAY);
-    s_nav.gnss_fix        = fix;
+    s_nav.gnss_fix        = s_gnss_fix;
     s_nav.n_sv_used       = h->used_sv;
     s_nav.n_sv_tracked    = h->used_sv;
     s_nav.dd_rms_cycles   = NAN;

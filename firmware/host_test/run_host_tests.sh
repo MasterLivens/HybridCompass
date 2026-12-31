@@ -96,6 +96,7 @@ if command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
     command -v python >/dev/null 2>&1 || py=python3
     "$here/build/hc_tlm_test" > "$here/build/tlm_dump.txt" 2>/dev/null
     "$py" "$here/tlm_roundtrip_test.py" "$here/build/tlm_dump.txt" || exit 1
+    "$py" "$here/mag_fit_test.py" || exit 1
     echo
 fi
 

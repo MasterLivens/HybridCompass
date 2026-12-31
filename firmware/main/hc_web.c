@@ -137,15 +137,15 @@ static const char PAGE[] =
     "var g=(d.gnsshd==null||!isFinite(d.gnsshd))?null:d.gnsshd;"
     "document.getElementById('hdg').innerHTML=ok?f(h,1)+'&#176;':'--';"
     "var p=document.getElementById('pin');"
-    "var preg=(ok&&d.src=='GNSS');"
-    "spin(p,preg?h:(g==null?(p._a||0):g));"
-    "p.style.opacity=preg?'1':(g==null?'0':'0.45');"
+    "var preg=(ok&&d.src=='GNSS'&&d.fix&&d.qual==4);"
+    "spin(p,preg?h:(p._a||0));"
+    "p.style.opacity=preg?'1':'0';"
     "var mraw=(d.maghdg==null||!isFinite(d.maghdg))?null:d.maghdg;"
     "var mcal=(d.magcalhd==null||!isFinite(d.magcalhd))?null:d.magcalhd;"
     "var m=(mcal!=null)?mcal:mraw;"
     "var p2=document.getElementById('pin2');"
     "if(m==null){p2.style.display='none'}else{p2.style.display='block';spin(p2,m+(d.magdec||0));p2.style.opacity='0.9'}"
-    "document.getElementById('lg').innerHTML='<span style=color:#e55>&#9650; GNSS '+(g==null?'--':f(g,1)+'&#176;')+'</span> &middot; '+"
+    "document.getElementById('lg').innerHTML='<span style=color:#e55>&#9650; GNSS '+(preg?(g!=null?f(g,1):f(h,1))+'&#176;':'-- (unfixed)')+'</span> &middot; '+"
     "'<span style=color:#4bd>&#9650; MAG '+(m==null?'--':f(m,1)+'&#176; magnetic')+'</span>'+"
     "'<span class=dim> (needle plotted in true north, dec '+f(d.magdec,1)+'&#176;)</span>';"
     "document.getElementById('st').innerHTML=(d.src=='GNSS'?(d.fix?'<span class=ok>RTK FIXED</span>':'<span class=bad>RTK float</span>'):"
@@ -159,9 +159,9 @@ static const char PAGE[] =
     "'GNSS link  a1 '+d.kbps[0]+' kB/s ('+d.pct[0]+'% of '+d.gbaud+') nmea '+d.nmea[0]+' ckerr '+d.ckerr[0]+'\\n'+"
     "' a2 '+d.kbps[1]+' kB/s ('+d.pct[1]+'%) nmea '+d.nmea[1]+' ckerr '+d.ckerr[1]+'\\n'+"
     "'Module     '+(d.mod0||'no PQTMVERNO reply on a1')+' / '+(d.mod1||'no reply on a2')+'\\n'+"
-    "'TAR        qual '+d.qual+'  bl '+f(d.bl,3)+' m (cfg '+(d.cfgbl/1000).toFixed(3)+')  acc '+f(d.acc,2)+' deg  sv '+d.nsat+'\\n'+"
-    "'Sensors    PPS a1 '+(d.pps[0]?'LOCK':'free')+' a2 '+(d.pps[1]?'LOCK':'free')+'  |B| '+f(d.B,1)+' uT  magT '+f(d.magT,1)+' C  imu/mag err '+d.errs[0]+'/'+d.errs[1]+'\\n'+"
-    "'Compass    hdg '+f(m,1)+' '+(d.magage<0?'no data':d.magage+'ms')+'  cal '+d.magcal+'  bridge '+(d.bvalid?f(d.bridge,1)+' uT':'measuring')+'  '+d.gate+'\\n'+"
+    "'TAR        qual '+d.qual+'  bl '+f(d.bl,3)+' m (cfg '+(d.cfgbl/1000).toFixed(3)+')  acc '+f(d.acc,2)+' deg  sv '+d.nsat+'  score '+f(d.gnssscore,0)+'  innov '+f(d.gnssinnov,1)+' deg  '+(d.fix?'gated ok':'gate: '+(d.gnssgate||'unfixed'))+'\\n'+"
+    "'Sensors    PPS a1 '+(d.pps[0]?'LOCK':'free')+' a2 '+(d.pps[1]?'LOCK':'free')+'  |B| '+f(d.B,1)+' uT  magT '+f(d.magT,1)+' C  imu/mag err '+d.errs[0]+'/'+d.errs[1]+'  shock '+(d.accshock?1:0)+' imuok '+(d.imuok?1:0)+'\\n'+"
+    "'Compass    hdg '+f(m,1)+' '+(d.magage<0?'no data':d.magage+'ms')+'  cal '+d.magcal+'  bridge '+(d.bvalid?f(d.bridge,1)+' uT':'measuring')+'  '+d.gate+'  score '+f(d.magscore,0)+'\\n'+"
     "'Output     N2K tx '+d.out[0]+' err '+d.out[1]+'  0183 tx '+d.out[2]+' @'+d.baud0183+'\\n'+"
     "'Config     bl '+d.cfgbl+' mm  dec '+d.dec+'  myaw '+d.myaw+'  hofs '+d.hofs+'\\n'+"
     "'System     free heap '+(d.heap/1024|0)+' kB  up '+d.up+'s';}"
@@ -290,6 +290,22 @@ static size_t build_json(char *buf, size_t cap)
     jb_num(&b, "bl", d.ext_baseline_m, 3);
     jb_num(&b, "acc", d.ext_acc_deg, 2);
     jb(&b, ",\"qual\":%d", d.ext_quality);
+    jb(&b, ",\"gnssfixed\":%s,\"gnssscore\":%.0f,\"magscore\":%.0f,"
+           "\"accshock\":%s,\"imuok\":%s,\"gnssreject\":%d,\"magreject\":%d",
+       d.gnss_fixed ? "true" : "false", (double)d.gnss_score, (double)d.mag_score,
+       d.acc_shock ? "true" : "false", d.imu_ok ? "true" : "false",
+       d.gnss_reject, d.mag_reject);
+    jb_num(&b, "gnssinnov", d.gnss_innov_deg, 2);
+    jb_num(&b, "maginnov", d.mag_innov_deg, 2);
+    {
+        char ggate[72];
+        size_t j = 0;
+        for (const char *q = d.gnss_gate; q && *q && j < sizeof ggate - 1; q++) {
+            ggate[j++] = (*q == '"' || *q == '\\' || (unsigned char)*q < 32) ? ' ' : *q;
+        }
+        ggate[j] = '\0';
+        jb(&b, ",\"gnssgate\":\"%s\"", ggate);
+    }
     {
         const hc_pps_stat_t *pa = hc_pps_status(0), *pb = hc_pps_status(1);
         jb(&b, ",\"pps\":[%d,%d]", pa->locked ? 1 : 0, pb->locked ? 1 : 0);
@@ -299,6 +315,11 @@ static size_t build_json(char *buf, size_t cap)
         jb_num(&b, "B", sqrtf(s->mag_last[0] * s->mag_last[0] +
                               s->mag_last[1] * s->mag_last[1] +
                               s->mag_last[2] * s->mag_last[2]), 1);
+        /* Raw sensor vector: the jig sweep CSV and an offline ellipsoid fit
+         * need the components, not just |B|. */
+        jb_num(&b, "magx", s->mag_last[0], 2);
+        jb_num(&b, "magy", s->mag_last[1], 2);
+        jb_num(&b, "magz", s->mag_last[2], 2);
         jb_num(&b, "magT", s->mag_temp_c, 1);
         jb(&b, ",\"errs\":[%lu,%lu]",
            (unsigned long)s->n_imu_read_err, (unsigned long)s->n_mag_read_err);
@@ -566,7 +587,7 @@ static esp_err_t handler_cmd(httpd_req_t *req)
         httpd_resp_sendstr(req, "ERR missing c= parameter\r\n");
         return ESP_OK;
     }
-    char line[256];
+    char line[512];
     url_decode(c + 2, line, sizeof line);
 
     char *rep = malloc(HC_CMD_REPLY_MAX);   /* 1.2 kB, plain internal RAM */

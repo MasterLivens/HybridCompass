@@ -31,6 +31,9 @@ const fixed = {
   gbaud: 460800, kbps: [2.3, 1.2], pct: [5, 3], nmea: [30011, 4], ckerr: [5086, 0],
   mod0: 'LC29HEANR11A03S_RSA', mod1: '',
   bl: 0.726, acc: 0.52, qual: 4,
+  gnssfixed: true, gnssscore: 100, magscore: 92,
+  gnssinnov: 0.3, maginnov: 0.5, accshock: false, imuok: true,
+  gnssreject: 0, magreject: 0, gnssgate: '',
   pps: [1, 0], B: 135.5, magT: 21.8, errs: [0, 0],
   magage: 19, bvalid: true, bridge: 12.3, gate: 'gate ok',
   out: [1234, 43, 6810], baud0183: 115200,
@@ -49,6 +52,9 @@ const suppressed = {
   gbaud: 460800, kbps: [2.1, 1.2], pct: [4, 3], nmea: [120, 2], ckerr: [20, 0],
   mod0: 'LC29HEANR11A03S_RSA', mod1: '',
   bl: null, acc: null, qual: 0,
+  gnssfixed: false, gnssscore: 0, magscore: 0,
+  gnssinnov: null, maginnov: null, accshock: false, imuok: true,
+  gnssreject: 0, magreject: 0, gnssgate: 'module not Fixed (qual=0 valid=0)',
   pps: [0, 0], B: 135.2, magT: 21.9, errs: [0, 0],
   magage: -1, bvalid: false, bridge: 0.0,
   gate: 'NOT CALIBRATED - long-press BOOT to start the 3-D calibration',
@@ -118,10 +124,14 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
         dx.indexOf('no reply on a2') >= 0);
   check('dx: TAR row shows measured baseline against the configured one',
         dx.indexOf('qual 4') >= 0 && dx.indexOf('bl 0.726 m (cfg 0.730)') >= 0);
+  check('dx: TAR row carries reliability score/innovation/gate state',
+        dx.indexOf('score 100') >= 0 && dx.indexOf('innov 0.3 deg') >= 0 &&
+        dx.indexOf('gated ok') >= 0);
   check('dx: sensors row PPS lock and errors',
         dx.indexOf('PPS a1 LOCK a2 free') >= 0 && dx.indexOf('imu/mag err 0/0') >= 0);
   check('dx: compass row carries heading age, cal state, bridge, gate',
-        dx.indexOf('hdg 217.5 19ms  cal stored  bridge 12.3 uT  gate ok') >= 0);
+        dx.indexOf('hdg 217.5 19ms  cal stored  bridge 12.3 uT  gate ok') >= 0 &&
+        dx.indexOf('score 92') >= 0);
   check('dx: output counters', dx.indexOf('N2K tx 1234 err 43') >= 0);
   check('dx: effective config values',
         dx.indexOf('bl 730 mm  dec -3  myaw -170.2') >= 0);
@@ -162,13 +172,15 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   /* ---- 1d: indoor MAG source: red GNSS needle must NOT masquerade as GNSS,
      * blue needle uses calibrated compass heading and tracks at true rate ---- */
   payload = Object.assign({}, fixed, {
-    src: 'MAG', valid: true, fix: false,
+    src: 'MAG', valid: true, fix: false, qual: 5,
     hdg_true: 214.5, hdg_mag: 217.5,
-    gnsshd: null, maghdg: 229.7, magcalhd: 217.5, magdec: -3.0
+    gnsshd: 64.8, maghdg: 229.7, magcalhd: 217.5, magdec: -3.0
   });
   await ctx.__tick();
-  check('indoor MAG: red GNSS needle is hidden (no phantom satellite needle)',
-        els.pin.style.opacity === '0');
+  check('indoor MAG: red GNSS needle is hidden even with a Float gnsshd value',
+        els.pin.style.opacity === '0' &&
+        els.lg.innerHTML.indexOf('GNSS -- (unfixed)') >= 0 &&
+        els.lg.innerHTML.indexOf('64.8') < 0);
   check('indoor MAG: blue needle uses calibrated heading, not raw diagnostic',
         near(ang(els.pin2), 214.5) &&
         els.lg.innerHTML.indexOf('MAG 217.5&#176; magnetic') >= 0);
@@ -184,14 +196,15 @@ vm.runInNewContext('(async function(){' + body + '})()', ctx);
   payload = suppressed;
   await ctx.__tick();
   check('suppressed: readout is blank, not 0', els.hdg.innerHTML === '--');
-  check('suppressed: GNSS needle parks on the raw float angle, dimmed',
-        near(ang(els.pin), 133.9) &&
-        els.pin.style.opacity === '0.45');
+  check('suppressed: GNSS needle hides when not Fixed (no raw float needle)',
+        els.pin.style.opacity === '0' &&
+        els.lg.innerHTML.indexOf('GNSS -- (unfixed)') >= 0 &&
+        els.lg.innerHTML.indexOf('133.9') < 0);
   check('suppressed: magnetic needle still shown (it is a measurement, not an output)',
         els.pin2.style.display !== 'none' &&
         near(ang(els.pin2), 323.5));
-  check('suppressed: legend still shows both raw angles',
-        els.lg.innerHTML.indexOf('GNSS 133.9&#176;') >= 0 &&
+  check('suppressed: legend shows MAG and marks GNSS unfixed',
+        els.lg.innerHTML.indexOf('GNSS -- (unfixed)') >= 0 &&
         els.lg.innerHTML.indexOf('MAG 326.5&#176;') >= 0);
   check('suppressed: says SUPPRESSED and no source',
         els.st.innerHTML.indexOf('SUPPRESSED') >= 0 &&

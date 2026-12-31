@@ -42,6 +42,7 @@ typedef struct {
     float roll_avg, roll_std;
     float pitch_avg, pitch_std;
     float b_avg, b_std;
+    float magx_avg, magy_avg, magz_avg;
     float gnss_qual, gnss_bl, gnss_acc;
     uint32_t quiet_ms;
     bool  valid;
@@ -281,6 +282,7 @@ typedef struct {
     int   n_mag, n_true, n_magcal, n_magraw;
     float rot_avg, rot_std, roll_avg, roll_std, pitch_avg, pitch_std;
     float b_avg, b_std;
+    float magx_avg, magy_avg, magz_avg;
     float gnss_qual, gnss_bl, gnss_acc;
 } sample_t;
 
@@ -290,9 +292,11 @@ static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
     out->mag_avg = out->true_avg = out->magcal_avg = out->magraw_avg = NAN;
     out->rot_avg = out->rot_std = out->roll_avg = out->roll_std = NAN;
     out->pitch_avg = out->pitch_std = out->b_avg = out->b_std = NAN;
+    out->magx_avg = out->magy_avg = out->magz_avg = NAN;
     out->gnss_qual = out->gnss_bl = out->gnss_acc = NAN;
     circ_t cmag = {0}, ctrue = {0}, ccal = {0}, craw = {0};
     lin_t lrot = {0}, lroll = {0}, lpitch = {0}, lb = {0};
+    lin_t lmx = {0}, lmy = {0}, lmz = {0};
     lin_t lqual = {0}, lbl = {0}, lacc = {0};
     int64_t last_ts = 0;
     bool saw_cal = false;
@@ -334,6 +338,11 @@ static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
             if (c.has_roll && isfinite(c.roll_deg)) lin_add(&lroll, c.roll_deg);
             if (c.has_pitch && isfinite(c.pitch_deg)) lin_add(&lpitch, c.pitch_deg);
             if (c.has_b && isfinite(c.b_uT)) lin_add(&lb, c.b_uT);
+            if (c.has_magvec) {
+                if (isfinite(c.magx_uT)) lin_add(&lmx, c.magx_uT);
+                if (isfinite(c.magy_uT)) lin_add(&lmy, c.magy_uT);
+                if (isfinite(c.magz_uT)) lin_add(&lmz, c.magz_uT);
+            }
             if (c.has_qual) lin_add(&lqual, (float)c.qual);
             if (c.has_bl && isfinite(c.bl_m)) lin_add(&lbl, c.bl_m);
             if (c.has_acc && isfinite(c.acc_deg)) lin_add(&lacc, c.acc_deg);
@@ -352,6 +361,9 @@ static void sample_dwell(float dwell_s, bool need_mag, sample_t *out)
     out->roll_avg = lin_mean(&lroll); out->roll_std = lin_std(&lroll);
     out->pitch_avg = lin_mean(&lpitch); out->pitch_std = lin_std(&lpitch);
     out->b_avg = lin_mean(&lb); out->b_std = lin_std(&lb);
+    out->magx_avg = lin_mean(&lmx);
+    out->magy_avg = lin_mean(&lmy);
+    out->magz_avg = lin_mean(&lmz);
     out->gnss_qual = lin_mean(&lqual);
     out->gnss_bl = lin_mean(&lbl);
     out->gnss_acc = lin_mean(&lacc);
@@ -420,6 +432,9 @@ static void run_test(const char *kind, float step, float dwell_s, float rpm,
         row.roll_avg = smp.roll_avg; row.roll_std = smp.roll_std;
         row.pitch_avg = smp.pitch_avg; row.pitch_std = smp.pitch_std;
         row.b_avg = smp.b_avg; row.b_std = smp.b_std;
+        row.magx_avg = smp.magx_avg;
+        row.magy_avg = smp.magy_avg;
+        row.magz_avg = smp.magz_avg;
         row.gnss_qual = smp.gnss_qual;
         row.gnss_bl = smp.gnss_bl;
         row.gnss_acc = smp.gnss_acc;
@@ -711,7 +726,8 @@ size_t jig_test_csv(char *buf, size_t cap)
         "magraw_avg_deg,raw_err_deg,"
         "rot_avg_dps,rot_std_dps,roll_avg_deg,roll_std_deg,"
         "pitch_avg_deg,pitch_std_deg,b_avg_uT,b_std_uT,quiet_ms,"
-        "gnss_qual,gnss_bl_m,gnss_acc_deg\n";
+        "gnss_qual,gnss_bl_m,gnss_acc_deg,"
+        "magx_uT,magy_uT,magz_uT\n";
     const size_t hl = strlen(hdr);
     if (hl + 1 >= cap) return 0;
     memcpy(buf, hdr, hl);
@@ -728,6 +744,7 @@ size_t jig_test_csv(char *buf, size_t cap)
         char ca[24], cd[24], ce[24], ra[24], re[24];
         char rta[24], rts[24], rla[24], rls[24], pia[24], pis[24], ba[24], bs[24];
         char gq[24], gbl[24], gacc[24];
+        char mx[24], my[24], mz[24];
         fmt_f(ma, sizeof ma, r->mag_avg);
         fmt_f(md, sizeof md, r->mag_delta);
         fmt_f(me, sizeof me, r->mag_err);
@@ -746,11 +763,14 @@ size_t jig_test_csv(char *buf, size_t cap)
         fmt_f(gq, sizeof gq, r->gnss_qual);
         fmt_f(gbl, sizeof gbl, r->gnss_bl);
         fmt_f(gacc, sizeof gacc, r->gnss_acc);
-        char line[704];
+        fmt_f(mx, sizeof mx, r->magx_avg);
+        fmt_f(my, sizeof my, r->magy_avg);
+        fmt_f(mz, sizeof mz, r->magz_avg);
+        char line[800];
         const int w = snprintf(line, sizeof line,
                                "%d,%.2f,%.3f,%.3f,%s,%s,%s,%s,%s,%s,%d,%d,%d,%s,"
                                "%s,%s,%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%lu,"
-                               "%s,%s,%s\n",
+                               "%s,%s,%s,%s,%s,%s\n",
                                r->idx, (double)r->target_deg, (double)r->motor_pos,
                                (double)r->motor_delta,
                                ma, md, me, ta, td, te,
@@ -758,7 +778,7 @@ size_t jig_test_csv(char *buf, size_t cap)
                                ca, cd, ce, r->n_magcal,
                                ra, re, rta, rts, rla, rls, pia, pis, ba, bs,
                                (unsigned long)r->quiet_ms,
-                               gq, gbl, gacc);
+                               gq, gbl, gacc, mx, my, mz);
         if (w > 0 && o + (size_t)w < cap) {
             memcpy(buf + o, line, (size_t)w);
             o += (size_t)w;

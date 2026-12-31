@@ -52,6 +52,11 @@ void hc_cfg_set_defaults(void)
     }
     g_cfg.mag_offset[0] = g_cfg.mag_offset[1] = g_cfg.mag_offset[2] = 0.0f;
     g_cfg.mag_scale[0] = g_cfg.mag_scale[1] = g_cfg.mag_scale[2] = 1.0f;
+    memset(g_cfg.mag_mat, 0, sizeof g_cfg.mag_mat);
+    for (int i = 0; i < 3; i++) {
+        g_cfg.mag_mat[i][i] = 1.0f;
+    }
+    g_cfg.mag_mat_set = true;
     g_cfg.mag_calibrated = false;
     g_cfg.mag_field_nominal_uT = 45.0f;
     g_cfg.tlm_port    = CONFIG_HC_UDP_TLM_PORT;
@@ -184,6 +189,32 @@ esp_err_t hc_cfg_load(void)
     get_f32(h, "mscx", &g_cfg.mag_scale[0]);
     get_f32(h, "mscy", &g_cfg.mag_scale[1]);
     get_f32(h, "mscz", &g_cfg.mag_scale[2]);
+    get_f32(h, "mfield", &g_cfg.mag_field_nominal_uT);
+    {
+        /* Full 3x3 matrix if present; old firmware stored only offset+diag
+         * scale, in which case the matrix is rebuilt from that diagonal. */
+        float m[3][3];
+        bool have_mat = true;
+        for (int r = 0; r < 3 && have_mat; r++) {
+            for (int c = 0; c < 3; c++) {
+                char key[8];
+                snprintf(key, sizeof key, "mm%d%d", r, c);
+                if (get_f32(h, key, &m[r][c]) != ESP_OK || !isfinite(m[r][c])) {
+                    have_mat = false;
+                    break;
+                }
+            }
+        }
+        if (have_mat) {
+            memcpy(g_cfg.mag_mat, m, sizeof m);
+        } else {
+            memset(g_cfg.mag_mat, 0, sizeof g_cfg.mag_mat);
+            for (int i = 0; i < 3; i++) {
+                g_cfg.mag_mat[i][i] = g_cfg.mag_scale[i];
+            }
+        }
+        g_cfg.mag_mat_set = true;
+    }
     if (nvs_get_u32(h, "mcal", &u) == ESP_OK && u == 1) {
         g_cfg.mag_calibrated = true;
     }
@@ -251,6 +282,14 @@ esp_err_t hc_cfg_save(void)
     put_f32(h, "mscx", g_cfg.mag_scale[0]);
     put_f32(h, "mscy", g_cfg.mag_scale[1]);
     put_f32(h, "mscz", g_cfg.mag_scale[2]);
+    put_f32(h, "mfield", g_cfg.mag_field_nominal_uT);
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            char key[8];
+            snprintf(key, sizeof key, "mm%d%d", r, c);
+            put_f32(h, key, g_cfg.mag_mat[r][c]);
+        }
+    }
     nvs_set_u32(h, "mcal", g_cfg.mag_calibrated ? 1 : 0);
     nvs_set_u32(h, "n2ksa", g_cfg.n2k_src_addr);
     nvs_set_u32(h, "nmbd", g_cfg.nmea0183_baud);
@@ -325,6 +364,14 @@ bool hc_magcal_finish(void)
         r += g_cfg.mag_offset[i] * g_cfg.mag_offset[i];
     }
     g_cfg.mag_field_nominal_uT = sqrtf(r);
+    /* Live min/max calibration has no cross-axis terms: keep the transform
+     * diagonal so old behaviour is preserved until an offline 3-D fit loads a
+     * full matrix. */
+    memset(g_cfg.mag_mat, 0, sizeof g_cfg.mag_mat);
+    for (int i = 0; i < 3; i++) {
+        g_cfg.mag_mat[i][i] = g_cfg.mag_scale[i];
+    }
+    g_cfg.mag_mat_set = true;
     g_cfg.mag_calibrated = true;
     hc_cfg_save();
     ESP_LOGI(TAG, "calibration stored: off=(%.1f, %.1f, %.1f) uT  "
@@ -377,6 +424,38 @@ void hc_cfg_sanitize(void)
     if (!isfinite(g_cfg.declination_deg) || fabsf(g_cfg.declination_deg) > 180.0f) {
         g_cfg.declination_deg = 0.0f;
         g_cfg.declination_set = false;
+    }
+    {
+        bool ok = isfinite(g_cfg.mag_field_nominal_uT) &&
+                  g_cfg.mag_field_nominal_uT > 5.0f &&
+                  g_cfg.mag_field_nominal_uT < 120.0f;
+        for (int i = 0; i < 3; i++) {
+            ok = ok && isfinite(g_cfg.mag_scale[i]) &&
+                 g_cfg.mag_scale[i] > 0.2f && g_cfg.mag_scale[i] < 5.0f;
+        }
+        if (!ok) {
+            g_cfg.mag_field_nominal_uT = 45.0f;
+            for (int i = 0; i < 3; i++) {
+                g_cfg.mag_scale[i] = 1.0f;
+            }
+        }
+        if (g_cfg.mag_mat_set) {
+            bool mok = true;
+            for (int r = 0; r < 3; r++) {
+                for (int c = 0; c < 3; c++) {
+                    if (!isfinite(g_cfg.mag_mat[r][c]) ||
+                        fabsf(g_cfg.mag_mat[r][c]) > 5.0f) {
+                        mok = false;
+                    }
+                }
+            }
+            if (!mok) {
+                memset(g_cfg.mag_mat, 0, sizeof g_cfg.mag_mat);
+                for (int i = 0; i < 3; i++) {
+                    g_cfg.mag_mat[i][i] = g_cfg.mag_scale[i];
+                }
+            }
+        }
     }
     if (g_cfg.tlm_port == 0) { g_cfg.tlm_port = CONFIG_HC_UDP_TLM_PORT; }
     if (g_cfg.web_port == 0) { g_cfg.web_port = CONFIG_HC_WEB_PORT; }

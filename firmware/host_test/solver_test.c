@@ -631,20 +631,164 @@ int main(void)
         CHECK(!isfinite(nav.heading_true_deg));
         CHECK(isfinite(d.best_heading_deg) && fabsf(d.best_heading_deg - 210.0f) < 0.01f);
 
-        /* Fixed heading (quality=4, fixed=true) must publish heading + offset */
-        g_now += 1000000;
-        hc_solver_imu(acc, gyr, 0.01f, g_now);
+        /* Fixed heading (quality=4, fixed=true) must publish heading + offset.
+         * A >10 deg jump now needs GNSS_CONFIRM_FRAMES (3) consistent samples
+         * before it is accepted, so a single bogus Fixed frame cannot snap it. */
         h.fixed = true;
         h.quality = 4;
         h.acc_heading_deg = 0.15f;
-        h.stamp_us = g_now;
-        hc_solver_ext_heading(&h);
+        for (int k = 0; k < 3; k++) {
+            g_now += 100000;
+            h.stamp_us = g_now;
+            hc_solver_ext_heading(&h);
+        }
         nav = hc_solver_nav();
         d = hc_solver_diag();
         CHECK(nav.valid && nav.gnss_fix && nav.src == HC_SRC_GNSS);
         CHECK(fabsf(hc_ang_diff_deg(nav.heading_true_deg, 215.0f)) < 0.2f);
         CHECK(isfinite(d.accepted_fix_deg) && fabsf(d.accepted_fix_deg - 210.0f) < 0.01f);
         g_cfg.heading_offset_deg = 0.0f;
+
+        /* P0-1: a single 20 deg GNSS outlier with a stationary gyro must be
+         * rejected (pending confirmation), not snap the published heading. */
+        hc_solver_init();
+        memset(&g_cfg, 0, sizeof g_cfg);
+        g_cfg.baseline_m = 0.73f;
+        g_cfg.declination_set = true;
+        g_cfg.declination_deg = -3.0f;
+        g_now = 5000000;
+        hc_solver_imu(acc, gyr, 0.01f, g_now);
+        h = (hc_ext_heading_t){
+            .valid = true, .fixed = true, .quality = 4, .used_sv = 20,
+            .heading_deg = 100.0f, .pitch_deg = 0.0f, .roll_deg = NAN,
+            .baseline_m = 0.73f, .acc_heading_deg = 0.4f, .acc_pitch_deg = 0.5f,
+            .stamp_us = g_now, .from_tar = true,
+        };
+        for (int k = 0; k < 3; k++) {
+            g_now += 50000;
+            hc_solver_imu(acc, gyr, 0.01f, g_now);
+            h.stamp_us = g_now;
+            hc_solver_ext_heading(&h);
+        }
+        const float h_good = hc_solver_nav().heading_true_deg;
+        /* one outlier frame 20 deg away */
+        g_now += 50000;
+        hc_solver_imu(acc, gyr, 0.01f, g_now);
+        h.heading_deg = 120.0f;
+        h.stamp_us = g_now;
+        hc_solver_ext_heading(&h);
+        const hc_nav_t nav_out = hc_solver_nav();
+        const hc_solver_diag_t d_out = hc_solver_diag();
+        CHECK(fabsf(hc_ang_diff_deg(nav_out.heading_true_deg, h_good)) < 0.5f);
+        CHECK(d_out.gnss_reject > 0);
+        CHECK(!isfinite(d_out.accepted_fix_deg) ||
+              fabsf(d_out.accepted_fix_deg - 100.0f) < 2.0f);
+
+        /* Accel shock rejects GNSS updates (P0-1). */
+        {
+            const float shock_acc[3] = { 0.0f, 0.0f, 14.0f };
+            g_now += 50000;
+            hc_solver_imu(shock_acc, gyr, 0.01f, g_now);
+            h.heading_deg = 100.0f;
+            h.stamp_us = g_now;
+            const float before = hc_solver_nav().heading_true_deg;
+            hc_solver_ext_heading(&h);
+            CHECK(hc_solver_diag().acc_shock);
+            CHECK(fabsf(hc_ang_diff_deg(hc_solver_nav().heading_true_deg, before)) < 0.5f);
+            CHECK(!hc_solver_nav().gnss_fix);
+        }
+    }
+
+    /* Full 3x3 soft-iron / axis-misalignment matrix: with a cross term the
+     * old diagonal-only calibration produced a sinusoidal heading error; the
+     * matrix must map the known raw vectors back to the true heading. */
+    {
+        hc_solver_init();
+        memset(&g_cfg, 0, sizeof g_cfg);
+        g_cfg.mag_calibrated = true;
+        g_cfg.mag_offset[0] = 10.0f;
+        g_cfg.mag_offset[1] = -5.0f;
+        g_cfg.mag_offset[2] = 2.0f;
+        g_cfg.mag_scale[0] = g_cfg.mag_scale[1] = g_cfg.mag_scale[2] = 1.0f;
+        /* A symmetric soft-iron distortion + cross-axis coupling. */
+        const float M[3][3] = {
+            { 1.05f, 0.12f, 0.03f },
+            { 0.12f, 0.92f, -0.04f },
+            { 0.03f, -0.04f, 1.02f },
+        };
+        memcpy(g_cfg.mag_mat, M, sizeof M);
+        g_cfg.mag_mat_set = true;
+        g_cfg.mag_field_nominal_uT = 45.0f;
+        g_cfg.declination_set = false;
+        g_cfg.mag_yaw_deg = g_cfg.mount_roll_deg = g_cfg.mount_pitch_deg = 0.0f;
+        const float acc[3] = { 0.0f, 0.0f, 9.81f };
+        const float gyr[3] = { 0.0f, 0.0f, 0.0f };
+        for (int k = 0; k < 4; k++) {
+            float psi = (float)k * 90.0f * HC_DEG2RAD;
+            /* Horizontal field c = [45 cos(psi), 45 sin(psi), 0] for heading psi
+             * (sensor y = port, atan2(Hy,Hx) = psi). Invert the matrix to get raw. */
+            float c[3] = { 45.0f * cosf(psi), 45.0f * sinf(psi), 0.0f };
+            const double D = acos(-1.0) / 180.0;
+            double det = M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1])
+                       - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0])
+                       + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+            float inv[3][3];
+            inv[0][0] = (M[1][1] * M[2][2] - M[1][2] * M[2][1]) / (float)det;
+            inv[0][1] = (M[0][2] * M[2][1] - M[0][1] * M[2][2]) / (float)det;
+            inv[0][2] = (M[0][1] * M[1][2] - M[0][2] * M[1][1]) / (float)det;
+            inv[1][0] = inv[0][1];
+            inv[1][1] = (M[0][0] * M[2][2] - M[0][2] * M[2][0]) / (float)det;
+            inv[1][2] = (M[0][2] * M[1][0] - M[0][0] * M[1][2]) / (float)det;
+            inv[2][0] = inv[0][2];
+            inv[2][1] = inv[1][2];
+            inv[2][2] = (M[0][0] * M[1][1] - M[0][1] * M[1][0]) / (float)det;
+            float raw[3];
+            for (int i = 0; i < 3; i++) {
+                raw[i] = inv[i][0] * c[0] + inv[i][1] * c[1] + inv[i][2] * c[2]
+                         + g_cfg.mag_offset[i];
+            }
+            (void)D;
+            g_now += 10000;
+            hc_solver_imu(acc, gyr, 0.01f, g_now);
+            hc_solver_mag(raw, g_now);
+            const hc_nav_t n = hc_solver_nav();
+            CHECK(n.mag_valid);
+            CHECK(fabsf(hc_ang_diff_deg(n.heading_mag_deg, (float)k * 90.0f)) < 0.05f);
+        }
+        g_cfg.mag_mat_set = false;
+    }
+
+    /* Static gyro-bias observer: a 0.45 deg/s residual rate at rest must be
+     * learned and ROT must decay to ~0, otherwise the jig's QUIET wait times
+     * out at every point (report 2026-12-31 section 7.3). */
+    {
+        hc_solver_init();
+        memset(&g_cfg, 0, sizeof g_cfg);
+        g_cfg.mag_calibrated = true;
+        g_cfg.declination_set = true;
+        g_cfg.declination_deg = 0.0f;
+        g_cfg.mag_yaw_deg = 0.0f;
+        g_cfg.mount_roll_deg = g_cfg.mount_pitch_deg = 0.0f;
+        g_cfg.mag_offset[0] = g_cfg.mag_offset[1] = g_cfg.mag_offset[2] = 0.0f;
+        g_cfg.mag_scale[0] = g_cfg.mag_scale[1] = g_cfg.mag_scale[2] = 1.0f;
+        g_cfg.mag_field_nominal_uT = 45.0f;
+        const float acc[3] = { 0.0f, 0.0f, 9.81f };
+        /* gyro Z = -0.45 deg/s => clockwise heading rate +0.45 deg/s (bench offset) */
+        const float gyr[3] = { 0.0f, 0.0f, (float)(-0.45 * HC_DEG2RAD) };
+        const float raw[3] = { 45.0f, 0.0f, 0.0f };
+        g_now = 20000000;
+        for (int i = 0; i < 2000; i++) {           /* 20 s at 100 Hz */
+            g_now += 10000;
+            hc_solver_imu(acc, gyr, 0.01f, g_now);
+            if ((i % 10) == 0) {
+                hc_solver_mag(raw, g_now);
+            }
+        }
+        const hc_nav_t n = hc_solver_nav();
+        printf("gyro-bias observer: rot=%.4f deg/s heading=%.3f deg\n",
+               (double)(n.rot_rads * HC_RAD2DEG), (double)n.heading_true_deg);
+        CHECK(fabsf(n.rot_rads * HC_RAD2DEG) < 0.05f);
+        CHECK(fabsf(hc_ang_diff_deg(n.heading_true_deg, 0.0f)) < 1.0f);
     }
 
     /* ---- EKF covariance stability (regression: the update used p10-K1*p10 /

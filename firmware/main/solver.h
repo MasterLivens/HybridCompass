@@ -91,6 +91,19 @@ typedef struct {
      * "|B|=... outside ...", ...).  Empty string = last measurement ACCEPTED.
      * Without this the only symptom on screen is a missing needle. */
     char    mag_gate[64];
+    /* Reliability gates (2026-12-31 afternoon report): GNSS and magnetometer
+     * scores, last innovations, shock/IMU health, reject counters and gate text.
+     * Page/debug tools use these to explain why a source is trusted or not. */
+    float   gnss_score, mag_score;       /* 0..100                              */
+    float   gnss_innov_deg;              /* GNSS - EKF prediction, deg (NAN=no) */
+    float   mag_innov_deg;               /* mag  - EKF prediction, deg (NAN=no) */
+    bool    gnss_fixed;                  /* qual=4 and passed bl/acc/IMU gates  */
+    bool    gnss_acc_ok;
+    bool    gnss_bl_ok;
+    bool    acc_shock;                   /* |acc| departure / recent bump       */
+    bool    imu_ok;                      /* IMU fresh                           */
+    int     gnss_reject, mag_reject;     /* frames skipped by reliability gates */
+    char    gnss_gate[64];               /* reason when GNSS frame rejected     */
 } hc_solver_diag_t;
 
 void hc_solver_init(void);

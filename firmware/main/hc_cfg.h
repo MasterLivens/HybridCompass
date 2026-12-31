@@ -77,9 +77,16 @@ typedef struct {
     float declination_deg;    /* magnetic variation, E positive          */
     bool  declination_set;    /* user entered a legal value -> HDT ok    */
 
-    /* magnetometer calibration (offset + per-axis scale) */
+    /* magnetometer calibration: c = M * (mag - offset).
+     * Legacy diagonal calibration keeps using magic_scale; the 3x3 matrix adds
+     * cross-axis soft-iron / sensor-axis-misalignment correction (the 1st/2nd
+     * harmonic residual seen on the turntable cannot be represented by per-axis
+     * scale alone). mag_mat_set distinguishes a loaded matrix from a memset
+     * config in host tests that only sets mag_scale. */
     float mag_offset[3];
     float mag_scale[3];
+    float mag_mat[3][3];
+    bool  mag_mat_set;
     bool  mag_calibrated;
     float mag_field_nominal_uT;
 

@@ -741,6 +741,7 @@ static void cmd_help(out_t *o)
            "  CAL START | STOP | STATUS | REC ON|OFF | LOAD OFF=x,y,z SC=a,b,c FIELD=n\r\n"
            "  MAGSNAP                          (one $HCMAG raw-sample line)\r\n"
            "  REINIT SENS | GNSS | ALL               (re-probe I2C / re-arm the rawx stream)\r\n"
+           "  GNSS RECOVER | STATUS                 (re-send LC29H init / reliability gate info)\r\n"
            "  TLM [HOST=ip PORT=n RATE=hz ON OFF STATUS]\r\n"
            "  WIFI [MODE=STA|AP|OFF SSID=x PASS=y SIP=ip APSSID=x APPASS=y APCH=n TXP=n]\r\n"
            "       [ON OFF RECONNECT STATUS]   AP role = the device makes its own net\r\n"
@@ -878,7 +879,7 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
     }
     out[0] = '\0';
 
-    char buf[160];
+    char buf[384];
     snprintf(buf, sizeof buf, "%s", line ? line : "");
     char *s = ltrim(buf);
     /* strip a trailing CR/LF and an optional NMEA-style trailer */
@@ -1033,33 +1034,80 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
                 ok(&o, "mag recorder off");
             }
         } else if (word(rest, "LOAD")) {
-            /* Offline-fit write-back: host mag_fit.py computes offset/scale from
-             * an archived rotation file; numbers are applied unchanged, clamped
-             * to physical sanity so a typo cannot poison the chain. */
-            float off[3], sc[3], field = 0.0f;
+            /* Offline-fit write-back: host mag_fit.py computes offset/scale (or
+             * a full 3x3 soft-iron / axis-misalignment matrix) from an archived
+             * rotation file; numbers are clamped to physical sanity so a typo
+             * cannot poison the chain. MAT is optional and keeps SC for legacy
+             * clients; if MAT is given SC may be omitted (diag is taken from it). */
+            float off[3] = { 0 }, sc[3] = { 0 }, field = 0.0f;
+            float mat[3][3] = {{ 0 }};
             char *q = strstr(rest, "OFF=");
             char *qs = strstr(rest, "SC=");
             char *qf = strstr(rest, "FIELD=");
-            bool good = q && qs && qf;
+            char *qm = strstr(rest, "MAT=");
+            bool has_sc = qs != NULL, has_mat = qm != NULL;
+            bool good = q && qf && (has_sc || has_mat);
             if (good) {
                 good = (sscanf(q + 4, "%f,%f,%f", &off[0], &off[1], &off[2]) == 3 &&
-                        sscanf(qs + 3, "%f,%f,%f", &sc[0], &sc[1], &sc[2]) == 3 &&
                         sscanf(qf + 6, "%f", &field) == 1);
+            }
+            if (good && has_sc) {
+                good = sscanf(qs + 3, "%f,%f,%f", &sc[0], &sc[1], &sc[2]) == 3;
+            }
+            if (good && has_mat) {
+                good = sscanf(qm + 4,
+                              "%f,%f,%f,%f,%f,%f,%f,%f,%f",
+                              &mat[0][0], &mat[0][1], &mat[0][2],
+                              &mat[1][0], &mat[1][1], &mat[1][2],
+                              &mat[2][0], &mat[2][1], &mat[2][2]) == 9;
             }
             if (good) {
                 for (int i = 0; i < 3 && good; i++) {
-                    good = isfinite(off[i]) && isfinite(sc[i]) &&
-                           fabsf(off[i]) < 200.0f && sc[i] > 0.2f && sc[i] < 5.0f;
+                    good = isfinite(off[i]) && fabsf(off[i]) < 200.0f;
+                }
+                if (has_sc) {
+                    for (int i = 0; i < 3 && good; i++) {
+                        good = isfinite(sc[i]) && sc[i] > 0.2f && sc[i] < 5.0f;
+                    }
+                }
+                if (has_mat) {
+                    for (int r = 0; r < 3 && good; r++) {
+                        for (int c = 0; c < 3 && good; c++) {
+                            good = isfinite(mat[r][c]) && fabsf(mat[r][c]) < 5.0f;
+                        }
+                    }
+                    /* Reject singular/mirror transforms: a soft-iron map is an
+                     * invertible positive-orientation matrix with sane scale. */
+                    if (good) {
+                        const float det =
+                            mat[0][0] * (mat[1][1] * mat[2][2] - mat[1][2] * mat[2][1]) -
+                            mat[0][1] * (mat[1][0] * mat[2][2] - mat[1][2] * mat[2][0]) +
+                            mat[0][2] * (mat[1][0] * mat[2][1] - mat[1][1] * mat[2][0]);
+                        good = isfinite(det) && det > 0.05f && det < 125.0f;
+                    }
                 }
                 good = good && isfinite(field) && field > 5.0f && field < 120.0f;
             }
             if (!good) {
-                err(&o, "CAL LOAD needs OFF=x,y,z SC=a,b,c FIELD=n (|off|<200, 0.2<sc<5, 5<FIELD<120)");
+                err(&o, "CAL LOAD needs OFF=x,y,z FIELD=n and SC=a,b,c or MAT=9 values "
+                       "(|off|<200, 0.2<sc<5, det>0, 5<FIELD<120)");
             } else {
                 for (int i = 0; i < 3; i++) {
                     g_cfg.mag_offset[i] = off[i];
-                    g_cfg.mag_scale[i]  = sc[i];
                 }
+                if (has_mat) {
+                    memcpy(g_cfg.mag_mat, mat, sizeof mat);
+                    for (int i = 0; i < 3; i++) {
+                        g_cfg.mag_scale[i] = mat[i][i];
+                    }
+                } else {
+                    memset(g_cfg.mag_mat, 0, sizeof g_cfg.mag_mat);
+                    for (int i = 0; i < 3; i++) {
+                        g_cfg.mag_mat[i][i] = sc[i];
+                        g_cfg.mag_scale[i]  = sc[i];
+                    }
+                }
+                g_cfg.mag_mat_set = true;
                 g_cfg.mag_field_nominal_uT = field;
                 g_cfg.mag_calibrated = true;
                 hc_cfg_save();
@@ -1072,6 +1120,12 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
                 g_cfg.mag_calibrated ? "yes" : "no",
                 (double)g_cfg.mag_offset[0], (double)g_cfg.mag_offset[1], (double)g_cfg.mag_offset[2],
                 (double)g_cfg.mag_scale[0], (double)g_cfg.mag_scale[1], (double)g_cfg.mag_scale[2]);
+            app(&o, "CAL MAT=(%.4f,%.4f,%.4f;%.4f,%.4f,%.4f;%.4f,%.4f,%.4f) field=%.1f uT %s\r\n",
+                (double)g_cfg.mag_mat[0][0], (double)g_cfg.mag_mat[0][1], (double)g_cfg.mag_mat[0][2],
+                (double)g_cfg.mag_mat[1][0], (double)g_cfg.mag_mat[1][1], (double)g_cfg.mag_mat[1][2],
+                (double)g_cfg.mag_mat[2][0], (double)g_cfg.mag_mat[2][1], (double)g_cfg.mag_mat[2][2],
+                (double)g_cfg.mag_field_nominal_uT,
+                g_cfg.mag_mat_set ? "full" : "legacy");
         } else {
             err(&o, "CAL needs START | STOP | STATUS");
         }
@@ -1085,6 +1139,27 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
             app(&o, "%s", line);
         } else {
             err(&o, "snapshot failed");
+        }
+    } else if ((rest = word(s, "GNSS"))) {
+        if (!rest || !*rest || word(rest, "RECOVER") || word(rest, "REINIT")) {
+            /* Re-send the volatile LC29H init commands (PQTMVERNO, PQTMTAR
+             * enable, GGA/GSV/RMC rates) without trying an unverified reset
+             * command. Used manually or by the automatic 30 s recovery. */
+            for (int a = 0; a < 2; a++) {
+                hc_gnss_enable_stream(a, true);
+            }
+            ok(&o, "GNSS recover: init commands re-sent (TAR/NMEA enable)");
+        } else if (word(rest, "STATUS")) {
+            hc_solver_diag_t d = hc_solver_diag();
+            app(&o, "GNSS source quality=%d  fixed_gate=%d  acc_ok=%d  bl_ok=%d  score=%.0f  "
+                    "bl=%.3f m  acc=%.2f deg  innov=%.2f deg  reject=%d  gate=%s\r\n",
+                d.ext_quality, d.gnss_fixed ? 1 : 0, d.gnss_acc_ok ? 1 : 0,
+                d.gnss_bl_ok ? 1 : 0, (double)d.gnss_score,
+                (double)d.ext_baseline_m, (double)d.ext_acc_deg,
+                (double)d.gnss_innov_deg, d.gnss_reject,
+                d.gnss_gate[0] ? d.gnss_gate : "ok");
+        } else {
+            err(&o, "GNSS needs RECOVER | STATUS");
         }
     } else if ((rest = word(s, "REINIT")) || (rest = word(s, "RESET"))) {
         /* A bare REINIT means "everything": on the bench that is what people mean
