@@ -275,6 +275,44 @@ def parse_hclp1(line):
         return None
 
 
+def parse_hclpi(line):
+    if not line.startswith('$HCLPI,'):
+        return None
+    body = line[1:].split('*')[0]
+    p = body.split(',')
+    if len(p) < 12:
+        return None
+    try:
+        return {
+            'hi_roll': float(p[1]), 'hi_pitch': float(p[2]),
+            'gx': float(p[3]), 'gy': float(p[4]), 'gz': float(p[5]),
+            'ax': float(p[6]), 'ay': float(p[7]), 'az': float(p[8]),
+            'mx': float(p[9]), 'my': float(p[10]), 'mz': float(p[11]),
+        }
+    except (ValueError, IndexError):
+        return None
+
+
+def fetch_cal(compass):
+    import re
+    cal = http_text(compass.rstrip('/') + '/cmd?c=' + urllib.parse.quote('CAL STATUS'), 5.0)
+    cfg = http_text(compass.rstrip('/') + '/cmd?c=' + urllib.parse.quote('CFG'), 5.0)
+    out = {'cal_text': cal, 'cfg_text': cfg}
+    m = re.search(r'offsets=\(([-0-9.]+),\s*([-0-9.]+),\s*([-0-9.]+)\)', cal)
+    if m:
+        out['off'] = [float(m.group(i)) for i in (1, 2, 3)]
+    m = re.search(r'scales=\(([-0-9.]+),\s*([-0-9.]+),\s*([-0-9.]+)\)', cal)
+    if m:
+        out['scale'] = [float(m.group(i)) for i in (1, 2, 3)]
+    m = re.search(r'MYAW=([-0-9.]+)', cfg)
+    if m:
+        out['myaw'] = float(m.group(1))
+    m = re.search(r'DEC=([-0-9.]+)', cfg)
+    if m:
+        out['dec'] = float(m.group(1))
+    return out
+
+
 def interp_pos(hist, t):
     if not hist:
         return None, None
@@ -312,12 +350,13 @@ def nearest_compass(hist, t):
 
 
 def collect_t5(jig, compass, outdir, pc_ip, speeds=(10.0, 20.0, 30.0),
-               cycles=2, turns=1.0, pause=2.0, acc=0x32):
+               cycles=2, turns=1.0, pause=2.0, acc=0x32, tag=''):
     # Ensure compass pushes UDP telemetry to this PC.
     r = http_text(compass.rstrip('/') + '/cmd?c=' + urllib.parse.quote(
         'TLM HOST=%s PORT=18100 RATE=20 ON' % pc_ip), 5.0)
     print('TLM:', r.splitlines()[0])
 
+    calinfo = fetch_cal(compass)
     jig_hist = PollHistory(jig.rstrip('/') + '/status.json', 0.08)
     c_hist = PollHistory(compass.rstrip('/') + '/status.json', 0.20)
     jig_hist.start()
@@ -334,6 +373,7 @@ def collect_t5(jig, compass, outdir, pc_ip, speeds=(10.0, 20.0, 30.0),
     rows = []
     seg_id = 0
     t0 = time.time()
+    last_hclpi = {}
 
     for speed in speeds:
         for cyc in range(cycles):
@@ -356,15 +396,27 @@ def collect_t5(jig, compass, outdir, pc_ip, speeds=(10.0, 20.0, 30.0),
                     except socket.timeout:
                         continue
                     now = time.time()
+                    rec1 = None
+                    rec2 = None
                     for ln in data.decode('ascii', 'replace').split('\r\n'):
-                        rec = parse_hclp1(ln)
-                        if rec is None:
-                            continue
-                        rec.update({'t_pc': now, 'seg_id': seg_id,
-                                    'speed': speed, 'dir': label,
-                                    'cycle': cyc + 1,
-                                    'elapsed': now - t_cmd})
-                        rows.append(rec)
+                        if ln.startswith('$HCLP1,'):
+                            rec1 = parse_hclp1(ln)
+                        elif ln.startswith('$HCLPI,'):
+                            rec2 = parse_hclpi(ln)
+                    if rec2 is not None:
+                        last_hclpi = rec2
+                    if rec1 is None:
+                        continue
+                    rec = dict(rec1)
+                    if rec2 is not None:
+                        rec.update(rec2)
+                    elif last_hclpi:
+                        rec.update(last_hclpi)
+                    rec.update({'t_pc': now, 'seg_id': seg_id,
+                                'speed': speed, 'dir': label,
+                                'cycle': cyc + 1,
+                                'elapsed': now - t_cmd})
+                    rows.append(rec)
                 stop_resp = jcmd(jig, 'MOTOR STOP')
                 seg['t_stop'] = time.time()
                 segments.append(seg)
@@ -410,12 +462,17 @@ def collect_t5(jig, compass, outdir, pc_ip, speeds=(10.0, 20.0, 30.0),
               'seq', 't_ms', 'valid', 'fix', 'mag_valid', 'decl_set', 'src',
               'hdg_true', 'hdg_mag', 'rot', 'roll', 'pitch', 'nsat',
               'jig_pos', 'jig_t', 'magcalhd_http', 'mag_src_http',
-              'mag_fix_http', 'qual_http', 'bl_http', 'acc_http', 'magcal_t']
-    path = os.path.join(outdir, 't5_dynamic_20261231.csv')
+              'mag_fix_http', 'qual_http', 'bl_http', 'acc_http', 'magcal_t',
+              'hi_roll', 'hi_pitch', 'gx', 'gy', 'gz', 'ax', 'ay', 'az',
+              'mx', 'my', 'mz']
+    path = os.path.join(outdir, 't5_dynamic%s_20261231.csv' % tag)
     write_csv(path, out, fields)
     seg_fields = ['id', 'speed', 'dir', 'cycle', 'duration', 't_cmd', 't_stop']
-    spath = os.path.join(outdir, 't5_segments_20261231.csv')
+    spath = os.path.join(outdir, 't5_segments%s_20261231.csv' % tag)
     write_csv(spath, segments, seg_fields)
+    calpath = os.path.join(outdir, 't5_cal%s_20261231.json' % tag)
+    with open(calpath, 'w') as f:
+        json.dump(calinfo, f, indent=1)
 
     # compass HTTP history CSV (for magnetometer dynamic analysis)
     ch_rows = []
@@ -432,7 +489,7 @@ def collect_t5(jig, compass, outdir, pc_ip, speeds=(10.0, 20.0, 30.0),
     cfields = ['t_pc', 'jig_pos', 'jig_t', 'src', 'valid', 'fix',
                'hdg_true', 'hdg_mag', 'magcalhd', 'rot', 'roll', 'pitch',
                'qual', 'bl', 'acc']
-    cpath = os.path.join(outdir, 't5_compass_http_20261231.csv')
+    cpath = os.path.join(outdir, 't5_compass_http%s_20261231.csv' % tag)
     write_csv(cpath, ch_rows, cfields)
 
     # return motor to start (net drift compensation)
@@ -452,15 +509,19 @@ def main():
     ap.add_argument('--pc-ip', default='10.11.71.5')
     ap.add_argument('--hold', type=float, default=60.0)
     ap.add_argument('--cycles', type=int, default=2)
+    ap.add_argument('--turns', type=float, default=1.0)
     ap.add_argument('--speeds', default='10,20,30')
+    ap.add_argument('--tag', default='')
+    ap.add_argument('--acc', type=lambda x: int(x, 0), default=0x32)
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
     if a.test in ('t3', 'all'):
         collect_t3(a.jig, a.compass, a.outdir)
     if a.test in ('t5', 'all'):
         speeds = tuple(float(x) for x in a.speeds.split(',') if x.strip())
+        tag = ('_' + a.tag) if a.tag else ''
         collect_t5(a.jig, a.compass, a.outdir, a.pc_ip, speeds=speeds,
-                   cycles=a.cycles)
+                   cycles=a.cycles, turns=a.turns, acc=a.acc, tag=tag)
     if a.test in ('t7', 'all'):
         collect_t7(a.jig, a.compass, a.outdir, hold=a.hold)
 

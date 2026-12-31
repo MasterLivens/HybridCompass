@@ -1,0 +1,16 @@
+{
+ "cal_text": "CAL idle rec=off n=0 calibrated=yes offsets=(1.9, -10.9, -1.4) scales=(0.987, 0.948, 1.074)\r\nCAL MAT=(0.9867,0.0000,0.0000;0.0000,0.9478,0.0000;0.0000,0.0000,1.0735) field=45.0 uT full",
+ "cfg_text": "CFG L=1.100 m (NVS bl)\r\nCFG HOF=0.00 deg  MYAW=99.30 deg  MRR=+0.00 deg  MRP=+0.00 deg\r\nCFG DEC=-3.00 deg (set)  MAGCAL=yes  N2K SA=4  NMEA0183=4800 baud\r\n  SET L=1100.00 mm   # baseline length\r\n  SET HOF=0.00 deg   # baseline-to-bow offset\r\n  SET MYAW=99.30 deg   # compass X-axis yaw\r\n  SET MRR=0.00 deg   # mount roll offset\r\n  SET MRP=0.00 deg   # mount pitch offset\r\n  SET DEC=-3.00 deg   # magnetic declination\r\nCFG net role=STA  STA ssid='LivensPhone' sip=''  AP ssid='HCbench' pass=set ch=6\r\nCFG net max TX power=60 (0.25 dBm steps, 0 = driver default)\r\nCFG TLM=on host='10.11.71.5' port=18100 rate=20 Hz  CMD port=18101  WEB port=80  radio in build=yes",
+ "off": [
+  1.9,
+  -10.9,
+  -1.4
+ ],
+ "scale": [
+  0.987,
+  0.948,
+  1.074
+ ],
+ "myaw": 99.3,
+ "dec": -3.0
+}

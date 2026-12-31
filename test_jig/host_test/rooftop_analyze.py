@@ -3,6 +3,7 @@
 import csv
 import math
 import os
+import sys
 from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -227,16 +228,16 @@ def segment_metrics(pts):
             'res_max': maxabs, 'd': d}
 
 
-def analyze_t5():
-    segs = {int(float(r['id'])): r for r in load_csv('t5_segments_20261231.csv')}
+def analyze_t5(tag=''):
+    segs = {int(float(r['id'])): r for r in load_csv('t5_segments%s_20261231.csv' % tag)}
     for r in segs.values():
         for k in ('speed', 'duration', 't_cmd', 't_stop', 'cycle'):
             r[k] = float(r[k])
-    dyn = load_csv('t5_dynamic_20261231.csv')
+    dyn = load_csv('t5_dynamic%s_20261231.csv' % tag)
     print('\n=== T5 dynamic GNSS (UDP $HCLP1) & magnetometer (HTTP) ===')
     print('seg spd dir cyc | GNSS n rate_h rate_jig ratio slope res_rms res_max d_off | MAG n rate_h rate_jig ratio slope res_rms res_max d_off')
     # collect per-segment points for GNSS and magnetometer
-    http = load_csv('t5_compass_http_20261231.csv')
+    http = load_csv('t5_compass_http%s_20261231.csv' % tag)
     by_seg_gnss = defaultdict(list)
     by_seg_mag = defaultdict(list)
     for r in dyn:
@@ -338,6 +339,10 @@ def analyze_t5():
 
 
 if __name__ == '__main__':
-    analyze_t3()
-    analyze_t5()
-    analyze_t7()
+    tag = ('_' + sys.argv[1]) if len(sys.argv) > 1 else ''
+    if tag:
+        analyze_t5(tag)
+    else:
+        analyze_t3()
+        analyze_t5()
+        analyze_t7()
