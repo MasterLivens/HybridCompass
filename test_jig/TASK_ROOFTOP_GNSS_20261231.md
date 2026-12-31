@@ -7,6 +7,8 @@
 > `test_jig/TEST_REPORT_MAG_INDOOR_20261230.md`、`test_jig/TASK_ROOFTOP_GNSS_20261231.md`。
 > 当前基线：罗经 `firmware` commit `38b75d0`（IMU 自恢复），治具 `5f01ce8`
 > （QUIET 1.0°/s、GNSS fix 门控、CSV 加 `gnss_qual/gnss_bl_m/gnss_acc_deg`）。
+> **2026-12-31 现场工作树注意**：`firmware/main/` 还有未提交修改（见 §1.5.1），
+> 接手先核对 diff；治具 `5f01ce8` 已 OTA，但归零后尚未用它重跑完整 MAG baseline。
 
 ---
 
@@ -42,6 +44,53 @@
 
 ---
 
+## 1.5 已完成测试基线与当前现场状态（2026-12-31 补充，下一会话先看）
+
+### 1.5.1 当前设备在线状态（实际抓取）
+
+- 两台设备都已切到手机热点 **`LivensPhone`**，PC 也在同一热点：
+  - **罗经 IP：`10.11.71.244`**（当前 `src=MAG`、`valid=true`、`fix=false` 室内；
+    `hdg_mag≈325.8°`，`magcalhd≈331.1°`，`roll≈-0.31°`，`pitch≈-0.28°`，
+    `rot≈0.15°/s`，`B≈44.4 µT`，`magcal=stored`，`slot=ota_0`）
+  - **治具 IP：`10.11.71.104`**（`m_ok=true`，`m_pos≈0.01°`，`sensor DO=1 blocked`，
+    `edges=50`，`COMPASS HOST=10.11.71.244` 已存 NVS，`slot=ota_0`）
+- 两个工程的本地 overlay `sdkconfig.local.defaults` 已改为 `LivensPhone`
+  （密码在本地 git-ignored 文件里，不在文档中）；换 IP 时：
+  - 罗经/治具的旧地址 192.168.6.242 / 192.168.6.164 已失效（那是 LivensOffice2）；
+  - 用 `python firmware/host_test/discover.py` 或治具 AP `HCjig` / `192.168.4.1`
+    兜底；罗经若 Wi-Fi 掉线需现场热点/应急 USB。
+- 当前工作树有未提交的 `firmware/main/` 修改（`hc_cfg.*/hc_cmd.c/hc_web.c/
+  solver.c`）；下一会话先 `git status`/`git diff` 确认是否为现场参数调试改动，
+  不要直接丢弃。
+
+### 1.5.2 已完成的室内测试（背景基线，不代表楼顶结果）
+
+| 测试 | 结果 | 数据文件 |
+|---|---|---|
+| 初始 MAG sweep (settle 0.35s, ratio6) | MAG RMS 8.78°/max 14.87° | `test_data/mag_sweep_indoor_20261230.csv` |
+| SETTLE=4.0s | MAG RMS 6.40°/max 12.29° | `mag_sweep_indoor_settle4s_20261230.csv` |
+| QUIET 改进版（QUIET=0.8, 旧 0.5°/s 门限） | MAG RMS 5.75°/max 11.42°，**MAGCAL RMS 5.41°/max 10.44°** | `mag_sweep_quiet_20261230.csv` |
+| `MOTOR HOME` 后复测（2026-12-31 10:44） | **MAG RMS 6.89°/max 12.00°，MAGCAL RMS 5.83°/max 11.28°** | `mag_sweep_homed_20261231.csv` |
+
+关键结论（下楼顶前必读）：
+- **`magcal_err` 与 `mag_err` 逐点趋势一致、量级接近**（直读磁 5.4–5.8° vs 发布
+  5.7–6.9° RMS）→ 剩余误差主要来自磁力计校准模型/随角度磁场/倾斜，不是 EKF 滞后；
+- 2026-12-31 10:44 那次归零复测是在 `5f01ce8`（QUIET 改 1.0°/s）之前跑的吗？
+  **注意**：该 CSV 的多数 `quiet_ms≈15xxx ms`（旧 0.5°/s 门限导致 15 s 超时），
+  `5f01ce8` 已将阈值改 1.0°/s 并加 GNSS 门控；**归零后尚未用 5f01ce8 重新跑过
+  一轮完整 MAG baseline**，楼顶前/后建议先补一轮干净数据。
+- IMU 夹具振动基线：
+  - 静止极静（roll/pitch p2p 0.005–0.013°，acc σ~0.005–0.007 m/s²）；
+  - 30° 点动后停后仍有扭转振荡，紧固后 roll/pitch/加速度 p2p 明显下降
+    （0.294→0.117°，0.354→0.116 m/s²），但 gyro Z p2p 仍 ~22.6°/s、约 4.4 s 衰减；
+    `imu_move_tight_20261230.csv`、`imu_move_20261230_p0.csv`、`imu_static_20261230_p0.csv`；
+  - 2026-12-31 紧固后曾出现 `STAT imu=none`（`src=NONE`），`REINIT SENS` 可恢复，
+    `38b75d0` 已加 IMU 自恢复；楼顶仍需持续观察 `imu=`。
+- `MOTOR HOME` 已由新治具固件实现并通过一次实测（上升沿停止 + `0A` 清零；需注意
+  停止瞬间边沿可能抖动/过冲，稳定后确认 `sensor DO=1` 与 `m_pos≈0`）。
+
+---
+
 ## 2. 权限与工作方式
 
 - 可以修改 `firmware/`、`test_jig/`、`host_test/`；改完按仓库流程 build/OTA
@@ -52,12 +101,14 @@
     `curl -X POST --data-binary "@build_local/test_jig.bin" http://<jigIP>/ota`。
 - 改了 `firmware/main/*.c` 必须跑 `sh host_test/run_host_tests.sh`（宿主测试 +
   语法扫描）；治具改动至少 build 通过并确认网页/Command 可用。
-- 网络设备地址可能变，用 `python host_test/discover.py` 找；当前参考：
-  - 罗经 `192.168.6.242`（mDNS `hybridcompass-d1d0.local`）
-  - 治具 `192.168.6.164`（AP 兜底 `HCjig` / `jig12345` / `192.168.4.1`）
-- **Wi-Fi 警告**：罗经默认 STA 热点是 `LivensOffice2`（编译时配置/ NVS）。
-  去楼顶要么保持同名同密码热点，要么出发前确认罗经 NVS 已有目标热点凭据；
-  否则无 USB 时改网困难。建议带 USB-C 数据线作应急。
+- 网络设备地址可能变，用 `python host_test/discover.py` 找；**2026-12-31 当前已切到
+  `LivensPhone` 热点**：
+  - 罗经 `10.11.71.244`
+  - 治具 `10.11.71.104`（AP 兜底 `HCjig` / `jig12345` / `192.168.4.1`）
+  - 旧地址 `192.168.6.242` / `192.168.6.164`（LivensOffice2）已失效
+- **Wi-Fi 警告**：两个工程的 `sdkconfig.local.defaults` 已本地改为 `LivensPhone`；
+  罗经 NVS 已有 `LivensPhone` 凭据（当前在线）。若换热点/热点关闭，无 USB 时改网
+  困难；建议带 USB-C 数据线作应急。
 - 修改/OTA 前先记录当前状态（`status.json`、`STAT`、`/log`）；任何 NVS 参数
   变更（`MYAW`/`HOF`/校准等）记录原值、新值和依据，不要盲目覆盖现场校准。
 
