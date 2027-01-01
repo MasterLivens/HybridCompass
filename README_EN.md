@@ -1,7 +1,7 @@
 # HybridCompass
 
 <p align="center">
-  <a href="README.md">🇨🇳 简体中文</a> ｜ <b>🇬🇧 English</b>
+  <a href="README.md">🇨🇳 简体中文</a> ｜ <b>🇬🇧 English</b> ｜ <a href="https://www.nicheforge.dev/satellite-compass/">🌐 Specs & Test Footage (NicheForge)</a>
 </p>
 
 > **How fast can physical hardware manufacturing ship with AI — and how should humans and AI actually collaborate?**
@@ -62,11 +62,9 @@ After initially choosing Route B, we first explored a modular **"360° Disc Core
 | :---: | :---: |
 | ![Scheme B-v2 Modular](images/design/scheme_b_v2_drop_on_sleeve.jpg) | ![Route 3 Scheme Y](images/design/route3_scheme_y_bridge_rail.jpg) |
 
-**💡 Why Route 3 (`Scheme Y`) Wins from a Market & Buyer Perspective:**
-- **1. Buy It Standalone as an Affordable Electronic Magnetic Compass**: The core pod is a complete, IP68-sealed standalone unit (9-axis tilt-compensated compass + isolated NMEA 2000/0183 + Wi-Fi console). Boaters on a budget don't have to pay upfront for a full dual-antenna satellite rig — buy one pod at a fraction of the price and get on the water immediately.
-- **2. Upgrade Anytime to a Full Satellite Compass — Zero Wasted Hardware**: With legacy marine brands, if you buy a `$500` magnetic compass first and later upgrade to a `$1,100+` satellite compass for radar/autopilot, your old sensor goes straight into the junk bin. With Route 3, **nothing is thrown away** — add the matching 2nd pod + bridge rail (or M8 extension cable) anytime and plug-and-play upgrade into a full dual-frequency L1+L5 satellite + 9-axis hybrid compass!
+> **Current Enclosure Status**: Based on real-world feedback from boaters (including `r/boating`), **both split-antenna and integrated enclosure architectures are still being explored — nothing is locked in yet.** Final mechanical architecture, connectors, and waterproof ingress ratings will only be stated after physical testing.
 
-### 3. 12 Shared-Mold Styles Explored → Current Preliminary Pick: `⭐ Y3`
+### 3. 12 Shared-Mold Styles Explored → Current Concept Reference: `Y3`
 Under the Route 3 shared-mold architecture, we explored **12 distinct styles** (**Y1–Y6** & **P-H3 Y5-A / S1–S5**) and currently lean toward **`Y3` (Stealth Hydrofoil Blade-Wing)**:
 
 <p align="center">
@@ -138,12 +136,11 @@ HybridCompass/
 
 ## 6. Open Experiment Roadmap
 
-- [x] **Phase 1: Hardware Baseline Locked** — `PCB v1.0.1` schematics, 2-layer layout, 3 kV isolation & verified JLCPCB BOM (`ERC=0, DRC=0`)
-- [x] **Phase 2: Non-Magnetic Test Rig Locked** — `Test Jig v4.0` motorized slow/fast rig with zero-interference CAD verification
-- [x] **Phase 3: Market & Pain-Point Research** — Global competitor pricing map, top 5 marine/USV pain points & early adopter shortlist
-- [ ] **Phase 4: First Fab & Smoke Test** — JLCPCB PCBA bring-up, `9–36V` cranking brownout test, dual GNSS & isolated bus validation
-- [ ] **Phase 5: Fusion Firmware & Web UI** — `LC29H(AA)` RTCM MSM7 carrier-phase solver / `LC29H(EA)` direct dual-mode heading, 9-axis EKF bridge holdover, `10–20 Hz` N2K/0183 & Wi-Fi console
-- [ ] **Phase 6: 180°/s Rig Benchmark, Enclosure & Sea Trials** — Dynamic lag vs. `UM982`, strong-magnet torture test, top-voted `Enclosure v1.0` & on-water testing
+- [x] **Phase 1: Hardware Fabricated & Brought Up** — `PCB v1.0.1` fabricated and brought up (`ERC=0, DRC=0`); firmware outputs dual-antenna true heading and magnetic heading
+- [x] **Phase 2: Motorized Rig Built & Rooftop Slow-Rotation Verified** — Motorized non-magnetic test rig built and spinning; outdoor rooftop slow-rotation test held **RTK Fixed**, with GNSS and magnetic headings tracking together
+- [x] **Phase 3: 100°/s High-Speed Stress Test & Automatic Fallback** — During `100°/s` rooftop stress testing, RTK lock dropped (likely multipath from nearby rooftop walls) and the compass automatically fell back to magnetic heading
+- [ ] **Phase 4: Final Rooftop Verification & NMEA 2000 Integration** — Final rooftop tuning, isolated NMEA 2000 (`PGN 127250`) and RS-422 NMEA 0183 bus verification
+- [ ] **Phase 5: Enclosure Lock-In & Open-Water Sea Trials** — Lock in split vs. integrated enclosure mechanics after waterproof testing, followed by open-water heading benchmarks
 
 ---
 
@@ -167,4 +164,6 @@ This is more than an open-source circuit board — it is a public test of how **
 
 ## 9. Follow the Journey
 
-Follow me on X (Twitter) at **[`@masterlivens`](https://x.com/masterlivens)** — I share real-time build updates, hardware wins & failures, and ongoing thoughts on AI-accelerated physical manufacturing and human–AI collaboration. Come say hi and share your ideas!
+- **Official Engineering Specs & Test Footage**: [https://www.nicheforge.dev/satellite-compass/](https://www.nicheforge.dev/satellite-compass/) (Lab homepage: [nicheforge.dev](https://www.nicheforge.dev/))
+- **X (Twitter)**: Follow **[`@masterlivens`](https://x.com/masterlivens)** for live build updates, rooftop/water test footage, and hardware lessons
+- **Contact**: `livens@nicheforge.dev` or open an Issue / Discussion in this repository
