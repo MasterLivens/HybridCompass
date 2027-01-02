@@ -741,7 +741,7 @@ static void cmd_help(out_t *o)
            "  CAL START | STOP | STATUS | REC ON|OFF | LOAD OFF=x,y,z SC=a,b,c FIELD=n\r\n"
            "  MAGSNAP                          (one $HCMAG raw-sample line)\r\n"
            "  REINIT SENS | GNSS | ALL               (re-probe I2C / re-arm the rawx stream)\r\n"
-           "  GNSS RECOVER | STATUS                 (re-send LC29H init / reliability gate info)\r\n"
+           "  GNSS RECOVER | RESET | STATUS          (re-send init / pulse RESET_N on GPIO15 / gate info)\r\n"
            "  TLM [HOST=ip PORT=n RATE=hz ON OFF STATUS]\r\n"
            "  WIFI [MODE=STA|AP|OFF SSID=x PASS=y SIP=ip APSSID=x APPASS=y APCH=n TXP=n]\r\n"
            "       [ON OFF RECONNECT STATUS]   AP role = the device makes its own net\r\n"
@@ -1149,6 +1149,16 @@ int hc_cmd_exec(const char *line, char *out, size_t cap)
                 hc_gnss_enable_stream(a, true);
             }
             ok(&o, "GNSS recover: init commands re-sent (TAR/NMEA enable)");
+        } else if (word(rest, "RESET")) {
+            const esp_err_t e = hc_gnss_hw_reset();
+            if (e == ESP_OK) {
+                for (int a = 0; a < 2; a++) {
+                    hc_gnss_enable_stream(a, true);
+                }
+                ok(&o, "GNSS hardware reset pulsed (GPIO15) + init commands re-sent");
+            } else {
+                err(&o, "GNSS hardware reset not available (check CONFIG_HC_GNSS_RST_GPIO)");
+            }
         } else if (word(rest, "STATUS")) {
             hc_solver_diag_t d = hc_solver_diag();
             app(&o, "GNSS source quality=%d  fixed_gate=%d  acc_ok=%d  bl_ok=%d  score=%.0f  "

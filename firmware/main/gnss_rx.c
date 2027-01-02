@@ -685,6 +685,11 @@ esp_err_t hc_gnss_enable_stream(int ant, bool enable)
     return n ? ESP_OK : ESP_FAIL;
 }
 
+esp_err_t hc_gnss_hw_reset(void)
+{
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
 esp_err_t hc_gnss_query_version(int ant)
 {
     hc_gnss_t *g = &g_gnss[ant];

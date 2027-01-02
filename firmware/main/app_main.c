@@ -220,8 +220,14 @@ static void task_solver(void *arg)
                 attempts++;
                 last_attempt_us = now;
                 const int a = (ant >= 0) ? ant : 0;
-                ESP_LOGW(TAG, "GNSS heading unfixed >30 s at a fixed position - re-sending "
-                              "LC29H init commands on ANT%d (attempt %d/2)", a + 1, attempts);
+                if (attempts == 2) {
+                    ESP_LOGW(TAG, "GNSS heading still unfixed >30 s - pulsing hardware "
+                                  "RESET_N and re-sending init (attempt %d/2)", attempts);
+                    (void)hc_gnss_hw_reset();
+                } else {
+                    ESP_LOGW(TAG, "GNSS heading unfixed >30 s at a fixed position - re-sending "
+                                  "LC29H init commands on ANT%d (attempt %d/2)", a + 1, attempts);
+                }
                 hc_gnss_enable_stream(a, true);
             }
         }

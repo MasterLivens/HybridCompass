@@ -36,6 +36,10 @@
 #define PIN_GNSS2_RX        13   /* UART2 RX <- antenna #2                    */
 #define PIN_GNSS2_PPS       14   /* UART2 1PPS -> MCPWM capture channel       */
 
+/* Main LC29H(EA) module RESET_N (active low). Wired to GPIO15 on the 2026-12-31
+ * bench board; the main module RESET_CTL drives the secondary RESET_N. */
+#define PIN_GNSS_RST         CONFIG_HC_GNSS_RST_GPIO
+
 /* ==========================================================================
  * 3) Isolated marine buses
  * ========================================================================== */
@@ -82,7 +86,7 @@ _Static_assert(HC_PIN_VALID(PIN_I2C_SDA) && HC_PIN_VALID(PIN_I2C_SCL) &&
                HC_PIN_VALID(PIN_GNSS2_PPS) &&
                HC_PIN_VALID(PIN_CAN_TX) && HC_PIN_VALID(PIN_CAN_RX) &&
                HC_PIN_VALID(PIN_NMEA_TX) && HC_PIN_VALID(PIN_NMEA_RX) &&
-               HC_PIN_OK(PIN_VIN_ADC) &&
+               HC_PIN_OK(PIN_VIN_ADC) && HC_PIN_OK(PIN_GNSS_RST) &&
                HC_PIN_VALID(PIN_LED_RTK) && HC_PIN_VALID(PIN_LED_HDG),
                "GPIO map collides with the Octal-PSRAM pins (35/36/37)");
 

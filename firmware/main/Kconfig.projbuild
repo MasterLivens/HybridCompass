@@ -149,6 +149,17 @@ menu "HybridCompass application"
             leave this at -1 and the firmware will never touch the pin; parts come
             up on their own power-on reset.
 
+    config HC_GNSS_RST_GPIO
+        int "GNSS module RESET_N pin (GPIO15 on this PCBA; -1 = not wired)"
+        default 15
+        range -1 48
+        help
+            Active-low RESET_N of the main LC29H(EA) module.  On the 2026-12-31
+            bench board GPIO15 was wired to the main module's reset pin, and the
+            main module's RESET_CTL drives the secondary module's RESET_N.
+            Leave -1 to disable the hardware reset command; do not point this at
+            GPIO15 while HC_SENS_RST_GPIO also uses GPIO15.
+
     config HC_USE_SENSOR_INT_PINS
         bool "Wire up MAG_INT (GPIO6) / IMU_INT1 (GPIO7) data-ready inputs"
         default n

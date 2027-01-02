@@ -181,6 +181,10 @@ bool hc_gnss_last_gga(int ant, char *out, size_t outcap);
 /** Ask for the module firmware version (MON-VER); reply is logged by the task. */
 esp_err_t hc_gnss_query_version(int ant);
 
+/** Hardware-reset the GNSS module(s) if a reset GPIO is wired (active-low
+ * RESET_N on the main LC29H). Returns ESP_ERR_NOT_SUPPORTED when not wired. */
+esp_err_t hc_gnss_hw_reset(void);
+
 /**
  * Send one arbitrary protocol frame to a receiver (bench probe of the module's
  * configuration surface: which messages can be switched on, e.g. a position/velocity

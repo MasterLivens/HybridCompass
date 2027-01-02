@@ -25,6 +25,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "driver/gpio.h"
 
 #include "gnss_rx.h"
 #include "hc_board.h"
@@ -53,6 +54,57 @@ typedef struct {
 
 static lc29h_ant_state_t s_lc[2];
 static hc_pair_diag_t    s_pair_diag;
+static bool              s_gnss_rst_ready;
+
+static void gnss_rst_init(void)
+{
+#if CONFIG_HC_GNSS_RST_GPIO >= 0
+    if (s_gnss_rst_ready) {
+        return;
+    }
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << PIN_GNSS_RST,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    if (gpio_config(&io) == ESP_OK) {
+        gpio_set_level((gpio_num_t)PIN_GNSS_RST, 1);   /* RESET_N idle high */
+        s_gnss_rst_ready = true;
+        ESP_LOGI(TAG, "GNSS RESET GPIO%d configured high (active-low pulse)", PIN_GNSS_RST);
+    }
+#endif
+}
+
+esp_err_t hc_gnss_hw_reset(void)
+{
+#if CONFIG_HC_GNSS_RST_GPIO >= 0
+    gnss_rst_init();
+    if (!s_gnss_rst_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_LOGW(TAG, "GNSS hardware reset: GPIO%d low 300 ms -> high, wait 2000 ms",
+             PIN_GNSS_RST);
+    gpio_set_level((gpio_num_t)PIN_GNSS_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(300));
+    gpio_set_level((gpio_num_t)PIN_GNSS_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    /* Do not let a pre-reset $PQTMTAR remain "fresh" for the solver. */
+    for (int a = 0; a < 2; a++) {
+        if (!g_gnss[a].lock) {
+            continue;
+        }
+        xSemaphoreTake(g_gnss[a].lock, portMAX_DELAY);
+        memset(&s_lc[a].tar, 0, sizeof s_lc[a].tar);
+        memset(&s_lc[a].hdt, 0, sizeof s_lc[a].hdt);
+        xSemaphoreGive(g_gnss[a].lock);
+    }
+    return ESP_OK;
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
 
 /* ----------------------------------------------------------- NMEA dispatch */
 static void lc29h_update_gsv(hc_gnss_t *g, const lc29h_gsv_t *gsv)
@@ -370,6 +422,9 @@ esp_err_t hc_gnss_start(int ant)
 {
     if (ant < 0 || ant > 1) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (ant == 0) {
+        gnss_rst_init();          /* keep main module out of reset from boot */
     }
     hc_gnss_t *g = &g_gnss[ant];
     memset(g, 0, sizeof *g);

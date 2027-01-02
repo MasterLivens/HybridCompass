@@ -412,3 +412,5 @@ esp_err_t esp_read_mac(uint8_t *mac, esp_mac_type_t type)
 static bool s_mag_rec_stub;
 void hc_udp_mag_rec(bool on) { s_mag_rec_stub = on; }
 bool hc_udp_mag_rec_on(void) { return s_mag_rec_stub; }
+
+esp_err_t hc_gnss_hw_reset(void) { return ESP_ERR_NOT_SUPPORTED; }
